@@ -11,7 +11,7 @@
 
 ## Node.js v24.15.0
 
-- 随包文件：`COC-KP/node.exe`
+- 随包文件：`legacy/kp/node.exe`
 - 用途：KP 端本机同步服务器运行时。
 - 上游：Node.js Foundation / Node.js contributors。
 - 许可证：Node.js 的整体许可采用 MIT；其内置的第三方组件另有各自许可。完整文本见 [`LICENSES/Node-v24.15.0.txt`](LICENSES/Node-v24.15.0.txt)，其中包含 Node.js 本体及内置组件的许可与声明。
@@ -24,9 +24,35 @@
 
 MIT 条件要求：在软件副本或实质性部分的分发中保留版权声明与许可声明。因此 `LICENSES/Node-v24.15.0.txt` 必须随二进制一起提供，不能只在本页面放一个链接。
 
+## Electron 45.5.0
+
+- 随桌面应用分发；桌面源码的依赖声明位于 `apps/desktop/package.json`。
+- 用途：Windows 桌面窗口、Chromium 渲染器与内置 Node.js 运行时。
+- 上游：Electron contributors / OpenJS Foundation。
+- 许可证：MIT。完整文本见 [`LICENSES/Electron.txt`](LICENSES/Electron.txt)，并随安装包放在 `resources/licenses/Electron.txt`。
+- 官方 npm 包：<https://registry.npmjs.org/electron/45.5.0>
+
+Electron 包含 Chromium、V8 及其他开源组件，不因 Electron 的 MIT 许可证而重新许可。官方 Electron 分发包中的 Chromium 完整第三方声明 `LICENSES.chromium.html` 由 electron-builder 保留在安装目录中；V8 等组件的声明也包含在 Electron 官方许可证资料内。
+
+## electron-updater 6.8.11 及其运行时依赖
+
+- 用途：桌面应用检查、下载和安装 GitHub Releases 更新。
+- 上游：electron-userland / electron-builder contributors。
+- electron-updater 许可证：MIT，完整文本见 [`LICENSES/electron-updater.txt`](LICENSES/electron-updater.txt)。
+- 运行时依赖包括 builder-util-runtime、fs-extra、js-yaml、lazy-val、lodash.escaperegexp、lodash.isequal、semver、tiny-typed-emitter 及其传递依赖；各组件保留自身许可证。
+- 安装包内的 `resources/licenses/Runtime-Dependencies.txt` 汇总了打包时生产依赖树中各软件包的名称、版本、许可证声明及可获得的许可证原文。
+- 官方 npm 包：<https://registry.npmjs.org/electron-updater/6.8.11>
+
+## NSIS 3.0.4.1
+
+- 用途：生成 Windows 安装与卸载程序。
+- 上游：NSIS contributors。
+- 许可证：Common Public License 1.0 等许可，完整声明见 [`LICENSES/NSIS.txt`](LICENSES/NSIS.txt)，并随安装包放在 `resources/licenses/NSIS.txt`。
+- NSIS 是安装器构建工具，不嵌入应用界面；其插件与压缩组件还包含各自第三方声明，详见随附 COPYING。
+
 ## SheetJS Community Edition 0.18.5
 
-- 随包文件：`COC-KP/xlsx.full.min.js`、`COC-PL/xlsx.full.min.js`、`COC-OB/xlsx.full.min.js`
+- 随包文件：`legacy/kp/xlsx.full.min.js`、`legacy/pl/xlsx.full.min.js`、`legacy/ob/xlsx.full.min.js`、桌面应用中的 `src/renderer/xlsx.full.min.js`
 - 用途：读取玩家导入的 Excel 角色卡。
 - 上游：SheetJS LLC。
 - 许可证：Apache License 2.0。完整文本与 SheetJS 版权声明见 [`LICENSES/SheetJS-0.18.5.txt`](LICENSES/SheetJS-0.18.5.txt)。

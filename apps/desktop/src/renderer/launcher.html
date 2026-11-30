@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>跑团助手</title>
+<style>
+:root{color-scheme:dark;--bg:#0d0b10;--panel:#1c1522;--line:#3a2c44;--ink:#e7ddcf;--muted:#9c8ba6;--gold:#c8a24b;--gold2:#e6c877}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:32px;color:var(--ink);font-family:"Segoe UI","Microsoft YaHei",sans-serif;background:radial-gradient(circle at 20% 10%,#33213f,transparent 45%),linear-gradient(150deg,#151019,var(--bg))}
+main{width:min(960px,100%)}header{text-align:center;margin-bottom:30px}img{width:88px;height:88px;border-radius:20px;box-shadow:0 12px 36px #0008}h1{font-size:30px;letter-spacing:6px;color:var(--gold2);margin:16px 0 6px}header p{margin:0;color:var(--muted);font-size:13px;letter-spacing:1px}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}.card{display:flex;flex-direction:column;align-items:flex-start;text-align:left;min-height:250px;padding:24px;border:1px solid var(--line);border-radius:16px;background:linear-gradient(180deg,#241a2b,var(--panel));color:var(--ink);font:inherit;cursor:pointer;transition:border-color .15s,transform .15s}.card:hover{border-color:var(--gold);transform:translateY(-3px)}.mark{font-size:30px}.card h2{color:var(--gold2);font-size:19px;margin:18px 0 8px}.card p{color:var(--muted);line-height:1.75;font-size:13px;margin:0}.card strong{margin-top:auto;padding-top:18px;color:var(--gold);font-size:13px}footer{display:flex;justify-content:center;gap:12px;flex-wrap:wrap;margin-top:24px}button.link{border:1px solid var(--line);border-radius:9px;background:#0003;color:var(--muted);padding:10px 16px;font:inherit;cursor:pointer}button.link:hover{color:var(--gold2);border-color:var(--gold)}#status{text-align:center;color:var(--muted);min-height:24px;margin-top:18px;font-size:12px}@media(max-width:720px){.grid{grid-template-columns:1fr}.card{min-height:190px}}
+</style>
+</head>
+<body>
+<main>
+<header><img src="app-icon.png" alt="跑团助手"><h1>跑团助手</h1><p>选择本次身份 · 三种身份的数据各自独立</p></header>
+<section class="grid">
+<button class="card" data-role="kp"><span class="mark">🕯</span><h2>守密人 KP</h2><p>编撰剧本、控制公开与机密、管理调查员、鉴定 NPC、战斗结算、建房开播与备份。</p><strong>进入并启动本机同步服务器 →</strong></button>
+<button class="card" data-role="pl"><span class="mark">🔦</span><h2>玩家 PL</h2><p>建卡或导入 Excel、提交本团上阵、个人检定、阅读公开局面、记录私有笔记。</p><strong>进入玩家端 →</strong></button>
+<button class="card" data-role="ob"><span class="mark">👁</span><h2>观察者 OB</h2><p>只读查看已公开局面与共享记录；唯一写入口是场外聊天，需守密人开放旁观。</p><strong>进入观察者端 →</strong></button>
+</section>
+<footer><button class="link" id="help">完整使用说明</button><button class="link" id="update">检查更新</button><button class="link" id="switch">切换身份</button><button class="link" id="uninstall" hidden>卸载应用</button></footer>
+<div id="status" role="status"></div>
+</main>
+<script src="launcher.js"></script>
+</body>
+</html>

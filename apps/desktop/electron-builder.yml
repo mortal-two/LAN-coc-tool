@@ -1,0 +1,38 @@
+appId: com.mortaltwo.coc-assistant
+productName: 跑团助手
+executableName: 跑团助手
+directories:
+  output: ../../release
+files:
+  - src/**/*
+  - resources/**/*
+  - package.json
+asarUnpack:
+  - src/server/**/*
+extraResources:
+  - from: resources
+    filter:
+      - '**/*'
+win:
+  target:
+    - nsis
+  icon: resources/coc-tool.ico
+  artifactName: coc-tabletop-assistant-setup-${version}.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  deleteAppDataOnUninstall: false
+  shortcutName: 跑团助手
+  include: build/installer.nsh
+  multiLanguageInstaller: true
+  displayLanguageSelector: false
+  license: resources/licenses/Project-MIT.txt
+publish:
+  provider: github
+  owner: mortal-two
+  repo: LAN-coc-tool
+  releaseType: release

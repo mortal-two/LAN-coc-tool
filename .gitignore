@@ -1,6 +1,13 @@
 # 运行产生的本机数据，绝不提交
-**/COC-KP/coc_rooms.json
-**/COC-KP/server.log
+legacy/kp/coc_rooms.json
+legacy/kp/server.log
+apps/desktop/node_modules/
+release/
+/coc-tabletop-assistant-setup-*.exe
+/coc-tabletop-assistant-setup-*.exe.blockmap
+/latest.yml
+/SHA256SUMS.txt
+*.tsbuildinfo
 
 # 编辑器与操作系统文件
 .vscode/

@@ -1,0 +1,51 @@
+name: Build Windows release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing v* tag to build and release
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Install dependencies
+        working-directory: apps/desktop
+        run: npm ci
+      - name: Test
+        working-directory: apps/desktop
+        run: npm test
+      - name: Electron smoke test
+        working-directory: apps/desktop
+        run: node tests/electron-smoke.js
+      - name: Build unsigned installer
+        working-directory: apps/desktop
+        run: npm run dist
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          files: |
+            coc-tabletop-assistant-setup-*.exe
+            coc-tabletop-assistant-setup-*.exe.blockmap
+            latest.yml
+            SHA256SUMS.txt
+          fail_on_unmatched_files: true
+          generate_release_notes: true

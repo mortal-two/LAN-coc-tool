@@ -3,8 +3,8 @@
 <head>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta charset="UTF-8">
-<link rel="icon" href="coc-tool.ico" type="image/x-icon">
-<title>跑团助手 · 守密人端</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src blob:; connect-src http: https:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>跑团助手</title>
 <style>
   :root{
     --bg:#0d0b10; --bg2:#151019; --panel:#1c1522; --panel2:#241a2b;
@@ -471,7 +471,7 @@
   <h1>克苏鲁的呼唤<small id="modeSubtitle">跑团助手 · 守密人端</small></h1>
   <div class="spacer"></div>
   <div class="chips">
-    <span class="chip" id="modeChip" title="本包身份已固定"></span>
+    <span class="chip" id="modeChip" title="点击切换身份" onclick="app.switchRole()"></span>
     <span class="chip" id="storageChip">本地存档</span>
     <span class="chip" id="syncChip" onclick="app.syncChipClick()">⏹ 未联机</span>
     <span class="chip" id="clockChip" style="display:none" title="团内时钟" onclick="app.clockChipClick()"></span>
@@ -859,7 +859,7 @@
         <div><label>&nbsp;</label><button onclick="app.saveSlot()">保存快照</button></div>
       </div>
       <div id="slotList" style="margin-top:10px"></div>
-      <div class="hint">数据默认存在浏览器 localStorage（键名 coc_ob_console_v1），换设备/换浏览器不会自动同步；多人实时同步请用“联机”面板（配合本机 server 与 Radmin 组网）。</div>
+      <div class="hint">数据默认存在浏览器 localStorage（键名 coc_kp_console_v1），换设备/换浏览器不会自动同步；多人实时同步请用“联机”面板（配合本机 server 与 Radmin 组网）。</div>
     </div>
     <div class="card">
       <h2>本机自动备份 <span class="tag">滚动留几份 · 不走网络 · 不含图片</span></h2>
@@ -880,7 +880,7 @@
         <div class="spacer"></div>
         <span class="dim" id="lsTotal"></span>
       </div>
-      <div class="hint">存档存在这台电脑的浏览器里（localStorage，键名以 <span class="mono">coc_ob_</span> 开头），没有存档文件夹可翻——只要这些数据还在，团本就一直出现在「团本库」里。这里把每个团本占的空间列清楚：整团存档、快照、自动备份、图片各是多少。<b>「清除这个团」会把它的所有数据一起删掉，团本跟着从列表消失；清掉之前不会留任何备份</b>，删了就找不回来，要带走请先点「导出当前团本」或「导出整团存档」。清除时要输入口令确认，打错字不算数。PL 的本机笔记、「我的标注」与聊天名是另一套数据，不在这里，也不会被动。</div>
+      <div class="hint">存档存在这台电脑的浏览器里（localStorage，键名以 <span class="mono">coc_kp_</span> 开头），没有存档文件夹可翻——只要这些数据还在，团本就一直出现在「团本库」里。这里把每个团本占的空间列清楚：整团存档、快照、自动备份、图片各是多少。<b>「清除这个团」会把它的所有数据一起删掉，团本跟着从列表消失；清掉之前不会留任何备份</b>，删了就找不回来，要带走请先点「导出当前团本」或「导出整团存档」。清除时要输入口令确认，打错字不算数。PL 的本机笔记、「我的标注」与聊天名是另一套数据，不在这里，也不会被动。</div>
     </div>
   </section>
 
@@ -1014,14 +1014,14 @@
         <p><b>找记录：一个搜索框 + 几颗筛选芯片</b>。搜索框搜的是记录正文，<b>发言、骰点结果、这条挂的地点／线索／NPC 名都算</b>，不分大小写，空格分词按「且」（<span class="mono">聆听 沈</span> ＝ 两个字都在这条里）。芯片三组：<b>🎲 骰点 / 🧠 SanCheck / 🔥 燃运 / 🛠 操作 / 💬 发言</b>（同一组里多点是「或」，💬 发言只数真正说出口的话，系统提示不算）；<b>👤 只看某人</b> 点开就把这份记录里有的人都列出来，按条数从多到少排、带计数；<b>📍 只看这个地点</b> 同理列出记录里挂过的地点，已经删掉的写成「（已失效）」照样筛得住。三组之间是「且」：<span class="mono">沈明远 + 🎲 + 聆听</span> 就收窄到他那条掷骰。选中的芯片变金色，旁边一枚 <b>✕</b> 单独取消这一项，「清除筛选」一次清空。</p>
         <p><b>点结果跳过去</b>：命中先列在上面那一摞里（时间与类型标签都在，命中的字标成金色，挂的索引照样能点），<b>点一行</b>下面的完整列表就滚到那条并描一圈金边，一会儿自己退掉；下面这摞永远是完整记录，不会因为筛选少一条。命中很多时上面先列前 <b>300</b> 条，计数一行写清「筛出 N / 共 M 条」。</p>
         <p><b>纯本机的一层视图</b>：筛的是什么<b>不写进存档、不进快照、不下发给玩家</b>——玩家看不到你筛了什么，也不会因为你筛选而多收到一次推送；一条记录都不会被改动或删除。切团本、清空日志时这些条件自动复位。</p>
-        <div class="hint">数据存在浏览器 <span class="mono">localStorage</span>（键 <span class="mono">coc_ob_console_v1</span>），清缓存会丢，重要节点请到“联机”页点<b>导出当前团本</b>备份。</div>
+        <div class="hint">数据存在浏览器 <span class="mono">localStorage</span>（键 <span class="mono">coc_kp_console_v1</span>），清缓存会丢，重要节点请到“联机”页点<b>导出当前团本</b>备份。</div>
       </div>
     </div>
 
     <div class="card">
       <h2>本机自动备份 · 彻底清除存档 <span class="tag">查看与回滚的入口在守密人端的“日志 · 存档”那一屏 · 各端数据各存各的</span></h2>
       <p style="margin-top:0"><b>自动备份是最后一层保险</b>：整团在本机只存一份，清浏览器缓存、误点「清空本地存档」、换浏览器都能把它一次抹掉，所以每次落盘时顺手多留几份旧版本。规则是<b>本团最多 8 份、相邻两份至少隔 3 分钟、内容真变过才留、总共不超过 3MB</b>（超了从最旧的开始丢），跑团中点一下按钮就存盘也不会把它灌满。<b>「日志·存档」页的「本机自动备份」</b>列着这些版本（时间、多久以前、几名调查员、多少条记录、多大），点<b>「回到这一版」</b>整团退回去——退回前会先把<b>手上这份</b>也存成新备份，所以后悔了还能跳回来。不想让它自动留就关掉<b>「改动自动留备份」</b>（已存下的那些还在，照常能回），随时想留一份点<b>「现在存一份」</b>。<b>备份里有剧本、线索、地点、NPC、日志与调查员，唯独没有图片</b>：退回旧版本时那一份引用的图若之后被删过，就显示成空位。备份只躺在这台机器的浏览器里，<b>不进团本存档、不进快照、不发给任何人，也不随「导出当前团本」走出去</b>。</p>
-      <p><b>想彻底删掉就看清「本机存档清单」</b>：存档存在这台电脑的浏览器里（<span class="mono">localStorage</span>，键名都以 <span class="mono">coc_ob_</span> 开头），<b>没有存档文件夹可翻</b>——这些键只要还在，那个团本就一直挂在「团本库」里。清单按团本列明白<b>整团存档 / 快照 / 自动备份 / 图片</b>各占多少，右下角写合计。两个入口都是<b>不可恢复</b>的操作，所以走<b>两道确认</b>：第一道弹窗把要删的东西列给你看（哪个团本、多大、几份快照几份备份几张图），点「下一步」；第二道<b>要手打口令</b>——单团打 <b>清除</b>、全清打 <b>清除全部</b>，打错字或点取消都只提示一句“没有清除任何东西”，一个字都不动。</p>
+      <p><b>想彻底删掉就看清「本机存档清单」</b>：存档存在这台电脑的浏览器里（<span class="mono">localStorage</span>，键名都以 <span class="mono">coc_kp_</span> 开头），<b>没有存档文件夹可翻</b>——这些键只要还在，那个团本就一直挂在「团本库」里。清单按团本列明白<b>整团存档 / 快照 / 自动备份 / 图片</b>各占多少，右下角写合计。两个入口都是<b>不可恢复</b>的操作，所以走<b>两道确认</b>：第一道弹窗把要删的东西列给你看（哪个团本、多大、几份快照几份备份几张图），点「下一步」；第二道<b>要手打口令</b>——单团打 <b>清除</b>、全清打 <b>清除全部</b>，打错字或点取消都只提示一句“没有清除任何东西”，一个字都不动。</p>
       <div class="hint"><b>「清除这个团」</b>：这个团本的整团存档、快照、自动备份、图片，连同<b>团本库里那一条</b>一起消失，删了它就删了它的全部，<b>删之前不会自动留任何东西</b>——要带走请先点「导出当前团本」。<b>「清除本机全部团本存档」</b>：所有团本一起清干净，连老版本的裸键与团本库索引也删，页面回到一个<b>空的默认团本</b>继续用（工具总得有个当前团本）。删的不是当前团本时联机不动；删的是当前正在跑的那个，联机跟着挪到新的团本房间。旁边那颗<b>「清空本地存档」</b>是另一回事：它只把<b>当前团本</b>的内容归零、团本还留在列表里，而且<b>会先在自动备份里留一份</b>，随时能「回到这一版」拿回来。PL 的本机笔记、「我的标注」与聊天名是独立的一套本机数据，<b>不在这次清除范围里</b>。</div>
     </div>
 
@@ -1069,7 +1069,7 @@
       <h2>常见问题</h2>
       <table>
         <tr><th>问题</th><th>解答</th></tr>
-        <tr><td>想让别人旁观这一团，怎么弄？</td><td><b>只有守密人端</b>能开这道门：他在“联机”页勾上<b>「允许观察者加入」</b>（默认不勾）。旁观的人用<b>观察者端那份包</b>（COC-OB），填同一个地址、团本房间名与密码点“加入房间”，进房后在线名单里名字后带 <span class="mono">· OB</span>。他看到的是玩家那一面、而且<b>全只读</b>：机密线索与地点连候选都不出现，NPC 的检定数值、🔒 隐藏信息、你私掷的那几条一样都拿不到，掷骰与建卡那些入口在他那端根本没有；<b>唯一能写字的地方是右下角「聊天」</b>（场外闲聊，不进跑团记录与存档）。中途取消勾选会当场把他请出房间，重新勾上他再点一次“加入房间”就接着看。</td></tr>
+        <tr><td>想让别人旁观这一团，怎么弄？</td><td><b>只有守密人端</b>能开这道门：他在“联机”页勾上<b>「允许观察者加入」</b>（默认不勾）。旁观的人用<b>观察者端那份包</b>（legacy/ob），填同一个地址、团本房间名与密码点“加入房间”，进房后在线名单里名字后带 <span class="mono">· OB</span>。他看到的是玩家那一面、而且<b>全只读</b>：机密线索与地点连候选都不出现，NPC 的检定数值、🔒 隐藏信息、你私掷的那几条一样都拿不到，掷骰与建卡那些入口在他那端根本没有；<b>唯一能写字的地方是右下角「聊天」</b>（场外闲聊，不进跑团记录与存档）。中途取消勾选会当场把他请出房间，重新勾上他再点一次“加入房间”就接着看。</td></tr>
         <tr><td>玩家和 KP 能实时同步吗？</td><td>能，走“联机”页：KP 本机启动 server + Radmin 组网，PL 加入同一团本房间。不方便联网时用“导出当前团本 / 恢复整团存档”整团交接。</td></tr>
         <tr><td>为什么 PL 那边没反应 / 联机是不是断了？</td><td>看<b>顶栏右侧那枚同步灯</b>：<span class="mono">● 已同步</span>（金）是通的；<span class="mono">◐ 同步变慢</span>（灰）是连着几秒没通上、还在重试；<span class="mono">⚠ 连不上服务器</span>（红）是服务器没起或网断了——KP 那端重双击「启动守密人端.bat」，PL 核对地址、端口 7788、Radmin。红了也不影响读已同步的内容，点灯可跳到“联机”页。</td></tr>
         <tr><td>跑团时想边看模组边记账，非得再开一个 Word 窗口吗？</td><td>不用。<b>只有 KP 端</b>右下角有「📖 团本原文」，点开右侧抽屉读本团的 Word(.docx)／PDF／txt，只读可复制；条上点一下<b>「悬浮窗」</b>就变成能拖、能改大小的浮窗，掷骰、检定、聊天照常用，看不下了点 × 隐藏。工具只记文件<b>位置</b>（按团本分开，下次自动认回），<b>每次点开都从磁盘重读一遍</b>——你在 Word 里改了存了，再点开就是新的；正文不进存档、不进快照、不发给玩家。文件挪走或删了会直说“不在原来的位置了”，重选一次即可。</td></tr>
@@ -1081,7 +1081,7 @@
         <tr><td>Excel 导入读不对怎么办？</td><td>导入后有<b>核对弹窗</b>，可逐项修正属性/技能再“确认”，不会直接写坏。本团已有卡时只能<b>覆盖这张卡</b>。</td></tr>
         <tr><td>换电脑/浏览器数据没了？</td><td>用“联机”页的<b>导出当前团本</b>备份（守密人端与玩家端都能导），再到新环境<b>恢复整团存档</b>；调查员卡本身也可以用“导出卡”单独留档。</td></tr>
         <tr><td>为什么要 xlsx.full.min.js？</td><td>它让浏览器离线解析 Excel 角色卡，需与 HTML 放在<b>同一目录</b>。</td></tr>
-        <tr><td>想清干净重来？</td><td>浏览器控制台执行 <span class="mono">localStorage.removeItem('coc_ob_console_v1')</span> 后刷新。</td></tr>
+        <tr><td>想清干净重来？</td><td>浏览器控制台执行 <span class="mono">localStorage.removeItem('coc_kp_console_v1')</span> 后刷新。</td></tr>
       </table>
       <div class="hint" style="margin-top:8px">一切掷骰仅供桌面跑团娱乐；规则细节以你的 KP 与官方《克苏鲁的呼唤》第七版规则书为准。</div>
     </div>
@@ -1256,6 +1256,7 @@
   </div>
 </div>
 
+<script src="role.js"></script>
 <script src="./xlsx.full.min.js"></script>
 <script>
 /* ============================================================
@@ -1263,15 +1264,16 @@
    ============================================================ */
 (function(){
 "use strict";
-var LS_KEY = "coc_ob_console_v1";
-var LS_SLOTS = "coc_ob_slots_v1";
-var PKG = "ob";
-var LS_IMG = "coc_ob_img_v1";
-var LS_CHATNAME = "coc_ob_chatname_v1";   /* 场外聊天的自己的用户名：本机全局，不随团本切换 */
-var LS_SRV_AUTO = "coc_ob_srv_autooff_v1";   /* 本机偏好：关掉这个网页时是否顺带关掉后台同步服务器（只 KP 端用） */
-var PRODUCT = "跑团助手", VER = "v1.0", BUILD_DATE = "2026-11-10";   /* 门面：身份不同名不同，由 applyMode 按 MODE 拼 */
+var PKG = window.COC_ROLE || "kp";
+function ls(suffix){ return "coc_" + PKG + "_" + suffix; }
+var LS_KEY = ls("console_v1");
+var LS_SLOTS = ls("slots_v1");
+var LS_IMG = ls("img_v1");
+var LS_CHATNAME = ls("chatname_v1");
+var LS_SRV_AUTO = ls("srv_autooff_v1");
+var PRODUCT = "跑团助手", VER = "1.1.0", BUILD_DATE = "2026-11-30";
 
-var LS_CAMP = "coc_ob_campaigns_v1";
+var LS_CAMP = ls("campaigns_v1");
 var CAMPAIGNS = null;
 var CUR = null;
 
@@ -3359,6 +3361,9 @@ var MODE = PKG;
 function canAct(){ return MODE !== "ob"; }
 function obBlock(){ ui.tell("观察者端只读：局面由守密人下发，这里只有右下角的场外聊天能发言"); }
 function applyMode(){ document.body.className="mode-"+MODE;
+  var walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT), textNode;
+  while((textNode=walker.nextNode())) textNode.nodeValue=textNode.nodeValue.split("coc_kp_").join("coc_"+PKG+"_");
+  $("modeChip").style.cursor="pointer";
   $("modeChip").textContent=(MODE==="kp"?"🕯 守密人 KP":(MODE==="ob"?"👁 观察者 OB":"🔦 玩家 PL"));
   var role=(MODE==="kp"?"守密人端":(MODE==="ob"?"观察者端":"玩家端"));
   $("modeSubtitle").textContent=PRODUCT+" · "+role;
@@ -3367,6 +3372,11 @@ function applyMode(){ document.body.className="mode-"+MODE;
   var jw=$("joinWho"); if(jw) jw.textContent=(MODE==="ob"?"观察者 OB":"玩家 PL");
   if(MODE==="ob"){ var nl=$("namePlLabel"); if(nl) nl.textContent="你的显示名（只用于房间在线名单和场外聊天署名：旁观不往跑团记录里写字）"; var np=$("netNamePl"); if(np) np.placeholder="如：路过的朋友（留空即「观察者」）"; }
   if(MODE!=="kp"){ var cur=document.querySelector(".tab.active"); if(cur && cur.classList.contains("kp-only")) switchTab("dice"); } }
+app.switchRole = function(){
+  save();
+  if(NET.online) app.netDisconnect();
+  window.cocDesktop.switchRole("").catch(function(e){ ui.tell("切换失败：" + e.message); });
+};
 app.importAll = function(ev){
   var f=ev.target.files[0]; if(!f) return; var rd=new FileReader();
   rd.onload=function(){ try{ var o=JSON.parse(rd.result); var full=(o&&o.__type==="coc-campaign-full"); var st=full?o.state:o; if(st&&st.investigators){ bkAuto(JSON.stringify(state), true); state=st; if(!state.scenario)state.scenario={title:"",scenes:[],locations:[],clues:[],npcs:[]}; if(!state.log)state.log=[]; state.investigators.forEach(ensureCur); if(o.imgs) imgImportMap(o.imgs); save(); if(full && o.slots!=null){ try{ localStorage.setItem(slotKey(CUR.slug), JSON.stringify(o.slots)); renderSlots(); }catch(e){} } renderAll(); flashChip("导入成功"+((o.mode&&o.mode!==MODE)?"（存档来自"+(o.mode==="kp"?"KP":"PL")+"端，身份按本包不变）":"")); } else ui.tell("文件格式不对"); }catch(e){ ui.tell("解析失败："+e.message); } };
@@ -3591,7 +3601,7 @@ function renderSlots(){
    所以每次落盘顺手留几份旧的。跑团中 save() 每点一下都跑，故三条闸：两份之间至少隔
    BK_EVERY、内容真变过才留、一个团本最多 BK_KEEP 份且不超 BK_BUDGET 个字符（超了从最旧的丢）。
    只存整团 JSON：图片走 LS_IMG 那一套，不进这里，也不下发、不导出。 */
-var LS_BK = "coc_ob_bk_v1";
+var LS_BK = ls("bk_v1");
 var BK_KEEP = 8, BK_EVERY = 3*60*1000, BK_BUDGET = 3000000;
 function bkIdxKey(slug){ return LS_BK + "#idx#" + slug; }
 function bkDataKey(slug,t){ return LS_BK + "#" + slug + "#" + t; }
@@ -3812,8 +3822,8 @@ function renderCampaignUI(){
 
 /* ===== NPC APPEARANCES + PL EXPLORE ===== */
 var NPCHF = "all";
-var ENC_KEY = "coc_ob_enc_v1";   /* PL-local: NPC encounters + notes per investigator. PL build swaps prefix to coc_pl_ (isolated). Never in state, never synced, never exported. */
-var LS_EXP_OPEN = "coc_ob_expopen_v1";  /* 本机视图状态：「地点 · 见闻」里哪几条 NPC 摊开了。纯界面偏好，不进存档、不上行 */
+var ENC_KEY = ls("enc_v1");   /* PL-local: NPC encounters + notes per investigator. PL build swaps prefix to coc_pl_ (isolated). Never in state, never synced, never exported. */
+var LS_EXP_OPEN = ls("expopen_v1");  /* 本机视图状态：「地点 · 见闻」里哪几条 NPC 摊开了。纯界面偏好，不进存档、不上行 */
 var EXPOPEN = {}; try { EXPOPEN = JSON.parse(localStorage.getItem(LS_EXP_OPEN) || "{}") || {}; } catch (e) { EXPOPEN = {}; }
 function expOpenSet(key, on) {
   if (on) EXPOPEN[key] = true; else EXPOPEN[key] = !EXPOPEN[key];
@@ -5010,8 +5020,8 @@ var NET = {
    存 sessionStorage 时刷新或换标签页就换一个人，旧卡回传会被当成“别人的卡”，联机差异检查全靠这个 id 稳定 */
 function netId() {
   var v = null;
-  try { v = localStorage.getItem("coc_ob_netid_v1"); } catch (e) {}
-  if (!v) { v = "n" + Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4); try { localStorage.setItem("coc_ob_netid_v1", v); } catch (e) {} }
+  try { v = localStorage.getItem(ls("netid_v1")); } catch (e) {}
+  if (!v) { v = "n" + Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4); try { localStorage.setItem(ls("netid_v1"), v); } catch (e) {} }
   return v;
 }
 function netApi(path) { var b = (NET.base || "").trim().replace(/\/+$/, ""); return b + path; }
@@ -5087,11 +5097,11 @@ var MOD = { slug: "", name: "", kind: "", size: 0, at: 0, handle: null, url: "",
 /* 抽屉里此刻划中的那一段：只在内存里，划一次换一次，读新文件/换团本就清空。
    不进 state、不进快照、不落 localStorage——存进条目的只有这段文字本身。 */
 var MODSEL = { text: "", title: "", len: 0, from: "", sig: "" };
-var MOD_DB = "coc_mod_v1", MOD_STORE = "docs", MOD_FONT_KEY = "coc_mod_font_v1", MOD_UI_KEY = "coc_mod_ui_v1";
-/* 玩家端的本机笔记：全局一本（不分团本），正文 + 贴图，只写 coc_ob_note_* 这几个键（打包到玩家端会换成 coc_pl_）
+var MOD_DB = ls("mod_v1"), MOD_STORE = "docs", MOD_FONT_KEY = ls("mod_font_v1"), MOD_UI_KEY = ls("mod_ui_v1");
+/* 玩家端的本机笔记：全局一本（不分团本），正文 + 贴图，只写 coc_kp_note_* 这几个键（打包到玩家端会换成 coc_pl_）
    不进 state，所以团本存档、快照、导出日志、联机下发都碰不到它 */
 var NOTE = { text: "", imgs: [], at: 0, pending: false, full: false, ui: { float: false, x: 0, y: 0, w: 0, h: 0 } };
-var NOTE_KEY = "coc_ob_note_v1", NOTE_IMG = "coc_ob_note_img_v1", NOTE_UI_KEY = "coc_ob_note_ui_v1";
+var NOTE_KEY = ls("note_v1"), NOTE_IMG = ls("note_img_v1"), NOTE_UI_KEY = ls("note_ui_v1");
 function modOk(){ return MODE === "kp"; }
 function modKindOf(nm){
   var n = String(nm || "").toLowerCase();
@@ -5516,6 +5526,15 @@ function modTake(file, handle, persist, quiet){
   });
 }
 function modReadHandle(h, persist, quiet){
+  if(h && h.desktopPath){
+    return window.cocDesktop.readModule(h.desktopPath).then(function(r){
+      var bin=atob(r.data), bytes=new Uint8Array(bin.length);
+      for(var i=0;i<bin.length;i++) bytes[i]=bin.charCodeAt(i);
+      return modTake(new File([bytes], r.name), h, !!persist, !!quiet);
+    }).catch(function(e){
+      MOD.lost=true; MOD.note="原文件读不到：" + (e.message || e); modPaint(); modEmpty();
+    });
+  }
   return h.getFile().then(function (f) { return modTake(f, h, !!persist, !!quiet); }).catch(function () {
     MOD.lost = true; modPaint(); modEmpty();
   });
@@ -5567,6 +5586,12 @@ app.modToggle = function (open) {
 app.modPick = function () {
   if (!modOk()) return;
   if (!CUR) { ui.tell("先选一个团本"); return; }
+  if (window.cocDesktop) {
+    window.cocDesktop.openModule().then(function(filePath){
+      if(filePath) modReadHandle({desktopPath:filePath}, true, false);
+    }).catch(function(e){ MOD.note="没选成功：" + (e.message || e); modPaint(); });
+    return;
+  }
   if (typeof window.showOpenFilePicker === "function") {
     window.showOpenFilePicker({ multiple: false, excludeAcceptAllOption: false,
       types: [{ description: "团本（Word / PDF / 文本）", accept: {
@@ -6248,12 +6273,12 @@ function bcRelease() {
 }
 
 /* ---------- KP 那一扇：常驻悬浮的工作窗（按住金色标题行拖，拽右下角改大小） ---------- */
-var BC_UI_KEY = "coc_ob_bcast_ui_v1";
+var BC_UI_KEY = ls("bcast_ui_v1");
 var BC_UI = { float: true, x: 0, y: 0, w: 0, h: 0 };
 var BC_SEL = { t: {}, o: {}, note: "", q: "" };   /* 勾了谁 / 勾了哪些项目 / 备注 / 项目筛选 */
 var BC_POOL = [], BC_ROWS = [];                   /* 画出来的两列：onclick 只传下标，技能名不进属性 */
 var BC_POP = [];                                  /* 玩家弹窗上那几行 */
-var BCPOP_UI_KEY = "coc_ob_bcast_pop_ui_v1";
+var BCPOP_UI_KEY = ls("bcast_pop_ui_v1");
 var BCPOP = { float: false, x: 0, y: 0, w: 0, h: 0 };   /* 玩家那轮弹窗摆哪儿：拖过才记住，默认居中 */
 /* 全体在场调查员能掷的项目并集：同一把键只留一份，谁卡上有没有由玩家那端自己核 */
 function bcPool() {
@@ -6449,7 +6474,7 @@ function renderBroadcast() {
 }
 
 /* ---- OOC side chat: real-time over the same room, never stored in state, never in the log ---- */
-var CHAT_UI_KEY = "coc_ob_chat_ui_v1";
+var CHAT_UI_KEY = ls("chat_ui_v1");
 var CHAT = { ui: { float: false, x: 0, y: 0, w: 0, h: 0, dw: 0, defW: 340, defH: 420 } };
 function pushChat(m) {
   if (!m || !m.id || NET.chatSeen[m.id]) return false;
@@ -6771,6 +6796,7 @@ app.netShutdownServer = function () {
   });
 };
 window.addEventListener("pagehide", function () {
+  if (window.cocDesktop) return;
   if (MODE !== "kp" || !srvAutoOff()) return;
   try {
     fetch(srvBase() + "/shutdown", { method: "POST", body: '{"reason":"pagehide"}', keepalive: true });

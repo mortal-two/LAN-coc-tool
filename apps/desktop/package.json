@@ -1,0 +1,22 @@
+{
+  "name": "coc-tabletop-assistant",
+  "productName": "跑团助手",
+  "version": "1.1.0",
+  "description": "克苏鲁的呼唤桌面跑团辅助工具",
+  "author": "mortal-two",
+  "license": "MIT",
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test tests/*.test.js",
+    "dist": "electron-builder --win nsis && node scripts/publish-artifacts.js",
+    "dist:dir": "electron-builder --win dir"
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "25.1.0"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  }
+}
