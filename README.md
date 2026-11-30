@@ -51,11 +51,20 @@
 
 完整操作说明见每个包内的 `说明-README.txt` 与 `联机使用说明.txt`。
 
+## 许可证
+
+本项目原创代码与文档采用 [MIT License](LICENSE)，允许使用、复制、修改、合并、发布、分发、再许可和销售，前提是保留版权与许可声明；不提供担保。
+
+`node.exe` 与 `xlsx.full.min.js` 保留各自第三方许可，不受 MIT 重新许可。版本、来源、SHA-256 校验与完整许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 和 [`LICENSES/`](LICENSES/)。再分发项目发布包时，必须一并保留这些文件。
+
 ## 目录说明
 
 ```text
 .
 ├── README.md
+├── LICENSE                     # 本项目原创代码与文档的 MIT 许可
+├── THIRD_PARTY_NOTICES.md      # 第三方版本、来源、校验与分发要求
+├── LICENSES/                   # Node.js 与 SheetJS 的完整许可证
 ├── COC-KP/
 │   ├── 启动守密人端.bat
 │   ├── 停止服务器.bat
@@ -120,7 +129,7 @@
 
 - Call of Cthulhu 及相关名称、商标和规则内容的权利归其各自权利人所有。
 - 请勿将未经授权的模组、扫描书页、图片或其他受版权保护材料上传到公开仓库。
-- `node.exe` 与 `xlsx.full.min.js` 是随运行包携带的第三方组件，分别遵循其原有许可；本 README 不替代这些组件的许可声明。
+- `node.exe`（Node.js v24.15.0）与 `xlsx.full.min.js`（SheetJS 0.18.5）是随运行包携带的第三方组件，已核对为对应官方发布文件；完整许可见 [`LICENSES/`](LICENSES/)，分发要求见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ## 常见问题
 

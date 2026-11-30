@@ -3,3 +3,6 @@
 *.txt text eol=crlf
 *.js text eol=lf
 *.md text eol=crlf
+
+# 上游许可证原文含空格+制表符缩进，保持逐字原样。
+LICENSES/*.txt whitespace=-space-before-tab
