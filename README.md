@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/project-avatar.png" width="112" height="112" alt="跑团助手项目头像"></p>
+
 # 跑团助手 · COC 小工具
 
 一个面向桌面浏览器的《克苏鲁的呼唤》跑团辅助工具，按身份拆成 **守密人 KP、玩家 PL、观察者 OB** 三个发布包。支持剧本编撰、调查员卡、百分骰检定、战斗先攻、团内时钟、共享日志、本机笔记与局域网联机。
@@ -65,11 +67,16 @@
 ├── LICENSE                     # 本项目原创代码与文档的 MIT 许可
 ├── THIRD_PARTY_NOTICES.md      # 第三方版本、来源、校验与分发要求
 ├── LICENSES/                   # Node.js 与 SheetJS 的完整许可证
+├── assets/
+│   ├── app-icon.png            # 应用图标原始方形图
+│   ├── project-avatar.png      # README 与仓库展示用头像
+│   └── coc-tool.ico            # 多尺寸 Windows 图标
 ├── COC-KP/
 │   ├── 启动守密人端.bat
 │   ├── 停止服务器.bat
 │   ├── 开始.html
 │   ├── 跑团助手.html
+│   ├── coc-tool.ico
 │   ├── server.js
 │   ├── node.exe                 # 便携运行时，约 92 MB
 │   ├── xlsx.full.min.js
@@ -79,6 +86,7 @@
 │   ├── 启动玩家端.bat
 │   ├── 开始.html
 │   ├── 跑团助手.html
+│   ├── coc-tool.ico
 │   ├── xlsx.full.min.js
 │   ├── 说明-README.txt
 │   └── 联机使用说明.txt
@@ -86,6 +94,7 @@
     ├── 启动观察者端.bat
     ├── 开始.html
     ├── 跑团助手.html
+    ├── coc-tool.ico
     ├── xlsx.full.min.js
     ├── 说明-README.txt
     └── 联机使用说明.txt
