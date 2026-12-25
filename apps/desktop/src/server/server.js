@@ -1,63 +1,122 @@
 // COC online sync server - zero third-party dependency (Node core only).
-// Rooms are partitioned by campaign name (?room=NAME). Each room optionally has a
-// password set at creation. Within a room the server keeps: a monotonic seq, a
-// ring buffer of the last MAX_EVENTS events, a roster of joined clients, and a
-// snapshot blob (the last full state a client pushed, used for late joiners).
-//
-// Endpoints (all JSON):
-//   GET  /rooms                    -> { ok, rooms:[{room,players,hasPassword,seq}] }
-//   GET  /poll?room=NAME&since=NUM -> { ok, seq, events:[...], roster } | { ok:false, error:'no such room' }
-//   GET  /state?room=NAME          -> { ok, seq, snapshot, roster }   (排查用：网页不请求它，晚进房间的人靠 /join 带回的 snapshot)
-//   POST /create {room,password}   -> { ok, seq }   (KP opens/claims a room; empty password -> open)
-//   POST /join   {room,password,id,role,name} -> { ok, seq, roster, snapshot } | { ok:false, error:'wrong password'|'no such room' }
-//   POST /leave  {room,id}                    -> { ok:true }   (主动退房：KP 切团本挪去别的房间时，把旧房间在线名单里的那个自己摘掉；事件和快照一概不动)
-//   POST /event  {room,from,type,payload}     -> { ok, seq }   (type:'snapshot' also stores payload as room snapshot)
-//   POST /alive  {}                           -> { ok:true }   (KP 网页每 8 秒报平安；服务器靠这条心跳判断网页还在不在)
-//   POST /shutdown {force?}                   -> { ok:true }   只接受本机(127.0.0.1/::1)，也只在网页关掉时由 KP 端调用：
-//                  force 立即停服，否则等 12 秒，期间网页刷新重新报上心跳就撤销 —— 所以"关网页即停"不会误杀一次普通的 F5。
-// 启动脚本用隐藏窗口拉起本进程，桌面上没有命令行：诊断信息一律写到同目录 server.log。
-// Image bytes travel as type:'imgreq' / type:'imgdata' over the same /event channel; they are
-// re-requestable, so the server keeps only a short in-memory tail and never persists them.
-// Bodies are parsed as raw JSON text; the browser sends Content-Type:text/plain to
-// avoid CORS preflight. Persistence: coc_rooms.json next to this file.
+// Features:
+// - Room partitioning with optional password & session token auth
+// - SSE real-time push (/stream) with automatic fallback to HTTP polling (/poll)
+// - Server-side whisper & per-player private view filtering (never leaks to OB or other PLs)
+// - Ephemeral in-memory image & audio streaming (/audio) so media never bloats coc_rooms.json
+// - Managed desktop lifecycle (COC_MANAGED=1 disables legacy browser heartbeat auto-kill)
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 7788;
 const STORE_FILE = process.env.COC_STORE || path.join(__dirname, 'coc_rooms.json');
 const LOG_FILE = process.env.COC_LOG || path.join(__dirname, 'server.log');
+const WEB_ROOT = process.env.COC_WEB_ROOT || path.join(__dirname, '..', 'renderer');
+const MANAGED = process.env.COC_MANAGED === '1';
 const MAX_EVENTS = 2000;
 const IMG_EVENTS = 40;
-const SHUTDOWN_GRACE = 12000;     /* 关网页后等多久再退出：网页每 8 秒报一次心跳，刷新或另一个还开着的标签页都能撤销 */
-const ALIVE_SILENT = 300000;      /* 5 分钟收不到网页心跳 = 浏览器真的没了（崩溃/被强杀） */
+const MAX_AUDIO_TRACKS = 32;
+const MAX_AUDIO_BYTES = 26 * 1024 * 1024;
+const SHUTDOWN_GRACE = 12000;
+const ALIVE_SILENT = 300000;
 let lastAlive = Date.now(), everAlive = false, shutdownTimer = null;
 
-/* The launcher starts this process with no console window, so everything worth telling
-   the KP about goes to server.log next to this file. */
 function log(msg) {
   const line = new Date().toLocaleString('zh-CN', { hour12: false }) + ' ' + msg;
-  try { fs.appendFileSync(LOG_FILE, line + '\n'); } catch (e) { /* log is best-effort */ }
+  try { fs.appendFileSync(LOG_FILE, line + '\n'); } catch (e) { /* best-effort */ }
   console.log(line);
-}
-function flush() {
-  try { fs.writeFileSync(STORE_FILE, JSON.stringify(diskView())); } catch (e) { log('存档写入失败：' + e.message); }
 }
 
 const db = { rooms: {} };
+const roomStreams = new Map(); // roomName -> Set<{ res, id, role, token }>
+const audioBank = new Map();   // audioId -> { room, mime, name, buf, ts }
+
 try {
   const loaded = JSON.parse(fs.readFileSync(STORE_FILE, 'utf8'));
   if (loaded && loaded.rooms) db.rooms = loaded.rooms;
-} catch (e) { /* first run: empty */ }
+} catch (e) { /* first run */ }
 
 function ensureRoom(name) {
-  if (!db.rooms[name]) db.rooms[name] = { seq: 0, events: [], roster: {}, snapshot: null, password: null };
+  if (!db.rooms[name]) {
+    db.rooms[name] = { seq: 0, events: [], roster: {}, snapshot: null, password: null, tokens: {} };
+  }
+  if (!db.rooms[name].tokens) db.rooms[name].tokens = {};
   return db.rooms[name];
 }
 
-let saveTimer = null;
-/* imgdata events carry raw image bytes and are always re-requestable by the peer,
-   so they stay in a short in-memory tail and are never written to disk. */
+function issueToken(r, id, role) {
+  const token = crypto.randomBytes(16).toString('hex');
+  r.tokens[token] = { id: id || '', role: role || '?', ts: Date.now() };
+  const keys = Object.keys(r.tokens);
+  if (keys.length > 128) {
+    keys.sort((a, b) => (r.tokens[a].ts || 0) - (r.tokens[b].ts || 0));
+    keys.slice(0, keys.length - 128).forEach(k => delete r.tokens[k]);
+  }
+  return token;
+}
+
+function authInfo(r, token, fallbackId, fallbackRole) {
+  if (token && r.tokens && r.tokens[token]) {
+    const info = r.tokens[token];
+    info.ts = Date.now();
+    return { ok: true, id: info.id || fallbackId || '', role: info.role || fallbackRole || '?' };
+  }
+  if (!r.password) {
+    return { ok: true, id: fallbackId || '', role: fallbackRole || '?' };
+  }
+  return { ok: false };
+}
+
+/* Strip per-player private views and secrets so each client only receives what they are allowed to see */
+function filterSnapshotFor(snap, viewerId, viewerRole) {
+  if (!snap || typeof snap !== 'object') return snap;
+  if (viewerRole === 'kp') return snap;
+  const out = Object.assign({}, snap);
+  if (out.view && typeof out.view === 'object') {
+    const v = Object.assign({}, out.view);
+    const privMap = v.privateViews;
+    delete v.privateViews;
+    if (viewerRole === 'pl' && viewerId && privMap && privMap[viewerId]) {
+      const pv = privMap[viewerId];
+      if (Array.isArray(pv.clues) && pv.clues.length) v.clues = (v.clues || []).concat(pv.clues);
+      if (Array.isArray(pv.locations) && pv.locations.length) v.locations = (v.locations || []).concat(pv.locations);
+    }
+    if (Array.isArray(v.log)) {
+      v.log = v.log.filter(function (e) {
+        if (!e || !e.to) return true;
+        if (viewerRole === 'ob') return false;
+        return viewerId && (e.to === viewerId || e.by === viewerId);
+      });
+    }
+    out.view = v;
+  }
+  return out;
+}
+
+function eventVisibleTo(ev, viewerId, viewerRole) {
+  if (!ev) return false;
+  if (ev.type === 'chat' && ev.payload && ev.payload.to) {
+    if (viewerRole === 'kp') return true;
+    if (viewerRole === 'ob') return false;
+    return !!viewerId && (ev.payload.to === viewerId || ev.payload.from === viewerId || ev.from === viewerId);
+  }
+  if (ev.to) {
+    if (viewerRole === 'kp') return true;
+    if (viewerRole === 'ob') return false;
+    return !!viewerId && (ev.to === viewerId || ev.from === viewerId);
+  }
+  return true;
+}
+
+function filterEventFor(ev, viewerId, viewerRole) {
+  if (ev.type === 'snapshot') {
+    return Object.assign({}, ev, { payload: filterSnapshotFor(ev.payload, viewerId, viewerRole) });
+  }
+  return ev;
+}
+
 function diskView() {
   const out = { rooms: {} };
   Object.keys(db.rooms).forEach(function (k) {
@@ -68,6 +127,12 @@ function diskView() {
   });
   return out;
 }
+
+function flush() {
+  try { fs.writeFileSync(STORE_FILE, JSON.stringify(diskView())); } catch (e) { log('存档写入失败：' + e.message); }
+}
+
+let saveTimer = null;
 function persist() {
   if (saveTimer) return;
   saveTimer = setTimeout(function () {
@@ -76,25 +141,84 @@ function persist() {
   }, 300);
 }
 
+function ssePush(roomName, eventName, dataFn) {
+  const set = roomStreams.get(roomName);
+  if (!set || !set.size) return;
+  for (const client of Array.from(set)) {
+    try {
+      const payload = typeof dataFn === 'function' ? dataFn(client) : dataFn;
+      if (payload === null || payload === undefined) continue;
+      client.res.write('event: ' + eventName + '\ndata: ' + JSON.stringify(payload) + '\n\n');
+    } catch (_) {
+      set.delete(client);
+      try { client.res.end(); } catch (__) {}
+    }
+  }
+}
+
 function send(res, code, obj) {
   const body = JSON.stringify(obj);
   res.writeHead(code, {
     'Content-Type': 'application/json; charset=utf-8',
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Allow-Headers': 'Content-Type,X-Coc-Token',
     'Cache-Control': 'no-store'
   });
   res.end(body);
 }
 
-function readBody(req) {
+function readBody(req, maxLen) {
+  const limit = maxLen || 6e6;
   return new Promise(function (resolve, reject) {
     let d = '';
-    req.on('data', function (c) { d += c; if (d.length > 5e6) req.destroy(); });
+    req.on('data', function (c) {
+      d += c;
+      if (d.length > limit) { req.destroy(); reject(new Error('body too large')); }
+    });
     req.on('end', function () { try { resolve(d ? JSON.parse(d) : {}); } catch (e) { reject(e); } });
     req.on('error', reject);
   });
+}
+
+function pruneAudioBank() {
+  if (audioBank.size <= MAX_AUDIO_TRACKS) return;
+  const entries = Array.from(audioBank.entries()).sort((a, b) => a[1].ts - b[1].ts);
+  entries.slice(0, entries.length - MAX_AUDIO_TRACKS).forEach(([k]) => audioBank.delete(k));
+}
+
+const WEB_MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.svg': 'image/svg+xml'
+};
+
+function serveWebAsset(res, pathname) {
+  let rel = pathname === '/' || pathname === '/play' ? 'web-join.html' : pathname.replace(/^\/+/, '');
+  try { rel = decodeURIComponent(rel); } catch (_) { return false; }
+  if (!rel || !/^[\w./-]+$/.test(rel) || rel.includes('..') || rel.startsWith('/')) return false;
+  if (rel === 'launcher.html' || rel === 'launcher.js') return false;
+  const rootResolved = path.resolve(WEB_ROOT);
+  const full = path.resolve(rootResolved, rel);
+  if (!full.startsWith(rootResolved + path.sep)) return false;
+  const ext = path.extname(full).toLowerCase();
+  if (!WEB_MIME[ext]) return false;
+  try {
+    const stat = fs.statSync(full);
+    if (!stat.isFile()) return false;
+    const data = fs.readFileSync(full);
+    res.writeHead(200, {
+      'Content-Type': WEB_MIME[ext],
+      'Cache-Control': 'no-cache'
+    });
+    res.end(data);
+    return true;
+  } catch (_) {
+    return false;
+  }
 }
 
 const server = http.createServer(function (req, res) {
@@ -109,12 +233,56 @@ const server = http.createServer(function (req, res) {
     return send(res, 200, { ok: true, rooms: list });
   }
 
+  /* SSE real-time stream: GET /stream?room=NAME&since=NUM&token=TOK&id=ID&role=ROLE */
+  if (req.method === 'GET' && u.pathname === '/stream') {
+    const name = u.searchParams.get('room') || 'main';
+    const r = db.rooms[name];
+    if (!r) return send(res, 404, { ok: false, error: 'no such room' });
+    const token = u.searchParams.get('token') || req.headers['x-coc-token'] || '';
+    const auth = authInfo(r, token, u.searchParams.get('id'), u.searchParams.get('role'));
+    if (!auth.ok) return send(res, 401, { ok: false, error: 'unauthorized' });
+
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      'Connection': 'keep-alive',
+      'Access-Control-Allow-Origin': '*'
+    });
+    res.write(': connected\n\n');
+
+    const since = parseInt(u.searchParams.get('since') || '0', 10) || 0;
+    const missed = r.events
+      .filter(e => e.seq > since && eventVisibleTo(e, auth.id, auth.role))
+      .map(e => filterEventFor(e, auth.id, auth.role));
+    res.write('event: init\ndata: ' + JSON.stringify({ seq: r.seq, events: missed, roster: r.roster }) + '\n\n');
+
+    const client = { res, id: auth.id, role: auth.role, token };
+    if (!roomStreams.has(name)) roomStreams.set(name, new Set());
+    roomStreams.get(name).add(client);
+
+    const ping = setInterval(() => {
+      try { res.write(': ping\n\n'); } catch (_) { clearInterval(ping); }
+    }, 20000);
+    req.on('close', () => {
+      clearInterval(ping);
+      const set = roomStreams.get(name);
+      if (set) { set.delete(client); if (!set.size) roomStreams.delete(name); }
+    });
+    return;
+  }
+
   if (u.pathname === '/poll') {
     const name = u.searchParams.get('room') || 'main';
     const r = db.rooms[name];
     if (!r) return send(res, 200, { ok: false, error: 'no such room' });
+    const token = u.searchParams.get('token') || req.headers['x-coc-token'] || '';
+    const auth = authInfo(r, token, u.searchParams.get('id'), u.searchParams.get('role'));
+    if (!auth.ok) return send(res, 401, { ok: false, error: 'unauthorized' });
+    if (auth.id && r.roster[auth.id]) r.roster[auth.id].ts = Date.now();
     const since = parseInt(u.searchParams.get('since') || '0', 10) || 0;
-    const evs = r.events.filter(function (e) { return e.seq > since; });
+    const evs = r.events
+      .filter(function (e) { return e.seq > since && eventVisibleTo(e, auth.id, auth.role); })
+      .map(function (e) { return filterEventFor(e, auth.id, auth.role); });
     return send(res, 200, { ok: true, seq: r.seq, events: evs, roster: r.roster });
   }
 
@@ -122,16 +290,22 @@ const server = http.createServer(function (req, res) {
     const name = u.searchParams.get('room') || 'main';
     const r = db.rooms[name];
     if (!r) return send(res, 200, { ok: false, error: 'no such room' });
-    return send(res, 200, { ok: true, seq: r.seq, snapshot: r.snapshot, roster: r.roster });
+    const token = u.searchParams.get('token') || req.headers['x-coc-token'] || '';
+    const auth = authInfo(r, token, u.searchParams.get('id'), u.searchParams.get('role'));
+    if (!auth.ok) return send(res, 401, { ok: false, error: 'unauthorized' });
+    return send(res, 200, { ok: true, seq: r.seq, snapshot: filterSnapshotFor(r.snapshot, auth.id, auth.role), roster: r.roster });
   }
 
   if (req.method === 'POST' && u.pathname === '/create') {
     return readBody(req).then(function (b) {
       const name = b.room || 'main';
       const r = ensureRoom(name);
-      r.password = b.password ? String(b.password) : null;
+      const nextPw = b.password ? String(b.password) : null;
+      if (r.password !== nextPw) r.tokens = {};
+      r.password = nextPw;
+      const token = issueToken(r, b.id || 'kp', 'kp');
       persist();
-      send(res, 200, { ok: true, seq: r.seq });
+      send(res, 200, { ok: true, seq: r.seq, token: token });
     }).catch(function () { send(res, 400, { ok: false, error: 'bad json' }); });
   }
 
@@ -142,18 +316,24 @@ const server = http.createServer(function (req, res) {
       if (!exists && b.role !== 'kp') return send(res, 200, { ok: false, error: 'no such room' });
       const r = ensureRoom(name);
       if (r.password && r.password !== String(b.password || '')) return send(res, 200, { ok: false, error: 'wrong password' });
-      if (b && b.id) r.roster[b.id] = { role: b.role || '?', name: b.name || '', ts: Date.now() };
+      const cid = (b && b.id) ? String(b.id) : '';
+      const crole = (b && b.role) ? String(b.role) : '?';
+      if (cid) r.roster[cid] = { role: crole, name: b.name || '', ts: Date.now() };
+      const token = issueToken(r, cid, crole);
       persist();
-      send(res, 200, { ok: true, seq: r.seq, roster: r.roster, snapshot: r.snapshot });
+      ssePush(name, 'roster', { seq: r.seq, roster: r.roster });
+      send(res, 200, { ok: true, seq: r.seq, token: token, roster: r.roster, snapshot: filterSnapshotFor(r.snapshot, cid, crole) });
     }).catch(function () { send(res, 400, { ok: false, error: 'bad json' }); });
   }
 
-  /* 主动退房：只删名单里的这个人，房间的事件、快照、密码都留着——切回来还能接着跑。 */
   if (req.method === 'POST' && u.pathname === '/leave') {
     return readBody(req).then(function (b) {
-      const r = db.rooms[b.room || 'main'];
+      const name = b.room || 'main';
+      const r = db.rooms[name];
       if (r && b.id) delete r.roster[b.id];
+      if (r && b.token && r.tokens) delete r.tokens[b.token];
       persist();
+      if (r) ssePush(name, 'roster', { seq: r.seq, roster: r.roster });
       send(res, 200, { ok: true });
     }).catch(function () { send(res, 400, { ok: false, error: 'bad json' }); });
   }
@@ -162,8 +342,13 @@ const server = http.createServer(function (req, res) {
     return readBody(req).then(function (b) {
       const name = b.room || 'main';
       const r = ensureRoom(name);
+      const token = b.token || req.headers['x-coc-token'] || '';
+      const auth = authInfo(r, token, b.from, b.role);
+      if (!auth.ok) return send(res, 401, { ok: false, error: 'unauthorized' });
+      if (b.from && r.roster[b.from]) r.roster[b.from].ts = Date.now();
       r.seq += 1;
       const ev = { seq: r.seq, from: b.from || '?', type: b.type || 'msg', payload: b.payload, ts: Date.now() };
+      if (b.to) ev.to = String(b.to);
       r.events.push(ev);
       if (r.events.length > MAX_EVENTS) r.events.splice(0, r.events.length - MAX_EVENTS);
       if (b.type === 'imgdata') {
@@ -176,19 +361,59 @@ const server = http.createServer(function (req, res) {
       }
       if (b.type === 'snapshot') r.snapshot = b.payload;
       persist();
+      ssePush(name, 'ev', client => {
+        if (!eventVisibleTo(ev, client.id, client.role)) return null;
+        return { seq: r.seq, event: filterEventFor(ev, client.id, client.role), roster: r.roster };
+      });
       send(res, 200, { ok: true, seq: r.seq });
     }).catch(function () { send(res, 400, { ok: false, error: 'bad json' }); });
   }
 
-  /* Only this machine may stop the server: the web page calls it when the KP ends the
-     session, and the PL side lives on other machines where 127.0.0.1 is their own box. */
+  /* Ephemeral LAN audio upload & streaming for KP Soundboard / BGM */
+  if (req.method === 'POST' && u.pathname === '/audio') {
+    return readBody(req, Math.ceil(MAX_AUDIO_BYTES * 1.4)).then(function (b) {
+      const name = b.room || 'main';
+      const r = ensureRoom(name);
+      const token = b.token || req.headers['x-coc-token'] || '';
+      const auth = authInfo(r, token, b.from, 'kp');
+      if (!auth.ok) return send(res, 401, { ok: false, error: 'unauthorized' });
+      if (!b.data || typeof b.data !== 'string') return send(res, 400, { ok: false, error: 'missing audio data' });
+      const buf = Buffer.from(b.data, 'base64');
+      if (buf.length > MAX_AUDIO_BYTES) return send(res, 413, { ok: false, error: 'audio too large' });
+      const id = (b.id && /^[\w-]{1,64}$/.test(b.id)) ? b.id : crypto.randomBytes(8).toString('hex');
+      audioBank.set(id, { room: name, mime: String(b.mime || 'audio/mpeg'), name: String(b.name || 'track'), buf, ts: Date.now() });
+      pruneAudioBank();
+      send(res, 200, { ok: true, id: id, bytes: buf.length });
+    }).catch(function () { send(res, 400, { ok: false, error: 'bad audio upload' }); });
+  }
+
+  if (req.method === 'GET' && u.pathname.startsWith('/audio/')) {
+    const id = decodeURIComponent(u.pathname.slice('/audio/'.length));
+    const item = audioBank.get(id);
+    if (!item) return send(res, 404, { ok: false, error: 'audio not found' });
+    const r = db.rooms[item.room];
+    if (r) {
+      const token = u.searchParams.get('token') || req.headers['x-coc-token'] || '';
+      const auth = authInfo(r, token, u.searchParams.get('id'), u.searchParams.get('role'));
+      if (!auth.ok) return send(res, 401, { ok: false, error: 'unauthorized' });
+    }
+    res.writeHead(200, {
+      'Content-Type': item.mime,
+      'Content-Length': item.buf.length,
+      'Accept-Ranges': 'bytes',
+      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'no-store'
+    });
+    return res.end(item.buf);
+  }
+
   if (req.method === 'POST' && u.pathname === '/alive') {
     lastAlive = Date.now(); everAlive = true;
     if (shutdownTimer) {
       clearTimeout(shutdownTimer); shutdownTimer = null;
       log('网页又报上心跳了，撤销刚才的关闭请求（应该只是刷新了页面）。');
     }
-    return send(res, 200, { ok: true });
+    return send(res, 200, { ok: true, managed: MANAGED });
   }
 
   if (req.method === 'POST' && u.pathname === '/shutdown') {
@@ -202,6 +427,9 @@ const server = http.createServer(function (req, res) {
         flush(); send(res, 200, { ok: true, closed: true });
         return setTimeout(function () { process.exit(0); }, 120);
       }
+      if (MANAGED) {
+        return send(res, 200, { ok: true, managed: true });
+      }
       log('收到关闭请求（关网页），' + (SHUTDOWN_GRACE / 1000) + ' 秒内若网页重新报心跳就撤销——只在真关掉时才退出。');
       send(res, 200, { ok: true, closing: true, grace: SHUTDOWN_GRACE });
       if (shutdownTimer) clearTimeout(shutdownTimer);
@@ -209,12 +437,14 @@ const server = http.createServer(function (req, res) {
     }).catch(function () { send(res, 400, { ok: false, error: 'bad json' }); });
   }
 
+  if (req.method === 'GET' && serveWebAsset(res, u.pathname)) return;
+
   send(res, 404, { ok: false, error: 'not found' });
 });
 
 if (require.main === module) {
   server.on('error', function (err) {
-    if (err.code === 'EADDRINUSE') log('启动失败：端口 ' + PORT + ' 已被其他程序占用。关掉占用者，或让 KP 改用别的端口（在 server.js 同目录建一个 start 环境变量 PORT=7789 的启动方式）。');
+    if (err.code === 'EADDRINUSE') log('启动失败：端口 ' + PORT + ' 已被其他程序占用。可在桌面端「联机」页换一个端口重启，或关闭占用端口的程序。');
     else if (err.code === 'EACCES') log('启动失败：没有权限监听端口 ' + PORT + '（1024 以下端口需要管理员权限）。');
     else log('启动失败：' + (err.message || err));
     process.exit(1);
@@ -223,7 +453,7 @@ if (require.main === module) {
     process.on(sig, function () { log('收到 ' + sig + '，正在停服…'); flush(); process.exit(0); });
   });
   server.listen(PORT, '0.0.0.0', function () {
-    log('同步服务器已启动，端口 ' + PORT + '；存档=' + STORE_FILE);
+    log('同步服务器已启动，端口 ' + PORT + (MANAGED ? '（桌面托管）' : '') + '；存档=' + STORE_FILE);
   });
   process.on('message', function (message) {
     if (message && message.type === 'shutdown') {
@@ -232,12 +462,12 @@ if (require.main === module) {
       process.exit(0);
     }
   });
-  /* 浏览器崩溃或被强杀时，pagehide 来不及发——靠心跳断了自收。
-     只在真的收到过心跳之后才生效，免得把"起了服务器但没人打开网页"这种情况误杀。 */
-  setInterval(function () {
-    if (everAlive && Date.now() - lastAlive > ALIVE_SILENT) {
-      log('5 分钟没有网页心跳，判定浏览器已关闭，服务器自动退出。');
-      flush(); process.exit(0);
-    }
-  }, 10000).unref();
+  if (!MANAGED) {
+    setInterval(function () {
+      if (everAlive && Date.now() - lastAlive > ALIVE_SILENT) {
+        log('5 分钟没有网页心跳，判定浏览器已关闭，服务器自动退出。');
+        flush(); process.exit(0);
+      }
+    }, 10000).unref();
+  }
 }

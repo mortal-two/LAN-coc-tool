@@ -8,12 +8,14 @@ const { findUninstaller, uninstallArguments } = require('./uninstall');
 
 const ROOT = __dirname;
 const RENDERER = path.join(ROOT, '..', 'renderer');
+const RENDERER_UNPACKED = app.isPackaged ? RENDERER.replace(/app\.asar([\\/])/, 'app.asar.unpacked$1') : RENDERER;
 const SERVER_ASAR = path.join(ROOT, '..', 'server', 'server.js');
 const SERVER = app.isPackaged ? SERVER_ASAR.replace(/app\.asar([\\/])/, 'app.asar.unpacked$1') : SERVER_ASAR;
-const ICON = path.join(ROOT, '..', '..', 'resources', 'coc-tool.ico');
+const ICON = path.join(ROOT, '..', '..', 'resources', process.platform === 'darwin' ? 'app-icon.png' : 'coc-tool.ico');
 const ROLES = new Set(['kp', 'pl', 'ob']);
 const moduleFiles = new Set();
-const SERVER_PORT = 7788;
+const DEFAULT_PORT = 7788;
+let serverPort = DEFAULT_PORT;
 let win = null;
 let role = 'kp';
 let server = null;
@@ -28,6 +30,83 @@ function dataDir() {
   return path.join(app.getPath('userData'), 'server');
 }
 
+function allowedModulesFile() {
+  return path.join(app.getPath('userData'), 'allowed-modules.json');
+}
+
+function loadAllowedModules() {
+  try {
+    const raw = fs.readFileSync(allowedModulesFile(), 'utf8');
+    const list = JSON.parse(raw);
+    if (Array.isArray(list)) {
+      list.forEach(p => { if (typeof p === 'string' && p.length > 0 && p.length < 1024) moduleFiles.add(p); });
+    }
+  } catch (_) { /* first run or missing */ }
+}
+
+function saveAllowedModules() {
+  try {
+    fs.mkdirSync(app.getPath('userData'), { recursive: true });
+    const list = Array.from(moduleFiles).slice(-100);
+    fs.writeFileSync(allowedModulesFile(), JSON.stringify(list, null, 2), 'utf8');
+  } catch (_) {}
+}
+
+function mediaRoot() {
+  return path.join(app.getPath('userData'), 'media');
+}
+
+function safeSegment(seg, fallback) {
+  const s = String(seg || '').trim();
+  if (!s) return fallback || '';
+  if (!/^[a-zA-Z0-9._\-\u4e00-\u9fa5]{1,80}$/.test(s)) return null;
+  if (s === '.' || s === '..') return null;
+  return s;
+}
+
+function mediaFilePath(roleSeg, bucketSeg, idSeg) {
+  const r = ROLES.has(roleSeg) ? roleSeg : null;
+  const b = safeSegment(bucketSeg, '_global');
+  const id = safeSegment(idSeg);
+  if (!r || !b || !id) throw new Error('无效的媒体标识');
+  const base = path.resolve(mediaRoot());
+  const full = path.resolve(base, r, b, id + '.dat');
+  if (!full.startsWith(base + path.sep)) throw new Error('越界媒体路径');
+  return full;
+}
+
+function mediaBucketDir(roleSeg, bucketSeg) {
+  const r = ROLES.has(roleSeg) ? roleSeg : null;
+  const b = safeSegment(bucketSeg, '_global');
+  if (!r || !b) throw new Error('无效的媒体桶标识');
+  const base = path.resolve(mediaRoot());
+  const full = path.resolve(base, r, b);
+  if (!full.startsWith(base + path.sep)) throw new Error('越界媒体目录');
+  return full;
+}
+
+function listNetworkAddresses(port) {
+  const nets = os.networkInterfaces() || {};
+  const list = [];
+  Object.keys(nets).forEach(name => {
+    (nets[name] || []).forEach(info => {
+      if (!info || info.family !== 'IPv4' || info.internal) return;
+      const ip = info.address;
+      let kind = '局域网';
+      let rank = 2;
+      if (/^26\./.test(ip) || /radmin/i.test(name)) { kind = 'Radmin VPN'; rank = 0; }
+      else if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip) || /tailscale/i.test(name)) { kind = 'Tailscale'; rank = 0; }
+      else if (/zerotier/i.test(name)) { kind = 'ZeroTier'; rank = 0; }
+      else if (/^192\.168\./.test(ip)) { kind = '局域网 (Wi-Fi/有线)'; rank = 1; }
+      else if (/^10\./.test(ip)) { kind = '内网 (10.x)'; rank = 1; }
+      else if (/^172\.(1[6-9]|2\d|3[01])\./.test(ip)) { kind = '内网 (172.x)'; rank = 2; }
+      list.push({ ip, iface: name, kind, rank, url: `http://${ip}:${port}` });
+    });
+  });
+  list.sort((a, b) => a.rank - b.rank || a.ip.localeCompare(b.ip));
+  return list;
+}
+
 function stopServer() {
   if (!server) return Promise.resolve();
   const child = server;
@@ -40,9 +119,12 @@ function stopServer() {
   });
 }
 
-async function startServer() {
-  if (server) return { ok: true, port: SERVER_PORT };
+async function startServer(customPort) {
+  const wantPort = Number.isInteger(customPort) && customPort >= 1024 && customPort <= 65535 ? customPort : serverPort;
+  if (server && wantPort === serverPort) return { ok: true, port: serverPort };
+  if (server && wantPort !== serverPort) await stopServer();
   if (serverStarting) return serverStarting;
+  serverPort = wantPort;
   serverStarting = new Promise(resolve => {
     fs.mkdirSync(dataDir(), { recursive: true });
     const child = utilityProcess.fork(SERVER, [], {
@@ -50,7 +132,9 @@ async function startServer() {
       cwd: path.dirname(SERVER),
       env: {
         ...process.env,
-        PORT: String(SERVER_PORT),
+        PORT: String(serverPort),
+        COC_MANAGED: '1',
+        COC_WEB_ROOT: RENDERER_UNPACKED,
         COC_STORE: path.join(dataDir(), 'coc_rooms.json'),
         COC_LOG: path.join(dataDir(), 'server.log')
       },
@@ -71,7 +155,7 @@ async function startServer() {
     };
     const timer = setTimeout(() => finish({ ok: false, error: '服务器启动超时，请查看 server.log' }), 8000);
     child.stdout.on('data', chunk => {
-      if (String(chunk).includes('同步服务器已启动')) finish({ ok: true, port: SERVER_PORT });
+      if (String(chunk).includes('同步服务器已启动')) finish({ ok: true, port: serverPort });
     });
     child.stderr.on('data', chunk => {
       if (!settled) finish({ ok: false, error: String(chunk).trim() || '服务器启动失败' });
@@ -131,9 +215,9 @@ async function switchRole(next) {
   }
   role = ROLES.has(next) ? next : 'kp';
   if (role === 'kp') {
-    const result = await startServer();
+    const result = await startServer(serverPort);
     if (!result.ok && win) {
-      dialog.showErrorBox('同步服务器启动失败', result.error + '\n\n仍可进入守密人端使用单机功能。');
+      dialog.showErrorBox('同步服务器启动失败', result.error + '\n\n仍可进入守密人端使用单机功能，或在「联机」页更换端口重启服务器。');
     }
   }
   if (win) win.loadURL(pageUrl('console.html'));
@@ -143,8 +227,18 @@ function registerIpc() {
   ipcMain.on('desktop:role', event => { event.returnValue = role; });
   ipcMain.on('desktop:version', event => { event.returnValue = app.getVersion(); });
   ipcMain.on('desktop:packaged', event => { event.returnValue = app.isPackaged; });
+
   ipcMain.handle('desktop:uninstall', async () => {
     if (!app.isPackaged) return { ok: false, message: '开发模式不提供卸载入口' };
+    if (process.platform !== 'win32') {
+      await dialog.showMessageBox(win, {
+        type: 'info',
+        title: '卸载跑团助手',
+        message: '在 macOS 上卸载跑团助手',
+        detail: '请退出应用后，在「应用程序」文件夹中将「跑团助手」移到废纸篓即可。\n\n如需清理本机数据，可前往目录：\n' + app.getPath('userData')
+      });
+      return { ok: false, cancelled: true };
+    }
     const result = await dialog.showMessageBox(win, {
       type: 'warning',
       buttons: ['取消', '卸载并保留数据', '卸载并删除数据'],
@@ -163,7 +257,33 @@ function registerIpc() {
     app.quit();
     return { ok: true };
   });
+
   ipcMain.handle('desktop:switch-role', (_event, next) => switchRole(next));
+
+  ipcMain.handle('desktop:net-info', () => ({
+    port: serverPort,
+    running: !!server,
+    addresses: listNetworkAddresses(serverPort)
+  }));
+
+  ipcMain.handle('desktop:restart-server', async (_event, nextPort) => {
+    const p = parseInt(nextPort, 10);
+    if (!Number.isInteger(p) || p < 1024 || p > 65535) {
+      return { ok: false, error: '端口需在 1024 ~ 65535 之间' };
+    }
+    await stopServer();
+    const res = await startServer(p);
+    return { ...res, port: serverPort, addresses: listNetworkAddresses(serverPort) };
+  });
+
+  ipcMain.handle('desktop:open-data-dir', async () => {
+    const dir = app.getPath('userData');
+    fs.mkdirSync(dir, { recursive: true });
+    const error = await shell.openPath(dir);
+    if (error) throw new Error(error);
+    return { ok: true, dir };
+  });
+
   ipcMain.handle('desktop:open-module', async () => {
     const result = await dialog.showOpenDialog(win, {
       title: '选择团本原文',
@@ -176,8 +296,10 @@ function registerIpc() {
     if (result.canceled || !result.filePaths[0]) return null;
     const filePath = result.filePaths[0];
     moduleFiles.add(filePath);
+    saveAllowedModules();
     return filePath;
   });
+
   ipcMain.handle('desktop:read-module', async (_event, filePath) => {
     if (typeof filePath !== 'string' || !moduleFiles.has(filePath)) throw new Error('请先通过系统文件选择器重新选择该文件');
     const stat = await fs.promises.stat(filePath);
@@ -185,16 +307,89 @@ function registerIpc() {
     const data = await fs.promises.readFile(filePath);
     return { name: path.basename(filePath), data: data.toString('base64') };
   });
+
+  ipcMain.handle('desktop:open-audio', async () => {
+    const result = await dialog.showOpenDialog(win, {
+      title: '选择氛围音效或背景音乐',
+      properties: ['openFile', 'multiSelections'],
+      filters: [
+        { name: '音频文件（MP3 / WAV / OGG / M4A）', extensions: ['mp3', 'wav', 'ogg', 'm4a', 'webm', 'flac'] }
+      ]
+    });
+    if (result.canceled || !result.filePaths.length) return [];
+    const mimeMap = { '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4', '.webm': 'audio/webm', '.flac': 'audio/flac' };
+    const out = [];
+    for (const filePath of result.filePaths.slice(0, 12)) {
+      const stat = await fs.promises.stat(filePath);
+      if (!stat.isFile() || stat.size > 25 * 1024 * 1024) continue;
+      const data = await fs.promises.readFile(filePath);
+      const ext = path.extname(filePath).toLowerCase();
+      out.push({
+        name: path.basename(filePath),
+        mime: mimeMap[ext] || 'audio/mpeg',
+        size: stat.size,
+        data: data.toString('base64')
+      });
+    }
+    return out;
+  });
+
+  /* Scoped desktop media storage: lifts the 5 MB localStorage cap for images */
+  ipcMain.handle('desktop:media-save', async (_event, roleSeg, bucketSeg, idSeg, dataUrl) => {
+    if (typeof dataUrl !== 'string' || dataUrl.length > 25 * 1024 * 1024) throw new Error('媒体数据无效或过大');
+    const full = mediaFilePath(roleSeg, bucketSeg, idSeg);
+    await fs.promises.mkdir(path.dirname(full), { recursive: true });
+    await fs.promises.writeFile(full, dataUrl, 'utf8');
+    return { ok: true, bytes: Buffer.byteLength(dataUrl, 'utf8') };
+  });
+
+  ipcMain.handle('desktop:media-load', async (_event, roleSeg, bucketSeg, idSeg) => {
+    const full = mediaFilePath(roleSeg, bucketSeg, idSeg);
+    try {
+      return await fs.promises.readFile(full, 'utf8');
+    } catch (_) {
+      return '';
+    }
+  });
+
+  ipcMain.handle('desktop:media-load-bucket', async (_event, roleSeg, bucketSeg) => {
+    const dir = mediaBucketDir(roleSeg, bucketSeg);
+    const out = {};
+    try {
+      const names = await fs.promises.readdir(dir);
+      for (const n of names) {
+        if (!n.endsWith('.dat')) continue;
+        const id = n.slice(0, -4);
+        out[id] = await fs.promises.readFile(path.join(dir, n), 'utf8');
+      }
+    } catch (_) {}
+    return out;
+  });
+
+  ipcMain.handle('desktop:media-delete', async (_event, roleSeg, bucketSeg, idSeg) => {
+    const full = mediaFilePath(roleSeg, bucketSeg, idSeg);
+    try { await fs.promises.unlink(full); } catch (_) {}
+    return { ok: true };
+  });
+
+  ipcMain.handle('desktop:media-purge', async (_event, roleSeg, bucketSeg) => {
+    const dir = mediaBucketDir(roleSeg, bucketSeg);
+    try { await fs.promises.rm(dir, { recursive: true, force: true }); } catch (_) {}
+    return { ok: true };
+  });
+
   ipcMain.handle('desktop:open-help', async () => {
     const help = path.join(ROOT, '..', '..', 'resources', '联机使用说明.txt');
     const error = await shell.openPath(help);
     if (error) throw new Error(error);
   });
+
   ipcMain.handle('desktop:check-update', async () => {
     if (!app.isPackaged) return { ok: false, message: '开发模式不检查更新' };
     const result = await autoUpdater.checkForUpdates();
     return { ok: true, version: result && result.updateInfo && result.updateInfo.version };
   });
+
   ipcMain.handle('desktop:install-update', () => {
     if (!app.isPackaged) return { ok: false };
     autoUpdater.quitAndInstall();
@@ -211,17 +406,28 @@ if (!app.requestSingleInstanceLock()) {
     if (win) win.focus();
   });
   app.whenReady().then(() => {
+    loadAllowedModules();
     protocol.handle('app', async request => {
       const url = new URL(request.url);
       if (url.hostname !== 'coc') return new Response('Forbidden', { status: 403 });
-      let name;
-      try { name = decodeURIComponent(url.pathname.slice(1)); } catch (_) { return new Response('Bad request', { status: 400 }); }
-      if (!/^[\w.-]+$/.test(name)) return new Response('Forbidden', { status: 403 });
-      const file = path.join(RENDERER, name);
-      if (!file.startsWith(RENDERER + path.sep)) return new Response('Forbidden', { status: 403 });
+      let rel;
+      try { rel = decodeURIComponent(url.pathname.slice(1)); } catch (_) { return new Response('Bad request', { status: 400 }); }
+      if (!rel || !/^[\w./-]+$/.test(rel) || rel.includes('..') || rel.startsWith('/')) {
+        return new Response('Forbidden', { status: 403 });
+      }
+      const rootResolved = path.resolve(RENDERER);
+      const file = path.resolve(rootResolved, rel);
+      if (!file.startsWith(rootResolved + path.sep)) return new Response('Forbidden', { status: 403 });
       try {
         const data = await fs.promises.readFile(file);
-        const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.ico': 'image/x-icon' };
+        const types = {
+          '.html': 'text/html; charset=utf-8',
+          '.js': 'text/javascript; charset=utf-8',
+          '.css': 'text/css; charset=utf-8',
+          '.png': 'image/png',
+          '.ico': 'image/x-icon',
+          '.svg': 'image/svg+xml'
+        };
         return new Response(data, { headers: { 'Content-Type': types[path.extname(file)] || 'application/octet-stream' } });
       } catch (_) { return new Response('Not found', { status: 404 }); }
     });

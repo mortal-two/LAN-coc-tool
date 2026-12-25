@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<title>跑团助手 · 手机/平板快捷进房</title>
+<style>
+:root{color-scheme:dark;--bg:#0d0b10;--panel:#1c1522;--panel2:#241a2b;--line:#3a2c44;--ink:#e7ddcf;--muted:#a898b2;--gold:#c8a24b;--gold2:#e6c877;--danger:#b5483a}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;padding:20px 14px 40px;color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:radial-gradient(circle at 20% 5%,#33213f,transparent 50%),linear-gradient(150deg,#151019,var(--bg));display:flex;justify-content:center;align-items:flex-start}
+main{width:min(540px,100%)}
+header{text-align:center;margin-bottom:20px}
+header img{width:64px;height:64px;border-radius:16px;box-shadow:0 8px 24px #0008}
+h1{margin:10px 0 4px;font-size:24px;letter-spacing:3px;color:var(--gold2)}
+header p{margin:0;color:var(--muted);font-size:13px}
+.card{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:14px;box-shadow:0 12px 32px #0006}
+label{display:block;font-size:12px;color:var(--muted);margin:10px 0 4px}
+input,select{width:100%;min-height:42px;padding:8px 11px;border-radius:8px;border:1px solid var(--line);background:#120d17;color:var(--ink);font:inherit;font-size:15px}
+input:focus,select:focus{outline:none;border-color:var(--gold)}
+.roles{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:6px}
+.role-btn{border:1px solid var(--line);border-radius:12px;padding:14px 12px;background:#120d17;color:var(--ink);text-align:left;cursor:pointer;font:inherit}
+.role-btn.on{border-color:var(--gold);background:rgba(200,162,75,.14)}
+.role-btn b{display:block;color:var(--gold2);font-size:16px;margin-bottom:3px}
+.role-btn span{font-size:12px;color:var(--muted);line-height:1.45;display:block}
+.row{display:flex;gap:8px;align-items:center}
+.row > *{flex:1}
+.row > button{flex:none}
+button.pri{width:100%;margin-top:16px;min-height:46px;border-radius:10px;border:1px solid var(--gold);background:linear-gradient(180deg,var(--gold2),var(--gold));color:#1a1408;font:inherit;font-size:16px;font-weight:700;letter-spacing:2px;cursor:pointer}
+button.ghost{min-height:42px;padding:0 14px;border-radius:8px;border:1px solid var(--gold);background:transparent;color:var(--gold2);font:inherit;font-size:13px;cursor:pointer}
+.status{margin-top:12px;font-size:13px;color:var(--muted);text-align:center;min-height:20px}
+.status.err{color:#e9a99f}
+.hint{font-size:12px;color:var(--muted);line-height:1.6;margin-top:10px}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="/app-icon.png" alt="跑团助手">
+    <h1>跑团助手</h1>
+    <p>免安装浏览器直连 · 手机 / 平板 / 电脑通用</p>
+  </header>
+
+  <section class="card">
+    <label style="margin-top:0">选择本次身份</label>
+    <div class="roles">
+      <button type="button" class="role-btn on" id="rPl" data-role="pl"><b>🔦 玩家 PL</b><span>建卡/导卡、掷骰检定、接收线索与小纸条</span></button>
+      <button type="button" class="role-btn" id="rOb" data-role="ob"><b>👁 观察者 OB</b><span>只读观看公开局面与记录，可场外聊天</span></button>
+    </div>
+
+    <label>选择房间（自动连接当前 KP 服务器）</label>
+    <div class="row">
+      <select id="roomSel"><option value="">正在读取房间列表…</option></select>
+      <button type="button" class="ghost" id="btnRefresh">刷新</button>
+    </div>
+
+    <label>或手动填写团本房间名</label>
+    <input id="roomIn" placeholder="与 KP 建房的团本名一致">
+
+    <label>房间密码（若 KP 未设密码可留空）</label>
+    <input id="pwIn" type="password" placeholder="有锁才需要">
+
+    <label>你的显示名（建议填调查员名）</label>
+    <input id="nameIn" placeholder="如：艾伦·韦克菲尔德">
+
+    <button type="button" class="pri" id="btnEnter">进入房间 ▸</button>
+    <div class="status" id="status"></div>
+    <div class="hint">数据保存在当前设备的浏览器本地，不会影响 KP 电脑的数据。若刷新后想换身份，可随时点击顶栏身份标签返回本页。</div>
+  </section>
+</main>
+<script>
+(function () {
+  var role = "pl";
+  var roomSel = document.getElementById("roomSel");
+  var roomIn = document.getElementById("roomIn");
+  var pwIn = document.getElementById("pwIn");
+  var nameIn = document.getElementById("nameIn");
+  var statusEl = document.getElementById("status");
+
+  function setStatus(msg, err) {
+    statusEl.textContent = msg || "";
+    statusEl.className = "status" + (err ? " err" : "");
+  }
+
+  document.querySelectorAll("[data-role]").forEach(function (btn) {
+    btn.onclick = function () {
+      role = btn.getAttribute("data-role") || "pl";
+      document.querySelectorAll("[data-role]").forEach(function (b) { b.classList.toggle("on", b === btn); });
+    };
+  });
+
+  function loadRooms() {
+    setStatus("正在读取 KP 服务器房间列表…");
+    fetch("/rooms").then(function (r) { return r.json(); }).then(function (d) {
+      var list = (d && d.rooms) || [];
+      roomSel.innerHTML = '<option value="">— 选择团本房间 —</option>' + list.map(function (x) {
+        return '<option value="' + x.room.replace(/"/g, "&quot;") + '">' + x.room + " (" + x.players + "人" + (x.hasPassword ? " · 🔒" : "") + ")</option>";
+      }).join("");
+      if (list.length === 1) {
+        roomSel.value = list[0].room;
+        if (!roomIn.value.trim()) roomIn.value = list[0].room;
+      }
+      setStatus(list.length ? ("已发现 " + list.length + " 个房间") : "当前还没有房间：请等 KP 点击「建房并开播」后点刷新");
+    }).catch(function () {
+      setStatus("暂时无法读取房间列表，请确认与 KP 处于同一局域网", true);
+    });
+  }
+
+  roomSel.onchange = function () { if (roomSel.value) roomIn.value = roomSel.value; };
+  document.getElementById("btnRefresh").onclick = loadRooms;
+
+  document.getElementById("btnEnter").onclick = function () {
+    var room = (roomIn.value || roomSel.value || "").trim();
+    var pw = pwIn.value || "";
+    var name = (nameIn.value || "").trim();
+    try {
+      sessionStorage.setItem("coc_web_join", JSON.stringify({ room: room, pw: pw, name: name, base: location.origin, auto: !!room }));
+    } catch (e) {}
+    location.href = "/console.html?role=" + encodeURIComponent(role) + (room ? ("&room=" + encodeURIComponent(room)) : "");
+  };
+
+  loadRooms();
+})();
+</script>
+</body>
+</html>

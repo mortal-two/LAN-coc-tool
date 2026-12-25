@@ -9,6 +9,7 @@ files:
   - package.json
 asarUnpack:
   - src/server/**/*
+  - src/renderer/**/*
 extraResources:
   - from: resources
     filter:
@@ -31,6 +32,24 @@ nsis:
   multiLanguageInstaller: true
   displayLanguageSelector: false
   license: resources/licenses/Project-MIT.txt
+mac:
+  category: public.app-category.games
+  icon: resources/app-icon.png
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  identity: null
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+    - target: zip
+      arch:
+        - arm64
+        - x64
+  artifactName: coc-tabletop-assistant-mac-${version}-${arch}.${ext}
+dmg:
+  title: 跑团助手 ${version}
 publish:
   provider: github
   owner: mortal-two

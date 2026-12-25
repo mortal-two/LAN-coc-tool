@@ -1,4 +1,4 @@
-name: Build Windows release
+name: Build Windows & macOS release
 
 on:
   push:
@@ -35,10 +35,10 @@ jobs:
       - name: Electron smoke test
         working-directory: apps/desktop
         run: node tests/electron-smoke.js
-      - name: Build unsigned installer
+      - name: Build unsigned Windows installer
         working-directory: apps/desktop
         run: npm run dist
-      - name: Publish GitHub release
+      - name: Publish Windows release assets
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.inputs.tag || github.ref_name }}
@@ -47,5 +47,37 @@ jobs:
             coc-tabletop-assistant-setup-*.exe.blockmap
             latest.yml
             SHA256SUMS.txt
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Install dependencies
+        working-directory: apps/desktop
+        run: npm ci
+      - name: Test
+        working-directory: apps/desktop
+        run: npm test
+      - name: Build unsigned macOS DMG & ZIP
+        working-directory: apps/desktop
+        run: npm run dist:mac
+      - name: Publish macOS release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          files: |
+            coc-tabletop-assistant-mac-*.dmg
+            coc-tabletop-assistant-mac-*.zip
+            coc-tabletop-assistant-mac-*.blockmap
+            latest-mac.yml
           fail_on_unmatched_files: true
           generate_release_notes: true

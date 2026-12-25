@@ -6,9 +6,12 @@ const vm = require('node:vm');
 const { spawn } = require('node:child_process');
 const net = require('node:net');
 const { findUninstaller, uninstallArguments } = require('../src/main/uninstall');
+const rules = require('../src/renderer/js/rules');
+const replay = require('../src/renderer/js/replay');
 
 const root = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(root, 'src/renderer/console.html'), 'utf8');
+const appJs = fs.readFileSync(path.join(root, 'src/renderer/js/console-app.js'), 'utf8');
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -21,23 +24,26 @@ function freePort() {
   });
 }
 
-function request(port, route, body) {
+function request(port, route, body, headers = {}) {
   return fetch('http://127.0.0.1:' + port + route, {
     method: body === undefined ? 'GET' : 'POST',
-    headers: { 'Content-Type': 'text/plain' },
+    headers: { 'Content-Type': 'text/plain', ...headers },
     body: body === undefined ? undefined : JSON.stringify(body)
-  }).then(response => response.json());
+  }).then(async response => ({ status: response.status, json: await response.json() }));
 }
 
-test('runtime role selects the matching legacy storage prefix', () => {
+test('runtime role selects the matching legacy storage prefix and console is modularized', () => {
   const roleSource = fs.readFileSync(path.join(root, 'src/renderer/role.js'), 'utf8');
   for (const role of ['kp', 'pl', 'ob']) {
     const context = { location: { search: '?role=' + role }, window: {}, URLSearchParams };
     vm.runInNewContext(roleSource, context);
     assert.equal(context.window.COC_ROLE, role);
   }
-  assert.match(html, /function ls\(suffix\)\{ return "coc_" \+ PKG \+ "_" \+ suffix; \}/);
-  assert.doesNotMatch(html, /var PKG = "kp"/);
+  assert.match(html, /<link rel="stylesheet" href="styles\.css">/);
+  assert.match(html, /<script src="js\/rules\.js"><\/script>/);
+  assert.match(html, /<script src="js\/console-app\.js"><\/script>/);
+  assert.match(appJs, /function ls\(suffix\)\{ return "coc_" \+ PKG \+ "_" \+ suffix; \}/);
+  assert.doesNotMatch(appJs, /var PKG = "kp"/);
 });
 
 test('preload exposes no generic filesystem or Node bridge', () => {
@@ -59,11 +65,85 @@ test('uninstaller is discovered relative to the installed executable', () => {
   }
 });
 
-test('embedded server isolates data and serves create, join, event and poll', async () => {
+test('CoC 7e rules engine fixes Know, Build, Major Wound, firearms DB, 2 bonus/penalty, and opposed rolls', () => {
+  const dv = rules.derived({ age: 30, attributes: { str: 50, con: 55, siz: 65, dex: 60, app: 50, int: 75, pow: 60, edu: 80, luck: 50 } });
+  assert.equal(dv.know, 80); // Know === EDU (not EDU/5)
+  assert.equal(dv.idea, 75);
+  assert.equal(dv.hpMax, 12);
+  assert.equal(dv.majorWound, 6); // floor(12/2) === 6 (not hardcoded 10)
+  assert.deepEqual(rules.dbBuild(25, 30), { db: '-2', build: -2 });
+  assert.deepEqual(rules.dbBuild(40, 40), { db: '-1', build: -1 });
+  assert.deepEqual(rules.dbBuild(60, 60), { db: '0', build: 0 });
+  assert.deepEqual(rules.dbBuild(80, 80), { db: '+1d4', build: 1 });
+  assert.deepEqual(rules.dbBuild(90, 90), { db: '+1d6', build: 2 });
+  assert.deepEqual(rules.dbBuild(120, 120), { db: '+2d6', build: 3 });
+
+  // Firearm (dbMode: none) must NOT add melee DB; negative DB must floor at 0
+  const pistol = rules.rollWeaponDamage('5', '+2d6', 'none', () => 0.99);
+  assert.equal(pistol.total, 5);
+  assert.equal(pistol.dbAdd, '');
+  const weakPunch = rules.rollWeaponDamage('1', '-2', 'full', () => 0);
+  assert.equal(weakPunch.total, 0);
+
+  // House vs 7e judge
+  assert.equal(rules.judge(60, 4, 'house').crit, true);
+  assert.equal(rules.judge(60, 4, '7e').crit, false);
+  assert.equal(rules.judge(60, 1, '7e').crit, true);
+  assert.equal(rules.judge(60, 96, '7e').fumble, false);
+  assert.equal(rules.judge(40, 96, '7e').fumble, true);
+  assert.equal(rules.judge(60, 100, '7e').fumble, true);
+
+  // 2 bonus/penalty dice produce 3 tens dice
+  const b2 = rules.rollPercentile('bonus2', () => 0.5);
+  assert.equal(b2.tens.length, 3);
+
+  // Opposed roll comparison
+  const cmp1 = rules.compareOpposed(
+    { name: 'A', target: 60, j: rules.judge(60, 25, '7e') }, // hard
+    { name: 'B', target: 80, j: rules.judge(80, 50, '7e') }  // regular
+  );
+  assert.equal(cmp1.winner, 'a');
+  const cmp2 = rules.compareOpposed(
+    { name: 'A', target: 60, j: rules.judge(60, 50, '7e') },
+    { name: 'B', target: 75, j: rules.judge(75, 60, '7e') }
+  );
+  assert.equal(cmp2.winner, 'b');
+
+  // Madness & skill growth & random char
+  const mad = rules.rollMadness('realtime', () => 0);
+  assert.equal(mad.roll, 1);
+  assert.equal(mad.durationUnit, '轮');
+  const gr = rules.rollSkillGrowth(50, () => 0.8);
+  assert.equal(gr.improved, true);
+  assert.ok(gr.after > 50);
+  const gen = rules.rollCoc7eAttributes(() => 0.5);
+  assert.ok(gen.sumNoLuck > 0);
+});
+
+test('replay exporter builds standalone HTML and Markdown while respecting KP-only filter', () => {
+  const sampleLogs = [
+    { id: '2', t: '21:05:00', kind: 'note', byName: 'KP', text: '密室门开了', priv: 0 },
+    { id: '1', t: '21:00:00', kind: 'dice', byName: 'KP', text: '私掷侦查', priv: 1 }
+  ];
+  const htmlNoPriv = replay.buildHtml({ title: '测试模组', logs: sampleLogs, includePriv: false });
+  assert.match(htmlNoPriv, /密室门开了/);
+  assert.doesNotMatch(htmlNoPriv, /私掷侦查/);
+  const mdWithPriv = replay.buildMarkdown({ title: '测试模组', logs: sampleLogs, includePriv: true });
+  assert.match(mdWithPriv, /私掷侦查/);
+  assert.match(mdWithPriv, /测试模组/);
+});
+
+test('embedded server enforces tokens, streams SSE, isolates private views/whispers, serves audio & web client', async () => {
   const port = await freePort();
   const dir = fs.mkdtempSync(path.join(root, 'tests', 'server-'));
   const child = spawn(process.execPath, [path.join(root, 'src/server/server.js')], {
-    env: { ...process.env, PORT: String(port), COC_STORE: path.join(dir, 'rooms.json'), COC_LOG: path.join(dir, 'server.log') },
+    env: {
+      ...process.env,
+      PORT: String(port),
+      COC_MANAGED: '1',
+      COC_STORE: path.join(dir, 'rooms.json'),
+      COC_LOG: path.join(dir, 'server.log')
+    },
     stdio: ['ignore', 'pipe', 'pipe']
   });
   try {
@@ -74,17 +154,86 @@ test('embedded server isolates data and serves create, join, event and poll', as
       });
       child.on('exit', code => { clearTimeout(timer); reject(new Error('server exited ' + code)); });
     });
-    assert.equal((await request(port, '/create', { room: '测试团', password: 'secret' })).ok, true);
-    assert.equal((await request(port, '/join', { room: '测试团', password: 'wrong', id: 'pl', role: 'pl' })).error, 'wrong password');
-    assert.equal((await request(port, '/join', { room: '测试团', password: 'secret', id: 'pl', role: 'pl' })).ok, true);
-    const event = await request(port, '/event', { room: '测试团', from: 'kp', type: 'snapshot', payload: { ok: true } });
-    assert.equal(event.ok, true);
-    const poll = await request(port, '/poll?room=' + encodeURIComponent('测试团') + '&since=0');
-    assert.equal(poll.events.length, 1);
-    assert.equal((await request(port, '/shutdown', { force: true })).ok, true);
+
+    // Static mobile/tablet web client serving + path traversal protection
+    const webHome = await fetch(`http://127.0.0.1:${port}/`);
+    assert.equal(webHome.status, 200);
+    assert.match(await webHome.text(), /手机\/平板快捷进房/);
+    const webConsole = await fetch(`http://127.0.0.1:${port}/console.html`);
+    assert.equal(webConsole.status, 200);
+    const webBlocked = await fetch(`http://127.0.0.1:${port}/launcher.html`);
+    assert.equal(webBlocked.status, 404);
+    const webTraversal = await fetch(`http://127.0.0.1:${port}/..%2Fmain%2Fmain.js`);
+    assert.equal(webTraversal.status, 404);
+
+    // Create room with password & verify token auth
+    const created = await request(port, '/create', { room: '测试团', password: 'secret', id: 'kp1' });
+    assert.equal(created.json.ok, true);
+    assert.ok(created.json.token);
+
+    assert.equal((await request(port, '/join', { room: '测试团', password: 'wrong', id: 'pl1', role: 'pl' })).json.error, 'wrong password');
+    const pl1Join = await request(port, '/join', { room: '测试团', password: 'secret', id: 'pl1', role: 'pl', name: '玩家1' });
+    assert.equal(pl1Join.json.ok, true);
+    const pl2Join = await request(port, '/join', { room: '测试团', password: 'secret', id: 'pl2', role: 'pl', name: '玩家2' });
+    const obJoin = await request(port, '/join', { room: '测试团', password: 'secret', id: 'ob1', role: 'ob', name: '旁观' });
+
+    // Unauthorized poll without token rejected on passworded room
+    const unauth = await request(port, '/poll?room=' + encodeURIComponent('测试团') + '&since=0');
+    assert.equal(unauth.status, 401);
+
+    // Targeted snapshot privateViews & whisper isolation
+    const snap = await request(port, '/event', {
+      room: '测试团', from: 'kp1', token: created.json.token, type: 'snapshot',
+      payload: {
+        ob: true,
+        view: {
+          clues: [{ id: 'pub1', title: '公开线索' }],
+          privateViews: { pl1: { clues: [{ id: 'sec1', title: '仅给玩家1的秘密' }], locations: [] } },
+          log: [
+            { id: 'l1', text: '公开对话' },
+            { id: 'l2', text: '给玩家1的密语', to: 'pl1', by: 'kp1' }
+          ]
+        }
+      }
+    });
+    assert.equal(snap.json.ok, true);
+
+    const pollPl1 = await request(port, `/poll?room=${encodeURIComponent('测试团')}&since=0&token=${pl1Join.json.token}&id=pl1&role=pl`);
+    const pollPl2 = await request(port, `/poll?room=${encodeURIComponent('测试团')}&since=0&token=${pl2Join.json.token}&id=pl2&role=pl`);
+    const pollOb = await request(port, `/poll?room=${encodeURIComponent('测试团')}&since=0&token=${obJoin.json.token}&id=ob1&role=ob`);
+
+    assert.equal(pollPl1.json.events[0].payload.view.clues.some(c => c.id === 'sec1'), true);
+    assert.equal(pollPl2.json.events[0].payload.view.clues.some(c => c.id === 'sec1'), false);
+    assert.equal(pollOb.json.events[0].payload.view.clues.some(c => c.id === 'sec1'), false);
+    assert.equal(pollPl1.json.events[0].payload.view.log.length, 2);
+    assert.equal(pollPl2.json.events[0].payload.view.log.length, 1);
+    assert.equal(pollOb.json.events[0].payload.view.log.length, 1);
+
+    // Whisper chat event filtered per recipient
+    await request(port, '/event', {
+      room: '测试团', from: 'kp1', to: 'pl1', token: created.json.token, type: 'chat',
+      payload: { id: 'w1', from: 'kp1', to: 'pl1', text: '私聊内容' }
+    });
+    const chatPl1 = await request(port, `/poll?room=${encodeURIComponent('测试团')}&since=${snap.json.seq}&token=${pl1Join.json.token}&id=pl1&role=pl`);
+    const chatPl2 = await request(port, `/poll?room=${encodeURIComponent('测试团')}&since=${snap.json.seq}&token=${pl2Join.json.token}&id=pl2&role=pl`);
+    assert.equal(chatPl1.json.events.length, 1);
+    assert.equal(chatPl2.json.events.length, 0);
+
+    // Audio upload & stream
+    const au = await request(port, '/audio', {
+      room: '测试团', from: 'kp1', token: created.json.token, id: 'track1', name: 'rain.mp3', mime: 'audio/mpeg',
+      data: Buffer.from('FAKEAUDIO').toString('base64')
+    });
+    assert.equal(au.json.ok, true);
+    const auGet = await fetch(`http://127.0.0.1:${port}/audio/track1?token=${pl1Join.json.token}`);
+    assert.equal(auGet.status, 200);
+    assert.equal(await auGet.text(), 'FAKEAUDIO');
+
+    // Shutdown & persistence check
+    assert.equal((await request(port, '/shutdown', { force: true })).json.ok, true);
     await new Promise(resolve => child.once('exit', resolve));
     const stored = JSON.parse(fs.readFileSync(path.join(dir, 'rooms.json'), 'utf8'));
-    assert.equal(stored.rooms['测试团'].snapshot.ok, true);
+    assert.equal(stored.rooms['测试团'].snapshot.ob, true);
   } finally {
     if (child.exitCode === null) child.kill();
     fs.rmSync(dir, { recursive: true, force: true });
