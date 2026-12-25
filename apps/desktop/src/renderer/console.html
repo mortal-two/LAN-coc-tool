@@ -12,15 +12,16 @@
   <div class="sigil">&#9733;</div>
   <h1>克苏鲁的呼唤<small id="modeSubtitle">跑团助手 · 守密人端</small></h1>
   <div class="spacer"></div>
-  <div class="chips">
+  <div class="chips" style="align-items:center">
     <span class="chip" id="modeChip" title="点击切换身份" onclick="app.switchRole()"></span>
-    <span class="chip" id="storageChip">本地存档</span>
+    <span class="chip" id="campChip" onclick="app.openCampaign()" title="切换或管理团本">团本</span>
     <span class="chip" id="syncChip" onclick="app.syncChipClick()">⏹ 未联机</span>
     <span class="chip" id="clockChip" style="display:none" title="团内时钟" onclick="app.clockChipClick()"></span>
-    <span class="chip" id="activeChip">未选调查员</span>
-    <span class="chip" id="campChip" onclick="app.openCampaign()">团本</span>
+    <span class="chip" id="activeChip" title="当前操作的调查员">未选调查员</span>
+    <button type="button" class="hdr-help-btn" onclick="app.openGuide()" title="使用手册与规则速查">?</button>
   </div>
 </header>
+<div id="storageChip" class="toast-chip" role="status" aria-live="polite">本地存档</div>
 
 <!-- ========== CAMPAIGN MANAGER ========== -->
 <div id="campaignModal" class="modal-mask" style="display:none">
@@ -48,11 +49,10 @@
   <div class="tab" data-view="chars">调查员</div>
   <div class="tab" data-view="san">SAN · 状态</div>
   <div class="tab kp-only" data-view="scenario">剧本 · 线索 · NPC</div>
+  <div class="tab pl-only" data-view="explore">地点 · 见闻</div>
+  <div class="tab" data-view="map">🗺 地图</div>
   <div class="tab kp-only" data-view="log">日志 · 存档</div>
-  <div class="tab" data-view="guide">使用手册</div>
-<div class="tab" data-view="net">联机</div>
-<div class="tab" data-view="explore">地点 · 见闻</div>
-<div class="tab" data-view="map">🗺 地图</div>
+  <div class="tab" data-view="net">联机</div>
 </nav>
 
 <!-- ========== OOC SIDE CHAT DRAWER (real-time, not part of the log) ========== -->
@@ -78,8 +78,12 @@
     <button id="chatSend" onclick="app.chatSend()">发送</button>
   </div>
 </div>
-<button id="chatLauncher" onclick="app.chatToggle()">聊天</button>
-<button id="audioLauncher" onclick="app.audioToggle()" title="氛围音效与 BGM 同步板：KP 触发全房间同步，PL/OB 可独立调节音量或静音">🎵 音效</button>
+<div class="float-dock" aria-label="快捷工具坞">
+  <button id="modLauncher" class="kp-only" onclick="app.modToggle()" title="把这个团本的模组原文（Word / PDF）挂在右边读">📖 原文</button>
+  <button id="noteLauncher" class="pl-only ob-hide" onclick="app.noteToggle()" title="本机记事本：仅存本机，不发给 KP">📝 笔记</button>
+  <button id="audioLauncher" onclick="app.audioToggle()" title="氛围音效与 BGM 同步板">🎵 音效</button>
+  <button id="chatLauncher" onclick="app.chatToggle()" title="场外聊天与小纸条">💬 聊天</button>
+</div>
 <div id="audioDrawer">
   <div class="mod-hd" id="audioHead" onmousedown="return app.audioGrab(event)">
     <b>氛围音效 · BGM</b><span id="audioState" class="dim">待机</span>
@@ -92,11 +96,10 @@
   </div>
   <div id="audioBody"></div>
 </div>
-<button id="modLauncher" class="kp-only" onclick="app.modToggle()" title="把这个团本的模组原文（Word / PDF）挂在右边读，不用另外开一个文件窗口">📖 团本原文</button>
 <div id="modDrawer" class="kp-only" ondragover="return app.modDrag(event)" ondragleave="app.modDragEnd(event)" ondrop="return app.modDropFile(event)">
   <div class="mod-hd" id="modHead" onmousedown="return app.modGrab(event)">
     <b>团本原文</b><span id="modFile">还没挂文件</span>
-    <button class="sm ghost mod-x" id="modX" onclick="app.modToggle(false)" title="收起（下次点右下角「📖 团本原文」）">×</button>
+    <button class="sm ghost mod-x" id="modX" onclick="app.modToggle(false)" title="收起（下次点右下角「📖 原文」）">×</button>
   </div>
   <div class="mod-bar">
     <button class="sm" onclick="app.modPick()">选择文件</button>
@@ -121,7 +124,6 @@
   <div id="modBody"></div>
   <input type="file" id="modPickInput" accept=".docx,.pdf,.txt,.md,.markdown,.doc" style="display:none" onchange="app.modUsePick(this)">
 </div>
-<button id="noteLauncher" class="pl-only ob-hide" onclick="app.noteToggle()" title="本机记事本：随手记线索、台词、跑团心得。只存你这台电脑，不发给 KP，也不进团本存档">📝 笔记</button>
 <div id="noteDrawer" class="pl-only ob-hide" ondragover="return app.noteDrag(event)" ondragleave="app.noteDragEnd(event)" ondrop="return app.noteDropFile(event)">
   <div class="mod-hd" id="noteHead" onmousedown="return app.noteGrab(event)">
     <b>笔记</b><span id="noteSaved">还没写</span>
@@ -154,13 +156,25 @@
 <main>
   <!-- ========== DICE ========== -->
   <section class="view active" id="view-dice">
+    <!-- KP 顶部紧凑工具条：把原本两张大卡（检定广播 + 团内时钟）压缩成一行 -->
+    <div class="kp-quick-bar kp-only">
+      <button class="sm" onclick="app.bcToggle()">📢 检定广播</button>
+      <span class="dim" id="bcEntryHint" style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">多选调查员批量掷检定</span>
+      <span class="kp-quick-sep"></span>
+      <span class="dim" style="flex:none">⏱ 时钟：</span>
+      <div class="row tight" id="clockCtl" style="flex:1;min-width:180px;flex-wrap:wrap;align-items:center;gap:6px;margin:0"></div>
+      <span id="clockHint" style="display:none"></span>
+      <button type="button" class="help-btn" onclick="app.showHelp('kpbar')" title="检定广播与团内时钟说明">?</button>
+    </div>
+
     <div class="grid cols-2">
+      <!-- 左列：核心技能检定 + 默认折叠的“更多掷骰” -->
       <div>
         <div class="card ob-hide">
-          <h2>技能检定 <span class="tag">d100 · 7e</span></h2>
+          <h2>技能检定 <button type="button" class="help-btn" onclick="app.showHelp('dice')" title="检定与暗骰说明">?</button><span class="tag">d100 · 7e</span></h2>
           <div class="row">
             <div class="kp-only">
-              <label title="KP 不给调查员掷检定：调查员的理智与状态在「SAN · 状态」页落账">鉴定 NPC <span class="dim">（不鉴定调查员）</span></label>
+              <label title="KP 仅鉴定 NPC；调查员状态在「SAN · 状态」落账">鉴定 NPC</label>
               <select id="dcNpc"></select>
             </div>
             <div class="pl-only">
@@ -172,166 +186,160 @@
               <select id="dcSkill"></select>
             </div>
           </div>
-          <div class="dim kp-only" style="margin-top:6px">选到标 <span class="mono">·未公开</span> 的 NPC <b>不会把他公开</b>（检定是幕后的动作）；他这条检定在跑团记录、骰池和导出日志里只写「未知NPC 检定 技能 掷 出目/目标 判定」，真名不下发。已公开的排前面。</div>
           <div class="row" style="margin-top:10px">
             <div>
               <label>目标值 (%)</label>
               <input type="number" id="dcTarget" value="50" min="1" max="99"></div>
-            <div style="flex:none;width:120px">
-              <label>修正加值（±）</label>
+            <div style="flex:none;width:104px">
+              <label>修正 (±)</label>
               <input type="number" id="dcMod" value="0" step="5" title="在目标值上加/减调整值，可正可负">
             </div>
             <div style="flex:2">
-              <label>骰况（支持 1~2 枚奖惩骰）</label>
+              <label>奖惩骰</label>
               <div class="chips">
                 <span class="chip on" data-bp="normal">常规</span>
-                <span class="chip" data-bp="bonus">1奖励</span>
-                <span class="chip" data-bp="bonus2">2奖励</span>
-                <span class="chip" data-bp="penalty">1惩罚</span>
-                <span class="chip" data-bp="penalty2">2惩罚</span>
+                <span class="chip" data-bp="bonus">1奖</span>
+                <span class="chip" data-bp="bonus2">2奖</span>
+                <span class="chip" data-bp="penalty">1惩</span>
+                <span class="chip" data-bp="penalty2">2惩</span>
               </div>
             </div>
           </div>
-          <div class="rule-bar" id="ruleModeBar">
-            <span class="dim">判级规则：</span>
-            <span class="chip on" id="ruleHouseBtn" onclick="app.setRuleMode('house')" title="01-05 大成功，95-100 大失败">简化房规 (1-5/95-100)</span>
-            <span class="chip" id="rule7eBtn" onclick="app.setRuleMode('7e')" title="01 大成功；技能<50 时 96-100 大失败，>=50 时仅 100 大失败">CoC 7e 标准</span>
-            <span class="dim" id="ruleModeNote"></span>
-          </div>
-          <div class="row" style="margin-top:10px">
-            <div><label>检定描述（可选，进日志）</label><input id="dcDesc" placeholder="如：聆听墙后的响动"></div>
-          </div>
-          <div class="row" style="margin-top:8px;align-items:center">
-            <div style="flex:2"><label>孤注一掷 Push（重骰，失败遭厄运）</label>
-              <label class="switch"><input type="checkbox" id="dcPush"><span>开启</span></label>
-            </div>
-            <div class="spacer"></div>
-          </div>
           <div class="row" id="sanInline" style="margin-top:10px;display:none;align-items:flex-end">
-            <div style="flex:1;min-width:150px"><label>SanCheck · 成功扣理智</label>
-              <input id="dcSanSucc" value="1" placeholder="常量或骰子，如 1 / 1d3 / 0" title="检定成功时扣除的理智，可写常量或骰子表达式">
+            <div style="flex:1;min-width:130px"><label>SanCheck · 成功扣理智</label>
+              <input id="dcSanSucc" value="1" placeholder="如 1 / 1d3 / 0">
             </div>
-            <div style="flex:1;min-width:150px"><label>SanCheck · 失败扣理智</label>
-              <input id="dcSanFail" value="1d6" placeholder="常量或骰子，如 1d6 / 1d10 / 1d100" title="检定失败时扣除的理智，可写常量或骰子表达式">
+            <div style="flex:1;min-width:130px"><label>SanCheck · 失败扣理智</label>
+              <input id="dcSanFail" value="1d6" placeholder="如 1d6 / 1d10">
             </div>
-            <div class="dim" style="max-width:250px;align-self:center">两个值填好后点「掷骰检定」：成功扣成功值、失败扣失败值；SAN 变化与骰点一并写入日志、进入跑团对话并同步给对方。</div>
           </div>
           <div class="die-result" id="dcResult">—</div>
           <div class="verdict" id="dcVerdict" style="display:none"></div>
           <div class="muted dim" id="dcBreak"></div>
-          <div class="toolbar" style="margin-top:14px">
-            <button onclick="app.rollSkill()">掷骰检定</button>
+          <div class="toolbar" style="margin-top:12px;margin-bottom:4px">
+            <button onclick="app.rollSkill()">🎲 掷骰检定</button>
             <button class="ghost kp-burn" id="dcBurn" style="display:none" onclick="app.burnLuck()">🔥 燃运</button>
-            <button class="ghost pl-only" onclick="app.quickRoll('san')">快速 SAN 检定</button>
-            <button class="ghost pl-only" onclick="app.quickRoll('luck')">幸运检定</button>
-            <button class="ghost pl-only" onclick="app.quickRoll('idea')">灵感检定</button>
+            <button class="sm ghost pl-only" onclick="app.quickRoll('san')">快速 SAN</button>
+            <button class="sm ghost pl-only" onclick="app.quickRoll('luck')">幸运</button>
+            <button class="sm ghost pl-only" onclick="app.quickRoll('idea')">灵感</button>
           </div>
-          <div class="dim" id="dcBurnHint" style="display:none;margin-top:8px"></div>
+          <div class="dim" id="dcBurnHint" style="display:none;margin-top:6px"></div>
+
+          <details class="fold-inline">
+            <summary>⚙ 更多选项（备注 / 孤注一掷 / 判级规则）</summary>
+            <div class="fold-in-body">
+              <div class="row" style="align-items:flex-end">
+                <div style="flex:2"><label>检定描述（可选，进日志）</label><input id="dcDesc" placeholder="如：聆听墙后的响动"></div>
+                <div style="flex:none"><label>孤注一掷 Push</label><label class="switch" style="min-height:35px"><input type="checkbox" id="dcPush"><span>重骰</span></label></div>
+              </div>
+              <div class="rule-bar" id="ruleModeBar" style="margin-top:10px;margin-bottom:0">
+                <span class="dim">判级规则：</span>
+                <span class="chip on" id="ruleHouseBtn" onclick="app.setRuleMode('house')" title="01-05 大成功，95-100 大失败">简化房规 (1-5/95-100)</span>
+                <span class="chip" id="rule7eBtn" onclick="app.setRuleMode('7e')" title="01 大成功；技能<50 时 96-100 大失败，>=50 时仅 100 大失败">CoC 7e 标准</span>
+                <span class="dim" id="ruleModeNote"></span>
+              </div>
+            </div>
+          </details>
         </div>
 
-        <div class="card ob-hide">
-          <h2>任意骰子</h2>
-          <div class="row">
-            <div style="flex:2"><label>表达式</label><input id="cxExpr" value="1d100" placeholder="如 2d6+3 / 1d100 / 3d8"></div>
-            <div><label>&nbsp;</label><button onclick="app.rollCustom()">掷</button></div>
+        <details class="card fold-card ob-hide" id="moreDiceFold">
+          <summary>🎲 更多掷骰（任意骰 / 对抗检定）<span class="tag">按需展开</span></summary>
+          <div class="fold-body">
+            <div class="mini-tabs">
+              <button type="button" class="mini-tab on" id="mdTabCustom" onclick="app.switchMoreDice('custom')">任意骰子</button>
+              <button type="button" class="mini-tab" id="mdTabOpp" onclick="app.switchMoreDice('opp')">⚔ 对抗检定</button>
+            </div>
+            <div id="moreDiceCustom">
+              <div class="row">
+                <div style="flex:2"><label>表达式</label><input id="cxExpr" value="1d100" placeholder="如 2d6+3 / 1d100 / 3d8"></div>
+                <div><label>&nbsp;</label><button onclick="app.rollCustom()">掷</button></div>
+              </div>
+              <div class="die-result" id="cxResult">—</div>
+              <div class="dim" id="cxBreak"></div>
+              <div class="chips" style="margin-top:8px">
+                <span class="chip" onclick="app.setExpr('1d100')">1d100</span>
+                <span class="chip" onclick="app.setExpr('1d6')">1d6</span>
+                <span class="chip" onclick="app.setExpr('2d6')">2d6</span>
+                <span class="chip" onclick="app.setExpr('1d10')">1d10</span>
+                <span class="chip" onclick="app.setExpr('1d4')">1d4</span>
+                <span class="chip" onclick="app.setExpr('1d8')">1d8</span>
+                <span class="chip" onclick="app.setExpr('3d6')">3d6</span>
+              </div>
+            </div>
+            <div id="moreDiceOpp" style="display:none">
+              <div class="row tight">
+                <div><label>甲方名称</label><input id="oppNameA" placeholder="如：调查员 / 斗殴"></div>
+                <div style="max-width:86px"><label>甲方%</label><input type="number" id="oppValA" value="50" min="1" max="99"></div>
+                <div style="max-width:92px"><label>骰况</label><select id="oppBpA"><option value="normal">常规</option><option value="bonus">1奖</option><option value="bonus2">2奖</option><option value="penalty">1惩</option><option value="penalty2">2惩</option></select></div>
+              </div>
+              <div class="row tight" style="margin-top:8px">
+                <div><label>乙方名称</label><input id="oppNameB" placeholder="如：邪教徒 / 闪避"></div>
+                <div style="max-width:86px"><label>乙方%</label><input type="number" id="oppValB" value="50" min="1" max="99"></div>
+                <div style="max-width:92px"><label>骰况</label><select id="oppBpB"><option value="normal">常规</option><option value="bonus">1奖</option><option value="bonus2">2奖</option><option value="penalty">1惩</option><option value="penalty2">2惩</option></select></div>
+              </div>
+              <div class="toolbar" style="margin-top:10px;margin-bottom:0">
+                <button class="sm" onclick="app.rollOpposed()">⚔ 掷对抗检定</button>
+                <button class="sm ghost" onclick="app.fillOppFromActive()">填入当前角色</button>
+              </div>
+              <div id="oppOut"></div>
+            </div>
           </div>
-          <div class="die-result" id="cxResult">—</div>
-          <div class="dim" id="cxBreak"></div>
-          <div class="chips" style="margin-top:10px">
-            <span class="chip" onclick="app.setExpr('1d100')">1d100</span>
-            <span class="chip" onclick="app.setExpr('1d6')">1d6</span>
-            <span class="chip" onclick="app.setExpr('2d6')">2d6</span>
-            <span class="chip" onclick="app.setExpr('1d10')">1d10</span>
-            <span class="chip" onclick="app.setExpr('1d4')">1d4</span>
-            <span class="chip" onclick="app.setExpr('1d8')">1d8</span>
-            <span class="chip" onclick="app.setExpr('3d6')">3d6</span>
-            <span class="chip" onclick="app.setExpr('1d1000')">1d1000</span>
-          </div>
-        </div>
+        </details>
 
-        <div class="card ob-hide">
-          <h2>对抗检定 <span class="tag">比拼成功等级 · 同级比技能值</span></h2>
-          <div class="row tight">
-            <div><label>甲方名称</label><input id="oppNameA" placeholder="如：调查员 / 斗殴"></div>
-            <div style="max-width:90px"><label>甲方技能%</label><input type="number" id="oppValA" value="50" min="1" max="99"></div>
-            <div style="max-width:96px"><label>甲方骰况</label><select id="oppBpA"><option value="normal">常规</option><option value="bonus">1奖</option><option value="bonus2">2奖</option><option value="penalty">1惩</option><option value="penalty2">2惩</option></select></div>
-          </div>
-          <div class="row tight" style="margin-top:8px">
-            <div><label>乙方名称</label><input id="oppNameB" placeholder="如：邪教徒 / 闪避"></div>
-            <div style="max-width:90px"><label>乙方技能%</label><input type="number" id="oppValB" value="50" min="1" max="99"></div>
-            <div style="max-width:96px"><label>乙方骰况</label><select id="oppBpB"><option value="normal">常规</option><option value="bonus">1奖</option><option value="bonus2">2奖</option><option value="penalty">1惩</option><option value="penalty2">2惩</option></select></div>
-          </div>
-          <div class="toolbar" style="margin-top:10px;margin-bottom:0">
-            <button class="sm" onclick="app.rollOpposed()">⚔ 掷对抗检定</button>
-            <button class="sm ghost" onclick="app.fillOppFromActive()">填入当前角色</button>
-          </div>
-          <div id="oppOut"></div>
+        <div class="card">
+          <h2>本轮骰池 <span class="tag">最近结果</span></h2>
+          <div class="log" id="recentPool" style="max-height:220px"></div>
         </div>
       </div>
 
+      <!-- 右列：跑团对话置顶 + 合一的战斗面板 -->
       <div>
-        <div class="card kp-only">
-          <h2>检定广播 <span class="tag">多选调查员 · 多选检定项</span></h2>
-          <div class="row" style="align-items:center">
-            <button onclick="app.bcToggle()">📢 打开广播窗</button>
-            <div class="dim" id="bcEntryHint" style="flex:1;min-width:0">把几个检定项一次摊给在场的调查员：各人在自己那端挑一项，点一下就用<b>他卡上的数值</b>掷完，结果进共享对话，交齐了这边会响一下。</div>
-          </div>
-        </div>
         <div class="card">
-          <h2>战斗 · 先攻与轮次 <span class="tag">按敏捷 DEX 从大到小</span></h2>
-          <div class="row tight" id="cbControl" style="flex-wrap:wrap"></div>
-          <div class="hint" id="cbHint">先攻按敏捷从高到低排；一样高看体型，再一样就按入列先后。谁动完了点那一行的「已行动」，都动过点「下一轮」。命中与伤害就在下面「战斗伤害 · 快捷」里掷，选好攻击对象点一下就把血扣掉。</div>
-          <div id="cbSeq"></div>
-        </div>
-        <div class="card kp-only">
-          <h2>参战名单 <span class="tag">已公开 NPC 可多选 · 路人按人数展开</span></h2>
-          <div id="cbPool"></div>
-        </div>
-        <div class="card ob-hide">
-          <h2>战斗伤害 · 快捷 <span class="tag">点一下即掷</span></h2>
-          <div class="row" style="align-items:flex-end">
-            <div style="flex:2"><label>攻击对象（这次伤害打在谁身上）</label>
-              <select id="dmgTarget"><option value="">无</option></select>
-            </div>
-            <div class="dim" style="flex:1;align-self:center">没选对象时不会掷伤害骰；每次掷完自动回到「无」。</div>
-          </div>
-          <div class="row tight" id="dmgQuick"></div>
-          <div class="hint">伤害骰结果写入日志、进入跑团对话并同步给对方；DB（伤害加值）按当前调查员自动累加；HP 扣在所选对象身上。</div>
-        </div>
-        <div class="card">
-          <h2>本轮骰池 <span class="tag">最近结果</span></h2>
-          <div class="log" id="recentPool" style="max-height:260px"></div>
-        </div>
-        <div class="card kp-only">
-          <h2>团内时钟 <span class="tag">虚拟时间 · 默认关闭</span></h2>
-          <div class="row tight" id="clockCtl" style="flex-wrap:wrap;align-items:center;gap:8px"></div>
-          <div class="hint" id="clockHint"></div>
-        </div>
-<div class="card">
-          <h2>跑团对话 <span class="tag">KP↔PL 实时 · 计入跑团记录</span></h2>
-          <div class="log" id="playTalk" style="max-height:240px;margin-bottom:8px"></div>
-          <textarea id="nlText" class="ob-hide" placeholder="在这里说的话会实时传给对方，并计入跑团记录（这是跑团内容，不是场外聊天）；Enter 发送，Shift+Enter 换行。" style="min-height:54px"></textarea>
-          <div class="dim ob-hide" style="margin:4px 0 2px;line-height:1.7">懒得找按钮就直接敲（行首一个点，「.」或「。」都算，指令本身不进对话）：<br>
-            <b>.r 3d6+2</b> 纯掷骰 · <b>.rh</b> 暗骰(仅自己与KP) · <b>.ra/.rc 侦查</b> 检定 · <b>.rb/.rb2</b> / <b>.rp/.rp2</b> 1~2奖惩骰 · <b>.sc 1/1d6</b> 理智<br>
-            <b>.ti</b> / <b>.li</b> 即时/总结疯狂 · <b>.en 技能</b> 成长检定 · <b>.st</b> 看角色属性 · <b>.coc</b> 随机 7e 车卡<br>
-            <span class="dim">写成「.ra 70 开门 撬痕迹」就是临时难度 + 说法 + 备注；玩家端认自己那张卡（上阵优先），守密人端认「掷骰·检定」页里选中的那个 NPC 预填的检定。</span></div>
-          <div class="row ob-hide" style="margin-top:8px;align-items:flex-end">
-            <div style="flex:1;min-width:160px"><label>加入索引跳转（消息里的标签可点开对应条目）</label><select id="nlPicker"><option value="">— 选择 地点 / 线索 / NPC —</option></select></div>
-            <div class="kp-only" style="width:180px"><label>发言 NPC（名字加在内容最前）</label><select id="nlSpeaker"><option value="">— 无 —</option></select></div>
-            <div style="width:170px"><label>🔒 密语对象（小纸条）</label><select id="nlWhisper"><option value="">全体公开</option></select></div>
+          <h2>跑团对话 <button type="button" class="help-btn ob-hide" onclick="app.showHelp('talk')" title="查看快捷骰娘指令表（.r / .ra / .sc / .rh / .ti / .coc）">?</button><span class="tag">实时同步 · 计入记录</span></h2>
+          <div class="log" id="playTalk" style="max-height:290px;margin-bottom:8px"></div>
+          <textarea id="nlText" class="ob-hide" placeholder="输入对话内容或行首敲指令（如 .ra 侦查 / .r 1d6 / .sc 1/1d6）；Enter 发送，Shift+Enter 换行" style="min-height:54px"></textarea>
+          <div class="talk-cmd-bar ob-hide">
+            <span>快捷指令：<b>.r</b> 掷骰 · <b>.rh</b> 暗骰 · <b>.ra/.rb/.rp</b> 检定 · <b>.sc</b> 理智 · <b>.ti/.li</b> 疯狂 · <b>.coc</b> 车卡</span>
           </div>
           <div id="nlRefs" class="row ob-hide" style="margin-top:6px;flex-wrap:wrap;align-items:center"></div>
-          <div class="row ob-hide" style="margin-top:6px;align-items:center;gap:8px;flex-wrap:wrap">
-            <label class="imgadd" title="可多选；自动等比压到长边 1600，不裁剪">+ 图片<input type="file" id="nlImgFile" accept="image/*" multiple style="display:none"></label>
-            <span class="dim">可以把照片 / 手稿 / 地图直接发给对面，图片随这条记录一起同步并计入跑团记录</span>
-          </div>
           <div id="nlImgs" class="imgrow ob-hide"></div>
-          
-          <div class="toolbar ob-hide" style="margin-top:10px">
+          <div class="talk-bar ob-hide">
             <button onclick="app.sendTalk()">发送 ▸</button>
-            <button class="ghost" onclick="app.nlClear()">清空草稿</button>
+            <label class="imgadd" style="padding:5px 10px" title="附带照片 / 手稿 / 地图（支持多选）">+ 图片<input type="file" id="nlImgFile" accept="image/*" multiple style="display:none"></label>
+            <button type="button" class="sm ghost" id="talkExtrasBtn" onclick="app.toggleTalkExtras()">📎 附加（索引/NPC/密语）</button>
+            <div class="spacer"></div>
+            <button class="sm ghost" onclick="app.nlClear()">清空</button>
+          </div>
+          <div id="talkExtras" class="ob-hide" style="display:none;margin-top:8px;padding:8px 10px;border:1px dashed var(--line);border-radius:8px;background:var(--bg2)">
+            <div class="row" style="align-items:flex-end">
+              <div style="flex:1;min-width:140px"><label>加入索引跳转</label><select id="nlPicker"><option value="">— 选择 地点 / 线索 / NPC —</option></select></div>
+              <div class="kp-only" style="width:160px"><label>发言 NPC</label><select id="nlSpeaker" onchange="app.syncTalkExtrasBadge()"><option value="">— 无 —</option></select></div>
+              <div style="width:155px"><label>🔒 密语对象</label><select id="nlWhisper" onchange="app.syncTalkExtrasBadge()"><option value="">全体公开</option></select></div>
+            </div>
           </div>
         </div>
+
+        <details class="card fold-card" id="combatFold">
+          <summary>⚔ 战斗面板（先攻 · 参战 · 伤害）<button type="button" class="help-btn" onclick="event.preventDefault();event.stopPropagation();app.showHelp('combat')" title="战斗与先攻说明">?</button><span class="tag" id="combatFoldTag">非战斗 · 点开进入</span></summary>
+          <div class="fold-body">
+            <div class="row tight" id="cbControl" style="flex-wrap:wrap"></div>
+            <div id="cbHint" style="display:none"></div>
+            <div id="cbSeq" style="margin-top:8px"></div>
+
+            <div class="cb-sub kp-only">
+              <div class="cb-sub-title">参战名单 <span class="dim">（已公开 NPC 可多选 · 路人按人数展开）</span></div>
+              <div id="cbPool"></div>
+            </div>
+
+            <div class="cb-sub ob-hide">
+              <div class="cb-sub-title">战斗伤害 · 快捷 <span class="dim">（选定目标点击武器即掷并扣血）</span></div>
+              <div class="row" style="align-items:flex-end;margin-bottom:6px">
+                <div style="flex:2"><label>攻击对象</label><select id="dmgTarget"><option value="">无</option></select></div>
+              </div>
+              <div class="row tight" id="dmgQuick"></div>
+            </div>
+          </div>
+        </details>
       </div>
     </div>
   </section>
@@ -342,17 +350,21 @@
       <span id="invCreateBtns" class="pl-only ob-hide" style="display:none;align-items:center;gap:8px;flex-wrap:wrap">
         <button onclick="app.newInvestigator()">+ 新建调查员</button>
         <button class="ghost" onclick="app.rollNewInvestigator()">🎲 随机车卡 (7e)</button>
-        <button class="ghost" onclick="app.addSampleInvestigator()">+ 示例调查员（测试）</button>
-        <button class="ghost" onclick="document.getElementById('xlsxFile').click()">导入 Excel 角色卡 (.xlsx)</button>
+        <div class="dd-wrap" id="charImportDd">
+          <button type="button" class="ghost" onclick="app.toggleDd('charImportDd', event)">📥 导入 / 示例 ▾</button>
+          <div class="dd-menu">
+            <button type="button" onclick="app.closeAllDd();document.getElementById('xlsxFile').click()">📊 导入 Excel 角色卡 (.xlsx)</button>
+            <button type="button" onclick="app.closeAllDd();document.getElementById('cardFile').click()">📄 导入角色卡 JSON</button>
+            <button type="button" onclick="app.closeAllDd();app.addSampleInvestigator()">🧪 载入示例调查员</button>
+          </div>
+        </div>
         <input type="file" id="xlsxFile" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" style="display:none" onchange="app.importXlsx(event)">
-        <button class="ghost" onclick="document.getElementById('cardFile').click()">导入角色卡 JSON</button>
         <input type="file" id="cardFile" accept="application/json" style="display:none" onchange="app.importCard(event)">
       </span>
       <button class="sm ghost ob-hide" onclick="app.openGrowthModal()" title="对当前调查员所有打了成长勾 ✓ 的技能统一进行幕间成长检定">✨ 幕间成长</button>
+      <button type="button" class="help-btn" onclick="app.showHelp('chars')" title="建卡与上阵规则说明">?</button>
       <div class="spacer"></div>
-      <span class="dim kp-only">这里只有 PL 提交上来的调查员：点上方名字切换要操作的那张，属性 / 技能 / HP / SAN 由你落账。建卡与 Excel 导入都在玩家端。</span>
-      <span class="dim pl-only ob-hide" id="invTipPl">一个团本只跑一张卡：先建卡或导入，再点卡上的「📤 提交本团上阵」把它交给 KP。</span>
-      <span class="dim only-ob">观察者端只读：这里的卡片与局面都来自守密人下发，本机的「地点 · 见闻」也一样能翻。</span>
+      <span class="dim pl-only ob-hide" id="invTipPl">一团一卡，完成后点卡上「📤 提交本团上阵」</span>
     </div>
     <div class="row" id="runBar" style="margin-bottom:8px;align-items:center;flex-wrap:wrap;gap:10px"></div>
     <div id="charNav" class="chips" style="margin-bottom:12px;flex-wrap:wrap"></div>
@@ -363,32 +375,31 @@
   <section class="view" id="view-san">
     <div class="grid cols-2">
       <div class="card ob-hide">
-        <h2>SAN 检定 · 理智损失 <span class="tag">7e</span></h2>
+        <h2>SAN 检定 · 理智损失 <button type="button" class="help-btn" onclick="app.showHelp('san')" title="理智与疯狂规则说明">?</button><span class="tag">7e</span></h2>
         <div class="row">
           <div><label>调查员</label><select id="sanInvestigator"></select></div>
         </div>
         <div class="row" style="margin-top:10px">
-          <div style="flex:1"><label>成功扣理智 · 自行输入</label>
-            <input id="sanSucc" value="1d3" placeholder="常量或骰子，如 1 / 1d3 / 0" title="检定成功时扣除的理智">
+          <div style="flex:1"><label>成功扣理智</label>
+            <input id="sanSucc" value="1d3" placeholder="如 1 / 1d3 / 0" title="检定成功时扣除的理智">
           </div>
-          <div style="flex:1"><label>失败扣理智 · 自行输入</label>
-            <input id="sanFail" value="1d6" placeholder="常量或骰子，如 1d6 / 1d10 / 1d100" title="检定失败时扣除的理智">
+          <div style="flex:1"><label>失败扣理智</label>
+            <input id="sanFail" value="1d6" placeholder="如 1d6 / 1d10 / 1d100" title="检定失败时扣除的理智">
           </div>
         </div>
         <div class="die-result" id="sanResult">—</div>
         <div class="verdict" id="sanVerdict" style="display:none"></div>
         <div class="muted dim" id="sanBreak"></div>
-        <div class="toolbar" style="margin-top:12px">
+        <div class="toolbar" style="margin-top:12px;margin-bottom:0">
           <button onclick="app.rollSan()">检定并扣除 SAN</button>
           <button class="ghost kp-only" onclick="app.manualSan()">手动增减 SAN</button>
           <button class="ghost" onclick="app.openMadnessModal()">🌀 疯狂症状助手</button>
         </div>
-        <div class="hint">规则：掷 d100 &le; 当前 SAN 为成功，按公式扣“成功值”；失败扣“失败值”。一次掉 5+ 可点「疯狂症状助手」做智力检定并掷即时/总结症状；单日累计掉 SAN &ge; 1/5 自动提醒不定性疯狂。<b>手动增减理智只开放给 KP</b>，PL 端只能看当前值。</div>
       </div>
 
       <div class="card only-ob">
         <h2>观察者 · 理智与状态</h2>
-        <div class="hint">旁观这一端不替任何人掷理智检定：右边是守密人下发的当前状态快照，扣多少、什么时候扣都由他落账。想记下点什么，右下角的场外聊天可以说话，其余入口都只读。</div>
+        <div class="hint">只读视图：右侧为守密人下发的调查员当前状态快照。</div>
       </div>
 
       <div class="card">
@@ -400,10 +411,11 @@
 
   <!-- ========== SCENARIO ========== -->
   <section class="view" id="view-scenario">
-    <div class="card">
-      <div class="row">
+    <div class="card" style="padding:12px 16px">
+      <div class="row" style="align-items:flex-end">
         <div style="flex:2"><label>剧本标题</label><input id="scTitle" placeholder="如：黑暗之声 / 鬼屋之影"></div>
         <div><label>&nbsp;</label><button onclick="app.setMod('title')">保存</button></div>
+        <div><label>&nbsp;</label><button class="ghost" onclick="switchTab('explore')" title="以玩家视角预览目前已公开的线索、地点与 NPC">👁 玩家视角预览</button></div>
       </div>
     </div>
     <div class="grid cols-3">
@@ -416,20 +428,18 @@
       <div class="card">
         <h2>线索 Clues <span class="tag">点✓公开</span></h2>
         <div id="clueList"></div>
-        <div class="row" style="align-items:center;margin-top:2px">
+        <div class="row" style="align-items:center;margin-top:4px">
           <button class="sm ghost" onclick="app.addClue()">+ 添加线索</button>
-          <button class="sm ghost" onclick="app.toggleAllClues()">全部展开 / 收起</button>
-          <span class="dim">点条目名展开，再点收回</span>
+          <button class="sm ghost" onclick="app.toggleAllClues()">展开 / 收起</button>
         </div>
       </div>
       <div class="card">
-        <h2>NPC 名册</h2>
+        <h2>NPC 名册 <button type="button" class="help-btn" onclick="app.showHelp('npc')" title="NPC 露面与隐藏身份说明">?</button></h2>
         <div id="npcFilterBar" class="row" style="margin-bottom:8px;align-items:center"></div>
         <div id="npcList"></div>
-        <div class="row" style="align-items:center;margin-top:2px">
+        <div class="row" style="align-items:center;margin-top:4px">
           <button class="sm ghost" onclick="app.addNpc()">+ 添加 NPC</button>
-          <button class="sm ghost" onclick="app.toggleAllNpcs()">全部展开 / 收起</button>
-          <span class="dim">点 ▸ 展开，再点收回 · 展开里预填检定（数值只有你看得见）· 地点芯片点一下就在他露面，「仅」＝只在这里公开</span>
+          <button class="sm ghost" onclick="app.toggleAllNpcs()">展开 / 收起</button>
         </div>
       </div>
     </div>
@@ -438,18 +448,18 @@
   <!-- ========== LOG ========== -->
   <section class="view" id="view-log">
     <div class="toolbar">
-      <button class="ghost" onclick="app.exportLog()">导出日志 txt</button>
       <button onclick="app.exportReplayHtml()">导出 HTML 战报</button>
-      <button class="ghost" onclick="app.exportReplayMd()">导出 Markdown 战报</button>
-      <label class="switch" title="导出 HTML / Markdown 战报时是否附带仅 KP 可见的私密检定"><input type="checkbox" id="replayPrivSw">战报含仅KP记录</label>
-      <button class="danger" onclick="app.clearLog()">清空日志</button>
+      <button class="ghost" onclick="app.exportReplayMd()">Markdown 战报</button>
+      <button class="ghost" onclick="app.exportLog()">纯文本 txt</button>
+      <label class="switch" title="导出 HTML / Markdown 战报时是否附带仅 KP 可见的私密检定"><input type="checkbox" id="replayPrivSw">含仅KP记录</label>
       <div class="spacer"></div>
       <span class="dim" id="logCount"></span>
+      <button class="sm danger ghost" onclick="app.clearLog()">清空日志</button>
     </div>
     <div class="card">
-      <h2>跑团日志 <span class="tag">搜索与筛选只挑给你看 · 纯本机</span></h2>
+      <h2>跑团日志 <span class="tag">本机搜索与筛选</span></h2>
       <div class="lfbar">
-        <input id="lfQ" style="flex:1;min-width:180px" placeholder="搜记录文字（发言、骰点结果、挂的地点/线索/NPC 名都算，空格分词当「且」）" oninput="app.lfQ(this.value)">
+        <input id="lfQ" style="flex:1;min-width:180px" placeholder="搜发言、骰点、地点/线索/NPC 名（空格分词当「且」）" oninput="app.lfQ(this.value)">
       </div>
       <div class="lfchips" id="lfChips"></div>
       <div class="lfpick" id="lfPick"></div>
@@ -457,36 +467,41 @@
       <div class="log lfres" id="lfRes" style="display:none"></div>
       <div class="log" id="fullLog" style="max-height:60vh"></div>
     </div>
-    <div class="card">
-      <h2>存档管理</h2>
-      <div class="row">
-        <div><label>存档槽位</label><input id="saveName" placeholder="本团名称/日期" value="我的团"></div>
-        <div><label>&nbsp;</label><button onclick="app.saveSlot()">保存快照</button></div>
+
+    <details class="card fold-card" id="logStorageFold">
+      <summary>🗄 存档快照 · 自动备份 · 本机空间清理 <button type="button" class="help-btn" onclick="event.preventDefault();event.stopPropagation();app.showHelp('storage')" title="快照与自动备份说明">?</button><span class="tag">低频维护 · 点开管理</span></summary>
+      <div class="fold-body">
+        <div class="subpanel" style="margin-bottom:12px">
+          <div class="cb-sub-title">📌 存档快照</div>
+          <div class="row">
+            <div><label>快照名称</label><input id="saveName" placeholder="本团名称/日期" value="我的团"></div>
+            <div><label>&nbsp;</label><button onclick="app.saveSlot()">保存快照</button></div>
+          </div>
+          <div id="slotList" style="margin-top:10px"></div>
+        </div>
+
+        <div class="subpanel" style="margin-bottom:12px">
+          <div class="cb-sub-title">🕒 本机自动备份 <span class="dim">（最多 8 份 · 不含图片）</span></div>
+          <div class="toolbar" style="margin-bottom:8px">
+            <button class="sm ghost" onclick="app.bkNow()">现在存一份</button>
+            <label class="switch"><input type="checkbox" id="bkOnSw" onchange="app.bkToggle(this.checked)">改动自动留备份</label>
+            <div class="spacer"></div>
+            <span class="dim" id="bkMeta"></span>
+          </div>
+          <div id="bkList"></div>
+        </div>
+
+        <div class="subpanel">
+          <div class="cb-sub-title">🧹 本机存档清单 <span class="dim">（查看各团占比与彻底清除）</span></div>
+          <div id="lsList"></div>
+          <div class="toolbar" style="margin-top:10px;margin-bottom:0">
+            <button class="sm danger" onclick="app.wipeAllCampaigns()">清除本机全部团本存档</button>
+            <div class="spacer"></div>
+            <span class="dim" id="lsTotal"></span>
+          </div>
+        </div>
       </div>
-      <div id="slotList" style="margin-top:10px"></div>
-      <div class="hint">数据默认存在浏览器 localStorage（键名 coc_kp_console_v1），换设备/换浏览器不会自动同步；多人实时同步请用“联机”面板（配合本机 server 与 Radmin 组网）。</div>
-    </div>
-    <div class="card">
-      <h2>本机自动备份 <span class="tag">滚动留几份 · 不走网络 · 不含图片</span></h2>
-      <div class="toolbar">
-        <button class="ghost" onclick="app.bkNow()">现在存一份</button>
-        <label class="switch" title="关掉后就不再自动留，已经存下的那些还在，可以照常恢复或删除"><input type="checkbox" id="bkOnSw" onchange="app.bkToggle(this.checked)">改动自动留备份</label>
-        <div class="spacer"></div>
-        <span class="dim" id="bkMeta"></span>
-      </div>
-      <div id="bkList" style="margin-top:10px"></div>
-      <div class="hint">整团只存一份太脆：清缓存、误点「清空本地存档」、换浏览器都能把它一次抹掉。这里在每次落盘时顺手留几份旧版本（本团最多 8 份、相邻两份至少隔 3 分钟、内容真变过才留，总共不超过 3MB，超了从最旧的开始丢），点「回到这一版」就整团退回。<b>备份只含剧本、线索、地点、NPC、日志与调查员，图片不在里面</b>——退回旧版本时，那一份引用的图片若之后被删过会显示成空位。备份存在本机浏览器里，不进团本存档、不进快照、不发给任何人，也不随「导出当前团本」走出去。</div>
-    </div>
-    <div class="card">
-      <h2>本机存档清单 <span class="tag">团本到底存在哪 · 可逐个彻底清除</span></h2>
-      <div id="lsList"></div>
-      <div class="toolbar" style="margin-top:10px">
-        <button class="danger" onclick="app.wipeAllCampaigns()">清除本机全部团本存档</button>
-        <div class="spacer"></div>
-        <span class="dim" id="lsTotal"></span>
-      </div>
-      <div class="hint">存档存在这台电脑的浏览器里（localStorage，键名以 <span class="mono">coc_kp_</span> 开头），没有存档文件夹可翻——只要这些数据还在，团本就一直出现在「团本库」里。这里把每个团本占的空间列清楚：整团存档、快照、自动备份、图片各是多少。<b>「清除这个团」会把它的所有数据一起删掉，团本跟着从列表消失；清掉之前不会留任何备份</b>，删了就找不回来，要带走请先点「导出当前团本」或「导出整团存档」。清除时要输入口令确认，打错字不算数。PL 的本机笔记、「我的标注」与聊天名是另一套数据，不在这里，也不会被动。</div>
-    </div>
+    </details>
   </section>
 
     <!-- ========== GUIDE / MANUAL ========== -->
@@ -695,12 +710,9 @@
 <div class="foot" id="foot">跑团助手 · 守密人端 · 数据只存本机 · 一切掷骰仅供桌面跑团娱乐</div>
   <!-- ========== ONLINE / 联机 ========== -->
   <section class="view" id="view-net">
-    <div class="hint">联机走局域网：KP 这台电脑用 <b>Radmin VPN</b> 组网并在本机启动 server（默认端口 7788），PL 填 KP 的内网地址加入同一“团本房间”。服务器只做转发，<b>机密内容 KP 端不外发</b>；PL <b>提交本团上阵</b>的那张调查员卡与他的投骰会回传进 KP 的日志与骰池，没提交的卡留在 PL 本机、你这边看不到。<b>调查员的数据流只有一条：PL → KP → 各 PL</b>——KP 端不建卡，只给对方落账；每个 PL 在一个团本里只有一张自己的卡，别人那份是只读副本，队友撤卡/删卡会同步到你这里。</div>
-      <div class="hint"><b>顶栏右侧那枚同步灯</b>随时告诉你联机到底通没通：<span class="mono">⏹ 未联机</span>＝没点建房/加入（本机内容照旧能用，点它会跳到这一页）；<span class="mono">◐ 连接中…</span>＝正在和服务器通第一次消息；<span class="mono">● 已同步 · 3 秒前</span>＝正常，每 1.5 秒通一次；<span class="mono">◐ 同步变慢</span>＝连着几秒没通上（服务器忙、网络抖），仍在重试；切到别的标签页时浏览器会把轮询降频，那时写 <span class="mono">◐ 后台降频 · 1 分钟前</span>，切回来就恢复；<span class="mono">⚠ 连不上服务器</span>＝点建房/加入那一下就没连上，或最后一次通消息已在 20 秒以前。后一种会额外顶一条提示、只提醒一次，之后看这盏灯就行；断掉的这段时间看到的是上次同步下来的内容，通上后自动接着走。鼠标停在灯上写着原因和下一步怎么办。</div>
-
     <div class="grid cols-2">
       <div class="card kp-only">
-        <h2>守密人 KP · 建房开播</h2>
+        <h2>守密人 KP · 建房开播 <button type="button" class="help-btn" onclick="app.showHelp('net')" title="联机与同步灯说明">?</button></h2>
         <div class="row tight" style="align-items:center">
           <label style="min-width:72px">服务器状态</label>
           <span class="chip" id="srvStatus">● 正在探测…</span>
@@ -710,137 +722,137 @@
             <button class="sm ghost" onclick="app.restartDesktopServer()">换端口重启</button>
           </span>
         </div>
-        <div class="hint" id="srvTip">网页每 8 秒向本机服务器报一次平安；关掉这个网页它就会自动退出（刷新页面、或另开一个网页不会）。</div>
+        <div class="hint" id="srvTip">内置同步服务器运行中。</div>
         <div id="netLanBox" style="display:none;margin:8px 0">
-          <label>本机局域网 / 虚拟局域网地址（点一下直接复制发给 PL / OB）</label>
+          <label>本机局域网 / Radmin 地址（点一下直接复制发给队友）</label>
           <div class="net-ip-list" id="netLanList"></div>
         </div>
-        <div class="row">
-          <div><label>服务器地址</label><input id="netBaseKp" value="http://localhost:7788" placeholder="http://内网IP:7788"></div>
-        </div>
         <div class="row" style="margin-top:8px">
-          <div><label>团本房间名（跟着团本走：切团本会自动换成这一本绑定的房间名；改它就改这一本的绑定）</label><input id="netRoomKp" onchange="app.netRoomKpChange()" placeholder="默认用当前团本名"></div>
+          <div><label>团本房间名</label><input id="netRoomKp" onchange="app.netRoomKpChange()" placeholder="默认用当前团本名"></div>
           <div><label>房间密码（可留空）</label>
             <div class="row" style="margin:0;gap:6px">
               <input id="netPwKp" type="text" placeholder="留空=无锁" style="flex:1">
               <button class="ghost" style="flex:none" onclick="app.netTogglePw()"><span id="netPwKpEye">隐藏</span></button>
             </div>
           </div>
+          <div><label>你的显示名</label><input id="netNameKp" placeholder="KP"></div>
         </div>
         <div class="row tight" style="margin-top:8px;align-items:center">
-          <label class="switch"><input type="checkbox" id="netObKp" onchange="app.netObToggle(this.checked)">允许观察者加入（旁观这一团：只看，只能用右下角聊天说话）</label>
+          <label class="switch"><input type="checkbox" id="netObKp" onchange="app.netObToggle(this.checked)">允许观察者加入（只读旁观，中途关闭即踢出）</label>
         </div>
-        <div class="hint">观察者看到的是玩家那一面：只有你已经公开的局面，机密条目、NPC 隐藏信息、你私掷的那几条一样都拿不到；他不能掷骰、不能替角色发言、也动不了任何数据，进房时在线名单里会写名字后带「· OB」。中途取消勾选，正在旁观的那一位当场退出房间。</div>
-        <div class="row" style="margin-top:8px">
-          <div><label>你的显示名（只用于房间在线列表；跑团记录里 KP 的发言一律署名「KP」，场外聊天用抽屉里的“我的聊天名”）</label><input id="netNameKp" placeholder="KP"></div>
-        </div>
-        <div class="toolbar" style="margin-top:12px">
+        <div class="toolbar" style="margin-top:12px;margin-bottom:4px">
           <button onclick="app.netConnectKp()">建房并开播</button>
           <button class="ghost" onclick="app.netPublishNow()">立即广播</button>
           <button class="danger" onclick="app.netDisconnect()">断开</button>
-          <button class="ghost" onclick="app.netShutdownServer()">关闭本机服务器</button>
+          <button class="sm ghost" onclick="app.netShutdownServer()">关闭服务器</button>
         </div>
-        <div class="row tight" id="srvAutoOffRow" style="margin-top:8px;align-items:center">
-          <label class="switch"><input type="checkbox" id="netAutoOffKp" onchange="app.netAutoOffToggle(this.checked)">关掉这个网页时顺带关闭本机服务器</label>
-        </div>
-        <div class="hint" id="srvLegacyHint">同步服务器是启动脚本在后台拉起的进程，桌面上没有窗口。停它有三条路：勾上面那个开关（关网页即停）、点“关闭本机服务器”、或双击包里的「停止服务器.bat」。怎么停都不动房间存档和你的团本数据，下次跑团重新双击启动脚本就行。</div>
-        <div class="hint">密码框默认明文显示以免忘记，点“隐藏”遮罩；PL 加入时必须输一样的密码。</div>
+        <details class="fold-inline">
+          <summary>⚙ 高级服务器地址与旧版选项</summary>
+          <div class="fold-in-body">
+            <div class="row">
+              <div><label>服务器地址</label><input id="netBaseKp" value="http://localhost:7788" placeholder="http://内网IP:7788"></div>
+            </div>
+            <div class="row tight" id="srvAutoOffRow" style="margin-top:8px;align-items:center">
+              <label class="switch"><input type="checkbox" id="netAutoOffKp" onchange="app.netAutoOffToggle(this.checked)">关掉这个网页时顺带关闭本机服务器</label>
+            </div>
+            <div class="hint" id="srvLegacyHint"></div>
+          </div>
+        </details>
       </div>
 
-      <div class="card">
-        <h2><span id="joinWho">玩家 PL</span> · 加入房间</h2>
+      <div class="card pl-only">
+        <h2><span id="joinWho">玩家 PL</span> · 加入房间 <button type="button" class="help-btn" onclick="app.showHelp('net')" title="联机与同步灯说明">?</button></h2>
         <div class="row">
           <div><label>KP 服务器地址</label><input id="netBasePl" placeholder="向 KP 索取，如 http://10.x.x.x:7788"></div>
-        </div>
-        <div class="row" style="margin-top:8px">
           <div><label>选择团本</label>
             <div class="row" style="margin:0;gap:6px">
               <select id="netSelPl" onchange="app.netPickRoom()" style="flex:1"><option value="">— 先刷新 —</option></select>
-              <button class="ghost" style="flex:none" onclick="app.netLoadRooms()">刷新房间</button>
+              <button class="ghost" style="flex:none" onclick="app.netLoadRooms()">刷新</button>
             </div>
           </div>
         </div>
         <div class="row" style="margin-top:8px">
-          <div><label>或直接填团本名</label><input id="netRoomPl" placeholder="与 KP 相同的团本名"></div>
-        </div>
-        <div class="row" style="margin-top:8px">
+          <div><label>或手填团本名</label><input id="netRoomPl" placeholder="与 KP 相同的团本名"></div>
           <div><label>房间密码</label><input id="netPwPl" type="text" placeholder="有锁才需要"></div>
-          <div><label id="namePlLabel">你的显示名（建议填调查员名：跑团记录的发言就署这个名字；场外聊天用抽屉里的“我的聊天名”）</label><input id="netNamePl" placeholder="如：艾伦·韦克菲尔德"></div>
+          <div><label id="namePlLabel">你的显示名</label><input id="netNamePl" placeholder="建议填调查员名"></div>
         </div>
-        <div class="toolbar" style="margin-top:12px">
+        <div class="toolbar" style="margin-top:12px;margin-bottom:0">
           <button onclick="app.netConnectPl()">加入房间</button>
           <button class="danger" onclick="app.netDisconnect()">断开</button>
         </div>
-        <div class="hint ob-hide" style="margin-top:10px">加入后到“调查员”页：一个团本你只跑<b>一张</b>卡。本机还没有卡就点 <b>＋ 新建调查员</b> 或 <b>导入 Excel 角色卡</b>；已经有了就在那张卡上点 <b>📤 提交本团上阵</b>，只有这张卡会交给 KP，由他落账并实时同步。要换人先点卡上的<b>删除</b>（KP 那边同步移除，新建入口才会重新出现）。你还会看到队友的卡——那是只读副本，他们撤卡后副本自动消失。</div>
-        <div class="hint only-ob" style="margin-top:10px">旁观需要守密人在他的“联机”页勾上<b>允许观察者加入</b>；没勾就进不来，中途被关掉也会当场退出房间。进来后你看到的是玩家那一面：已公开的地点·线索·NPC、在场的调查员与他们的骰点发言、先攻表、团内时钟，右下角<b>聊天</b>可以随时说话（场外闲聊，不进跑团记录也不进存档）。掷骰、建卡、笔记这些都没有你的份——旁观就不该动手。</div>
       </div>
     </div>
 
-    <div class="card pl-only ob-hide" id="plSyncCard" style="margin-top:14px">
-      <h2>📱 换设备迁移 · 浏览器防丢云备份 <span class="tag">继承身份 · 角色卡 · 笔记 · 遇见记录</span></h2>
-      <div id="browserStorageWarn" class="browser-warn" style="display:none"></div>
-      <div class="grid cols-2">
-        <div class="subpanel">
-          <h3 style="margin:0 0 6px;font-size:14px;color:var(--gold2)">🔑 换设备迁移码（电脑 ↔ 手机 / 平板）</h3>
-          <div class="hint" style="margin:0 0 8px">把你的<b>联机身份 ID、角色卡、NPC 遇见记录、本机笔记与贴图</b>打包，另一台设备输 6 位迁移码（15 分钟有效）即可直接继承，KP 端无需任何改动。</div>
-          <div class="toolbar" style="margin:0 0 8px">
-            <button onclick="app.migrateCreate()">🔑 生成 6 位迁移码</button>
-            <button class="ghost" onclick="app.exportPlProfile()">💾 导出迁移文件</button>
-            <button class="ghost" onclick="document.getElementById('importPlProfileFile').click()">📂 导入迁移文件</button>
-            <input type="file" id="importPlProfileFile" accept="application/json" style="display:none" onchange="app.importPlProfile(event)">
+    <details class="card pl-only ob-hide fold-card" id="plSyncCard" style="margin-top:14px">
+      <summary>📱 换设备迁移码 · 浏览器防丢云备份 <span class="tag" id="plSyncFoldTag">点开设置</span></summary>
+      <div class="fold-body">
+        <div id="browserStorageWarn" class="browser-warn" style="display:none"></div>
+        <div class="grid cols-2">
+          <div class="subpanel">
+            <h3 style="margin:0 0 6px;font-size:14px;color:var(--gold2)">🔑 换设备迁移码（电脑 ↔ 手机 / 平板）</h3>
+            <div class="hint" style="margin:0 0 8px">打包你的<b>身份 ID、角色卡、NPC 遇见记录、笔记与贴图</b>，新设备输 6 位码（15 分钟有效）直接继承。</div>
+            <div class="toolbar" style="margin:0 0 8px">
+              <button class="sm" onclick="app.migrateCreate()">🔑 生成 6 位迁移码</button>
+              <button class="sm ghost" onclick="app.exportPlProfile()">💾 导出迁移文件</button>
+              <button class="sm ghost" onclick="document.getElementById('importPlProfileFile').click()">📂 导入文件</button>
+              <input type="file" id="importPlProfileFile" accept="application/json" style="display:none" onchange="app.importPlProfile(event)">
+            </div>
+            <div id="migrateCodeBox" class="migrate-code-box" style="display:none"></div>
+            <div class="row" style="margin-top:8px;align-items:flex-end">
+              <div style="flex:1"><label>输入 6 位迁移码恢复</label><input id="migrateCodeIn" placeholder="例如 K7M-3P9" maxlength="12" style="text-transform:uppercase;letter-spacing:2px"></div>
+              <button class="sm" style="flex:none" onclick="app.migrateClaim()">📥 恢复</button>
+            </div>
           </div>
-          <div id="migrateCodeBox" class="migrate-code-box" style="display:none"></div>
-          <div class="row" style="margin-top:8px;align-items:flex-end">
-            <div style="flex:1"><label>在新设备上输入 6 位迁移码恢复</label><input id="migrateCodeIn" placeholder="例如 K7M-3P9" maxlength="12" style="text-transform:uppercase;letter-spacing:2px"></div>
-            <button style="flex:none" onclick="app.migrateClaim()">📥 恢复存档</button>
+          <div class="subpanel">
+            <h3 style="margin:0 0 6px;font-size:14px;color:var(--gold2)">☁ 云存档自动备份（防换 IP / Safari 清缓存）</h3>
+            <div class="hint" style="margin:0 0 8px">自动备份到 <b>KP 服务器硬盘</b>（口令存加盐哈希），换 IP / 端口或 Safari 清缓存后 1 秒找回。</div>
+            <div class="row" style="gap:8px">
+              <div><label>存档名</label><input id="cloudAccIn" placeholder="如：艾伦" maxlength="40"></div>
+              <div><label>个人口令（≥4 位）</label><input id="cloudPinIn" type="password" placeholder="4~64 位" maxlength="64"></div>
+            </div>
+            <div class="toolbar" style="margin-top:10px;margin-bottom:0">
+              <button class="sm" onclick="app.cloudBindAndSave()">☁ 开启并备份</button>
+              <button class="sm ghost" onclick="app.cloudLoad()">📥 从云端找回</button>
+              <button class="sm ghost" id="cloudUnbindBtn" style="display:none" onclick="app.cloudUnbind()">暂停本机自动备份</button>
+            </div>
+            <div id="cloudStatus" class="dim" style="margin-top:6px;font-size:12px">未开启云端自动备份</div>
           </div>
-        </div>
-        <div class="subpanel">
-          <h3 style="margin:0 0 6px;font-size:14px;color:var(--gold2)">☁ 云存档自动备份（防换 IP / Safari 清缓存）</h3>
-          <div class="hint" style="margin:0 0 8px">开启后，你的角色卡、身份 ID、笔记与贴图会自动备份到 <b>KP 服务器硬盘</b>（口令仅存加盐哈希）。即使 KP 换局域网 IP / 端口，或 Safari 7 天清理/无痕模式丢数据，随时输存档名和口令 1 秒找回。</div>
-          <div class="row" style="gap:8px">
-            <div><label>存档名（你的昵称 / 角色名）</label><input id="cloudAccIn" placeholder="如：艾伦" maxlength="40"></div>
-            <div><label>个人口令（至少 4 位）</label><input id="cloudPinIn" type="password" placeholder="4~64 位口令" maxlength="64"></div>
-          </div>
-          <div class="toolbar" style="margin-top:10px">
-            <button onclick="app.cloudBindAndSave()">☁ 开启并立即备份</button>
-            <button class="ghost" onclick="app.cloudLoad()">📥 从云端找回</button>
-            <button class="ghost" id="cloudUnbindBtn" style="display:none" onclick="app.cloudUnbind()">暂停本机自动备份</button>
-          </div>
-          <div id="cloudStatus" class="dim" style="margin-top:6px;font-size:12px">未开启云端自动备份（推荐手机/平板玩家开启）</div>
         </div>
       </div>
-    </div>
+    </details>
 
     <div class="card" style="margin-top:14px">
-      <h2>联机状态</h2>
-      <div class="toolbar ob-hide">
-        <button class="ghost" onclick="app.exportAll()">导出当前团本</button>
-        <button class="ghost" onclick="document.getElementById('importFile').click()">恢复整团存档</button>
-        <input type="file" id="importFile" accept="application/json" style="display:none" onchange="app.importAll(event)">
-        <button class="danger" onclick="app.clearLocal()">清空本地存档</button>
-      </div>
-      <div class="chips">
+      <h2>联机状态 · 团本备份</h2>
+      <div class="row" style="align-items:center;margin-bottom:10px">
         <span class="chip" id="netStatus">未联机</span>
+        <span class="dim" style="flex:none">调查员 <b id="netInvCount">0</b> · 公开地点 <b id="netLocCount">0</b> · 公开线索 <b id="netClueCount">0</b></span>
+        <div class="spacer"></div>
+        <span class="toolbar ob-hide" style="margin:0">
+          <button class="sm ghost" onclick="app.exportAll()">导出当前团本</button>
+          <button class="sm ghost" onclick="document.getElementById('importFile').click()">恢复整团</button>
+          <input type="file" id="importFile" accept="application/json" style="display:none" onchange="app.importAll(event)">
+          <button class="sm danger ghost" onclick="app.clearLocal()">清空本地</button>
+        </span>
       </div>
-      <div class="chips" id="netRoster" style="margin-top:10px;flex-wrap:wrap"><span class="dim">暂无其他玩家在线</span></div>
-      <div class="row" style="margin-top:10px">
-        <div class="dim">本团调查员 <b id="netInvCount">0</b></div>
-        <div class="dim">公开地点 <b id="netLocCount">0</b></div>
-        <div class="dim">公开线索 <b id="netClueCount">0</b></div>
-      </div>
+      <div class="chips" id="netRoster" style="flex-wrap:wrap"><span class="dim">暂无其他玩家在线</span></div>
     </div>
 
-    <div class="card">
-      <h2>共享情报 · 日志 <span class="tag">仅公开</span></h2>
-      <div class="log" id="netPublic" style="max-height:48vh"><span class="dim">还没有共享记录</span></div>
-    </div>
+    <details class="card fold-card">
+      <summary>📜 共享情报 · 日志预览 <span class="tag">仅公开 · 点开查看</span></summary>
+      <div class="fold-body">
+        <div class="log" id="netPublic" style="max-height:48vh"><span class="dim">还没有共享记录</span></div>
+      </div>
+    </details>
   </section>
 
   <!-- ========== EXPLORE (地点 · 见闻) ========== -->
   <section class="view" id="view-explore">
-    <div class="hint only-ob">观察者翻的就是玩家这一面：已公开的地点 · 线索 · NPC、共享历史与先攻表都读得到，机密与 KP 私掷的内容连候选都没有。下面提到「我的标注」「与该 NPC 的记录」那些<b>要写字</b>的入口在旁观这一端不出现，你只跟着守密人公开的局面走（他一公开，这一页会自动翻到那一条）。</div>
-    <div class="hint">这里只呈现“对调查员公开”的内容：已公开的线索、已公开地点里对调查员可见的 NPC，以及完整共享历史。KP 标为机密的线索 / 地点 / NPC 机密都不会出现在这里。NPC 是否可见按地点独立：同一个 NPC 可以在 A 地点露脸、在 B 地点仍藏着。只要某个 NPC 公开露过一次面，他就自动进下面“已遇见过的 NPC”，此后不会再从他的人生里抹掉；那条记录的关联地点跟着 KP 的公开状态走——B 地点后来公开了，地点就变成“A / B”，全被收回时显示“曾在：…”。写下与该 NPC 的记录只存本机、不回传 KP。NPC 一条只占一行：点名字展开才看图片、公开索引和你的记录；“已遇见过的 NPC”每条右侧有「跳转▸」，一键跳到该 NPC 当前公开的地点并定位。索引标签分两种：实线的是 KP 挂的公开索引（KP 中途新增或删除都会在约 1.5 秒内自己同步过来），虚线绿底带 ✎ 的“我的标注”是你自己挂的、只存本机，KP 看不到，KP 那边内容的增删也不会把你写的记录与标注冲掉。<b>你这边的所有下拉（跑团对话的“加入索引跳转”、“我的标注”、掷骰页的“攻击对象”）只列 KP 已经公开的内容</b>——没公开的地点 / 线索 / NPC 连候选都不会出现，你既选不到也跳不到；真被 KP 收回的旧索引，点上去只显示“已失效”。KP 替<b>还没公开</b>的 NPC 掷检定时，那条记录（含导出日志）只写<span class="mono">未知NPC 检定 聆听 掷 68/65 失败</span>，你连他是谁都看不到；他公开之后，之前那几条也保持“未知NPC”。<b>调查员不在这条限制里</b>：你自己的卡在“攻击对象”“理智检定”这些下拉里永远选得到；只有 KP 标了死亡，名字后面才会带上「（已死亡）」，你说的话、骰点与导出的日志都跟着带这个后缀。<b>KP 还能给某个 NPC 另填一段“隐藏身份”</b>（比如<span class="mono">深潜者混血</span>），它和“他在哪个地点露面”是两件独立的事：KP 没公开这段时你只看到名字，公开后凡出现他名字的地方都自动在名字后带一个括号后缀，形如<span class="mono">神父拉蒙（邪教徒混血）</span>——本页的 NPC 名单、已遇见记录、各下拉、先攻表、检定与伤害记录都跟着带上；他还没在公开地点露面时，记录里依旧只写「未知NPC」，后缀自然也不出现。KP 事后收回的话，新出现的名字恢复成不带后缀，你已经看到的旧记录保持原样。<b>KP 一公开地点或线索，你自己就会翻到那一条</b>：本页自动跳到刚公开的内容并描一圈金边，右下角顶一句「刚公开了…，已带你过去」，你不用去点；他连着公开几条时只带你到最后那一条，那条又被收回就不再跳；你正在输入框里打字时他不切你的页，只提示一句；你刚刷新或刚进房间，已经公开着的旧内容不会重复弹。</div>
+    <div class="toolbar" style="margin-bottom:10px">
+      <span class="dim">只呈现守密人已公开（或定向发给你）的情报，你的记录与私有标注仅存本机。</span>
+      <button type="button" class="help-btn" onclick="app.showHelp('explore')" title="查看地点·见闻与隐私规则说明">?</button>
+      <div class="spacer"></div>
+      <button class="sm ghost kp-only" onclick="switchTab('scenario')">← 返回剧本编撰</button>
+    </div>
     <div class="grid cols-2">
       <div class="card">
         <h2>公开线索 <span class="tag">仅已公开</span></h2>
@@ -869,12 +881,12 @@
       <div class="map-head-row">
         <div class="row" id="mapCrumb" style="flex:1;min-width:180px;gap:6px;align-items:center;flex-wrap:wrap"></div>
         <div class="map-head-acts">
-          <select id="mapLocSel" style="min-width:160px;max-width:240px" onchange="app.mapSelectLoc(this.value)"></select>
+          <select id="mapLocSel" style="min-width:150px;max-width:220px" onchange="app.mapSelectLoc(this.value)"></select>
           <span class="kp-only" style="display:inline-flex;gap:6px;flex-wrap:wrap;align-items:center">
             <label class="imgadd" style="height:auto;width:auto;padding:5px 10px" title="上传大地图或场景内部平面图（支持 PNG / JPG / WebP，也支持从 COC-MAP 导出的成品图）">📤 导入底图<input type="file" id="mapFileIn" accept="image/*" style="display:none" onchange="app.mapUploadBase(event)"></label>
             <button class="sm ghost" id="mapUseLocImgBtn" style="display:none" onclick="app.mapUseExistingImg()" title="直接把当前地点已上传的附图设为地图底图">🖼 用地点附图</button>
             <button class="sm" id="mapProjectBtn" onclick="app.mapProjectCurrent()" title="把当前地点地图设为全房间投放地图并通知玩家查看">📺 投放给全员</button>
-            <label class="switch" id="mapFogWrap" style="margin:0;padding:4px 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg2)" title="大地图默认关闭；宅邸/密室等场景内部图可一键开启战争迷雾"><input type="checkbox" id="mapFogSw" onchange="app.mapToggleFog(this.checked)"><span>🌫 战争迷雾</span></label>
+            <label class="switch" id="mapFogWrap" style="margin:0;padding:4px 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg2)" title="大地图默认关闭；宅邸/密室等场景内部图可一键开启战争迷雾"><input type="checkbox" id="mapFogSw" onchange="app.mapToggleFog(this.checked)"><span>🌫 迷雾</span></label>
             <button class="sm danger ghost" id="mapRemoveBtn" style="display:none" onclick="app.mapRemoveBase()" title="移除此地点的底图与标记">🗑</button>
           </span>
         </div>
@@ -883,34 +895,37 @@
       <div id="mapProjBanner" class="map-proj-banner" style="display:none"></div>
 
       <div id="mapKpBar" class="kp-only" style="display:none">
-        <div class="map-tool-row">
-          <span class="dim">画布工具：</span>
-          <button class="sm" id="mt_select" onclick="app.mapSetTool('select')">🖱 选择 / 拖动</button>
-          <button class="sm ghost" id="mt_ping" onclick="app.mapSetTool('ping')" title="点击地图任意位置，在所有玩家画面闪烁金色定位波纹（在任何工具下 Shift+点击 或 右键地图也可直接指点）">🎯 聚光灯指点</button>
-          <span id="mapFogTools" style="display:none;align-items:center;gap:6px;flex-wrap:wrap">
-            <span class="dim" style="margin-left:4px">迷雾：</span>
-            <button class="sm ghost" id="mt_fog_reveal_rect" onclick="app.mapSetTool('fog_reveal_rect')">🧹 矩形擦雾</button>
-            <button class="sm ghost" id="mt_fog_reveal_brush" onclick="app.mapSetTool('fog_reveal_brush')">🖌 画笔擦雾</button>
-            <button class="sm ghost" id="mt_fog_hide_rect" onclick="app.mapSetTool('fog_hide_rect')">🌫 矩形盖雾</button>
-            <select id="mapBrushSz" style="width:auto;min-height:28px;padding:2px 6px;font-size:12px" onchange="app.mapSetBrush(this.value)" title="迷雾画笔大小">
-              <option value="0.03">小笔刷</option>
-              <option value="0.055" selected>中笔刷</option>
-              <option value="0.1">大笔刷</option>
-            </select>
-            <button class="sm ghost" onclick="app.mapFogUndo()" title="撤销上一笔迷雾操作">↩ 撤销</button>
-            <button class="sm ghost" onclick="app.mapFogReset()" title="重新盖满整张图的战争迷雾">全遮</button>
-            <button class="sm ghost" onclick="app.mapFogRevealAll()" title="全部擦开迷雾">全开</button>
-          </span>
-        </div>
+        <details class="map-tools-fold" id="mapToolsFold" open>
+          <summary>🧰 编辑工具与放置元素 <span class="dim" style="margin-left:auto">点此收起以放大画布</span></summary>
+          <div class="map-tool-row">
+            <span class="dim">工具：</span>
+            <button class="sm" id="mt_select" onclick="app.mapSetTool('select')">🖱 选择/拖动</button>
+            <button class="sm ghost" id="mt_ping" onclick="app.mapSetTool('ping')" title="点击地图在全房闪烁金色波纹（右键或 Shift+点击也可直接指点）">🎯 聚光灯指点</button>
+            <span id="mapFogTools" style="display:none;align-items:center;gap:6px;flex-wrap:wrap">
+              <span class="dim" style="margin-left:4px">迷雾：</span>
+              <button class="sm ghost" id="mt_fog_reveal_rect" onclick="app.mapSetTool('fog_reveal_rect')">🧹 矩形擦</button>
+              <button class="sm ghost" id="mt_fog_reveal_brush" onclick="app.mapSetTool('fog_reveal_brush')">🖌 画笔擦</button>
+              <button class="sm ghost" id="mt_fog_hide_rect" onclick="app.mapSetTool('fog_hide_rect')">🌫 矩形盖</button>
+              <select id="mapBrushSz" style="width:auto;min-height:28px;padding:2px 6px;font-size:12px" onchange="app.mapSetBrush(this.value)" title="迷雾画笔大小">
+                <option value="0.03">小笔刷</option>
+                <option value="0.055" selected>中笔刷</option>
+                <option value="0.1">大笔刷</option>
+              </select>
+              <button class="sm ghost" onclick="app.mapFogUndo()" title="撤销上一笔迷雾操作">↩ 撤销</button>
+              <button class="sm ghost" onclick="app.mapFogReset()" title="重新盖满整张图的战争迷雾">全遮</button>
+              <button class="sm ghost" onclick="app.mapFogRevealAll()" title="全部擦开迷雾">全开</button>
+            </span>
+          </div>
 
-        <div class="map-add-row">
-          <span class="dim">放置元素：</span>
-          <select id="mapAddPcSel" onchange="app.mapQuickAdd('pc', this.value); this.value=''"><option value="">+ 调查员</option></select>
-          <select id="mapAddNpcSel" onchange="app.mapQuickAdd('npc', this.value); this.value=''"><option value="">+ NPC</option></select>
-          <select id="mapAddLocSel" onchange="app.mapQuickAdd('loc', this.value); this.value=''"><option value="">+ 子地点</option></select>
-          <select id="mapAddClueSel" onchange="app.mapQuickAdd('clue', this.value); this.value=''"><option value="">+ 线索</option></select>
-          <span class="map-prop-chips" id="mapPropChips"></span>
-        </div>
+          <div class="map-add-row">
+            <span class="dim">放置：</span>
+            <select id="mapAddPcSel" onchange="app.mapQuickAdd('pc', this.value); this.value=''"><option value="">+ 调查员</option></select>
+            <select id="mapAddNpcSel" onchange="app.mapQuickAdd('npc', this.value); this.value=''"><option value="">+ NPC</option></select>
+            <select id="mapAddLocSel" onchange="app.mapQuickAdd('loc', this.value); this.value=''"><option value="">+ 子地点</option></select>
+            <select id="mapAddClueSel" onchange="app.mapQuickAdd('clue', this.value); this.value=''"><option value="">+ 线索</option></select>
+            <span class="map-prop-chips" id="mapPropChips"></span>
+          </div>
+        </details>
       </div>
 
       <div class="map-stage" id="mapStage">

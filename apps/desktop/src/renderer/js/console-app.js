@@ -349,7 +349,18 @@ function logAdd(kind, text, refs, imgs, speaker){
 function $(id){ return document.getElementById(id); }
 function esc(s){ return (s==null?"":String(s)).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c];}); }
 function activeInv(){ var i = state.investigators.filter(function(x){return x.id===state.active;})[0]; return i||null; }
-function flashChip(msg,err){ var c=$("storageChip"); c.textContent=msg; c.style.borderColor = err?"var(--danger)":"var(--gold)"; setTimeout(function(){ c.textContent="本地存档"; c.style.borderColor=""; },1800); }
+var _toastTimer = null;
+function flashChip(msg, err) {
+  var c = $("storageChip"); if (!c) return;
+  c.textContent = msg;
+  c.classList.toggle("err", !!err);
+  c.classList.add("show");
+  if (_toastTimer) clearTimeout(_toastTimer);
+  _toastTimer = setTimeout(function () {
+    c.classList.remove("show");
+    _toastTimer = null;
+  }, err ? 2800 : 2100);
+}
 /* ---------- 站内对话框：样式跟着控制台走，取代浏览器原生 alert / confirm / prompt ----------
    ui.tell(msg, opts)   -> Promise            只告知
    ui.ask(msg, opts)    -> Promise<boolean>    要用户点头；opts.danger 用于不可逆操作（红按钮）
@@ -1142,6 +1153,11 @@ function imgScanTick(){
     (list || []).forEach(function(o){
       ((o && o.imgs) || []).forEach(function(m){ if(m && m.id && !imgGet(m.id) && ids.indexOf(m.id) < 0) ids.push(m.id); });
       if(o && o.map && o.map.imgId && !imgGet(o.map.imgId) && ids.indexOf(o.map.imgId) < 0) ids.push(o.map.imgId);
+      if(o && o.map && Array.isArray(o.map.overlays)){
+        o.map.overlays.forEach(function(ov){
+          if(ov && ov.revealed && ov.imgId && !imgGet(ov.imgId) && ids.indexOf(ov.imgId) < 0) ids.push(ov.imgId);
+        });
+      }
     });
   }
   add(p.clues); add(p.locations); add(p.npcs); add(state.log.slice(0, 150));
@@ -1601,21 +1617,17 @@ function renderRunBar(){
   var bar = $("runBar"); if (!bar) return;
   var kpMode = (MODE === "kp");
   var run = !!state.running;
-  var s = '<span class="chip"'+(kpMode?' style="cursor:pointer"':'')+' id="btnToggleRun">'+(kpMode ? (run ? "🎬 跑团中（点击收团）" : "🛠 备团中（点击开团）") : (run ? "🎬 跑团进行中" : "🛠 备团中"))+'</span>';
-  s += '<span class="dim">' + (kpMode
-        ? "开团后：你仍可实时改 PL 的属性 / 技能 / HP / SAN / MP / 恐惧症；PL 只能改自己的随身物品，理智与幸运由检定与 🔥 燃运 自动变动并同步给你。双方修改实时同步。"
-        : (!canAct()
-          ? "旁观这一端不动数据：下面的调查员、记录与局面都是守密人下发的只读副本。"
-          : "备团期：可自由编辑自己的角色卡。开团后数值你手动改不了（仅随身物品可改）；理智与幸运仍会因 SanCheck / 🔥 燃运 自己变动，并同步给 KP。")) + '</span>';
-  /* 本团上阵：PL 只把真正在跑的那张卡交给 KP，KP 只看得见提交过的卡 */
+  var s = '<span class="chip' + (run ? ' on' : '') + '"' + (kpMode ? ' style="cursor:pointer" title="点击切换备团 / 跑团模式"' : '') + ' id="btnToggleRun">' +
+    (kpMode ? (run ? "🎬 跑团中（点此收团）" : "🛠 备团中（点此开团）") : (run ? "🎬 跑团进行中" : "🛠 备团中")) + '</span>';
   if (kpMode) {
     var n = roster().length;
-    s += '<span class="dim onstage">这里只收 PL 提交的卡，你不能在这里建卡：对方点「📤 提交本团上阵」就会出现，改属性 / 技能 / HP / SAN 就是给他落账，约 1.5 秒同步回他那边。当前在册 ' + n + ' 张' + (NET.online ? '' : (state.running ? '（未联机：离线保留开团时在册的卡）' : '（未联机且没开团：调查员由 PL 提交后才会出现）')) + '。</span>';
+    s += '<span class="dim">在册调查员 <b>' + n + '</b> 张 · ' + (run ? "开团中：KP 落账，PL 仅改随身物品/武器" : "备团期：PL 可自由建卡与改值") + '</span>';
   } else if (!canAct()) {
-    s += '<span class="dim onstage">这一端不建卡也不上阵：下面是守密人下发的在场调查员共 ' + state.investigators.length + ' 张，全部只读' + (NET.online ? '' : '（来自上次同步的快照）') + '。</span>';
+    s += '<span class="dim">只读观摩 · 共 ' + state.investigators.length + ' 张在场调查员</span>';
   } else {
     var mine = myInv(), teamN = state.investigators.filter(function (i) { return !isLocalInv(i); }).length;
-    s += '<span class="dim onstage">一个团本只跑一张卡' + (mine ? '：你这张是「' + invLabel(mine) + '」' + (mine.onstage ? '，已提交给 KP' : '，还没提交') + '。要换人先点卡上的「删除」，删完才能再建或再导入' : '：先建卡或从 Excel 导入') + (teamN ? '；另有队友卡 ' + teamN + ' 张，只读' + (NET.online ? '' : '（来自 KP 下发的快照）') : '') + (NET.online ? '' : '，未联机时先标记，加入房间后自动发出') + '。</span>';
+    s += '<span class="dim">' + (mine ? ('我的卡：<b>' + esc(invLabel(mine)) + '</b>' + (mine.onstage ? '（已上阵）' : '（未提交上阵）')) : '尚未建卡') +
+      (teamN ? (' · 队友只读卡 ' + teamN + ' 张') : '') + '</span>';
   }
   bar.innerHTML = s;
   var btn = $("btnToggleRun"); if (btn && kpMode) btn.onclick = function(){ app.toggleRunning(); };
@@ -3627,6 +3639,7 @@ function cuDamage(u, raw){
   cuAfterHit(u);
   return { before: bb, after: +u.hp, d: d, armor: armor, down: u.down, who: "npc" };
 }
+var _prevCombatOn = false;
 function renderCombat(){
   var host = $("cbSeq"), ctl = $("cbControl"), pool = $("cbPool");
   if (!host) return;
@@ -3634,6 +3647,15 @@ function renderCombat(){
   if (kp) { cuRefreshNames(); }
   var view = cview(), units = view.units || [];
   var on = !!view.on, round = +view.round || 0, activeUid = cuActive(units);
+  var cf = $("combatFold"), cfTag = $("combatFoldTag");
+  if (cf) {
+    cf.classList.toggle("combat-active", on);
+    if (on && !_prevCombatOn) cf.open = true;
+  }
+  _prevCombatOn = on;
+  if (cfTag) {
+    cfTag.textContent = on ? ("⚔ 第 " + (round || 1) + " 轮 · " + units.length + " 人参战") : (units.length ? ("已备战 " + units.length + " 人") : "非战斗 · 点开进入");
+  }
   var me = null;
   if (!kp) { var ml = myOwnInvList(); me = ml.filter(function (i) { return i.onstage; })[0] || ml[0] || null; }
 
@@ -6932,20 +6954,77 @@ function handleMapPushEvent(p) {
   }
   var sc = state.scenario || {};
   sc.locations = sc.locations || [];
-  var loc = (p.locId ? findIn(sc.locations, p.locId) : null) || mapFindLoc(MAP_UI.locId) || sc.locations[0];
+  var createNew = p.locId === "__new__";
+  var loc = createNew ? null : ((p.locId ? findIn(sc.locations, p.locId) : null) || mapFindLoc(MAP_UI.locId) || sc.locations[0]);
   if (!loc) {
     loc = { id: uid(), parent: null, refs: [], name: (p.name || "场景地图").replace(/\.[a-z0-9]+$/i, ""), desc: "", secret: "", revealed: false, lines: [] };
     sc.locations.push(loc);
   }
   var iid = uid();
   if (!imgPut(iid, p.data)) return;
-  var prev = loc.map || { fog: { enabled: false, ops: [] }, pins: [] };
+  var prev = loc.map || { fog: { enabled: false, ops: [] }, pins: [], overlays: [] };
   if (prev.imgId) imgDrop(prev.imgId);
-  loc.map = { imgId: iid, w: +p.w || 1600, h: +p.h || 1000, name: p.name || "COC-MAP 底图", fog: prev.fog || { enabled: false, ops: [] }, pins: prev.pins || [] };
+  var prevOvById = {};
+  (prev.overlays || []).forEach(function (o) {
+    if (o && o.id) prevOvById[o.id] = !!o.revealed;
+    if (o && o.imgId) imgDrop(o.imgId);
+  });
+  var nextOverlays = [];
+  var revealedOverlayImgIds = [];
+  if (Array.isArray(p.secretAreas) && p.secretAreas.length) {
+    p.secretAreas.forEach(function (sa) {
+      if (!sa || !sa.data) return;
+      var oid = uid();
+      if (!imgPut(oid, sa.data)) return;
+      var wasRevealed = !!prevOvById[sa.id];
+      var ovObj = {
+        id: String(sa.id || uid()),
+        name: String(sa.name || "隐藏区域"),
+        imgId: oid,
+        x: +sa.x || 0,
+        y: +sa.y || 0,
+        w: +sa.w || 0.2,
+        h: +sa.h || 0.2,
+        revealed: wasRevealed
+      };
+      nextOverlays.push(ovObj);
+      if (wasRevealed) revealedOverlayImgIds.push(oid);
+    });
+  }
+  var nextPins = Array.isArray(prev.pins) ? prev.pins.slice() : [];
+  var syncedCount = 0;
+  if (Array.isArray(p.pins) && p.pins.length && window.COC_MAP) {
+    if (p.replacePins) {
+      nextPins = nextPins.filter(function (x) { return !x || String(x.id || "").indexOf("cm_") !== 0; });
+    }
+    p.pins.forEach(function (rawPin) {
+      var np = window.COC_MAP.normalizePin(rawPin);
+      if (!np) return;
+      var idx = -1;
+      for (var i = 0; i < nextPins.length; i++) {
+        if (nextPins[i] && nextPins[i].id === np.id) { idx = i; break; }
+      }
+      if (idx >= 0) nextPins[idx] = np;
+      else nextPins.push(np);
+      syncedCount += 1;
+    });
+  }
+  loc.map = {
+    imgId: iid,
+    w: +p.w || 1600,
+    h: +p.h || 1000,
+    name: p.name || "COC-MAP 底图",
+    fog: prev.fog || { enabled: false, ops: [] },
+    pins: nextPins,
+    overlays: nextOverlays
+  };
   MAP_UI.locId = loc.id;
   save(); renderAll(); publishNow();
-  if (NET.online) serveImgs([iid]);
-  flashChip("🗺 已接收 COC-MAP 推送底图到「" + (loc.name || "地点") + "」");
+  if (NET.online) serveImgs([iid].concat(revealedOverlayImgIds));
+  var bits = [];
+  if (nextOverlays.length) bits.push(nextOverlays.length + " 个隐藏区域开关");
+  if (syncedCount) bits.push(syncedCount + " 个标记");
+  flashChip("🗺 已接收 COC-MAP 推送底图到「" + (loc.name || "地点") + "」" + (bits.length ? "（含 " + bits.join("、") + "）" : ""));
 }
 
 function onProjectedMapChanged(locId) {
@@ -7110,15 +7189,33 @@ function renderMapInspector() {
   }
 
   /* KP Inspector */
+  var overlays = Array.isArray(map.overlays) ? map.overlays : [];
+  var ovHtml = overlays.length
+    ? '<div style="margin-bottom:10px;padding:8px 10px;border:1px solid rgba(186,134,255,0.45);border-radius:8px;background:rgba(98,58,158,0.12)">' +
+        '<div style="font-size:12px;color:#e6d0ff;font-weight:600;margin-bottom:6px">🔒 隐藏区域 / 密室开关（未开启时 PL 看不到任何提示与黑雾）</div>' +
+        '<div style="display:flex;flex-wrap:wrap;gap:6px">' +
+          overlays.map(function (ov) {
+            return '<div style="display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border-radius:7px;border:1px solid ' +
+              (ov.revealed ? 'rgba(111,227,176,0.55);background:rgba(46,120,86,0.2)' : 'rgba(186,134,255,0.55);background:rgba(30,18,48,0.85)') + '">' +
+              '<span style="font-size:12px">' + (ov.revealed ? '✅ 已显现' : '🔒 隐藏中') + ' · <b>' + esc(ov.name || "隐藏区域") + '</b></span>' +
+              '<button class="sm' + (ov.revealed ? ' ghost' : '') + '" onclick="app.mapToggleOverlay(\'' + ov.id + '\')">' +
+                (ov.revealed ? '重新隐藏' : '✨ 一键显现给 PL') +
+              '</button>' +
+            '</div>';
+          }).join("") +
+        '</div>' +
+      '</div>'
+    : '';
+
   if (!sel) {
-    box.innerHTML = pins.length
+    box.innerHTML = ovHtml + (pins.length
       ? '<div class="map-pin-list"><span class="dim">已放置标记（点击选中编辑，画布上直接拖动位置）：</span>' +
           pins.map(function (p) {
             var m = mapResolvePinMeta(p);
             return '<span class="map-pin-pill' + (m.hidden ? ' hidden' : '') + '" onclick="app.mapFocusPin(\'' + p.id + '\')">' +
               (m.hidden ? '🔒 ' : '') + esc((p.icon || "") + " " + (m.text || p.label || "标记")) + (p.status ? (' · ' + esc(p.status)) : '') + '</span>';
           }).join("") + '</div>'
-      : '<div class="dim">还没有放置可变元素。使用上方「放置元素」把调查员、NPC、子地点、线索或状态贴纸放到图上，拖动即可调整定位。</div>';
+      : '<div class="dim">还没有放置可变元素。使用上方「放置元素」把调查员、NPC、子地点、线索或状态贴纸放到图上，拖动即可调整定位。</div>');
     return;
   }
 
@@ -7279,6 +7376,7 @@ app.mapRemoveBase = function () {
     tip: "底图、此图上的定位标记与战争迷雾会被一起清除，地点文字与附图不受影响。" }).then(function (yes) {
     if (!yes) return;
     if (loc.map.imgId) imgDrop(loc.map.imgId);
+    (loc.map.overlays || []).forEach(function (o) { if (o && o.imgId) imgDrop(o.imgId); });
     loc.map = null;
     if (state.scenario.activeMapLocId === loc.id) state.scenario.activeMapLocId = null;
     MAP_UI.selectedPinId = null;
@@ -7300,7 +7398,11 @@ app.mapProjectCurrent = function () {
     state.scenario.activeMapLocId = loc.id;
     logShow("🗺 守密人投放了地图：「" + esc(loc.name || "无名地点") + "」");
     save(); renderAll(); publishNow();
-    if (NET.online) serveImgs([loc.map.imgId]);
+    if (NET.online) {
+      var sids = [loc.map.imgId];
+      (loc.map.overlays || []).forEach(function (o) { if (o && o.revealed && o.imgId) sids.push(o.imgId); });
+      serveImgs(sids);
+    }
     flashChip("📺 已将「" + (loc.name || "地点") + "」地图投放给全房间");
   };
   if (!loc.revealed) {
@@ -7411,6 +7513,23 @@ app.mapPinField = function (pinId, field, val) {
   var pin = (loc.map.pins || []).filter(function (p) { return p.id === pinId; })[0]; if (!pin) return;
   pin[field] = String(val || "").trim();
   save(); renderMapView(); publishNow();
+};
+app.mapToggleOverlay = function (ovId) {
+  if (!isKpSide()) return;
+  var loc = mapFindLoc(MAP_UI.locId);
+  if (!loc || !loc.map || !Array.isArray(loc.map.overlays)) return;
+  var ov = loc.map.overlays.filter(function (o) { return o && o.id === ovId; })[0];
+  if (!ov) return;
+  ov.revealed = !ov.revealed;
+  // Auto-sync pins belonging to this secret area so clues/doors appear/hide together with the room
+  (loc.map.pins || []).forEach(function (p) {
+    if (p && p.secretGroup && p.secretGroup === ov.name) {
+      p.hidden = !ov.revealed;
+    }
+  });
+  save(); renderMapView(); publishNow();
+  if (ov.revealed && NET.online && ov.imgId) serveImgs([ov.imgId]);
+  flashChip(ov.revealed ? ("✨ 已向玩家显现隐藏区域「" + (ov.name || "密室") + "」") : ("🔒 已重新隐藏区域「" + (ov.name || "密室") + "」"));
 };
 app.mapPinToggleHide = function (pinId) {
   if (!isKpSide()) return;
@@ -7636,7 +7755,7 @@ function applyPlProfileBundle(bundle, opts) {
   }
   if (typeof bundle.chatName === "string" && bundle.chatName) {
     try { localStorage.setItem(LS_CHATNAME, bundle.chatName); } catch (e) {}
-    if ($("chatMyName")) $("chatMyName").value = bundle.chatName;
+    if ($("chatName")) $("chatName").value = bundle.chatName;
   }
   if (typeof bundle.netName === "string" && bundle.netName) {
     NET.name = bundle.netName;
@@ -7827,10 +7946,15 @@ function cloudInit() {
 }
 
 function renderCloudUi() {
-  var accIn = $("cloudAccIn"), pinIn = $("cloudPinIn"), st = $("cloudStatus"), unbind = $("cloudUnbindBtn");
+  var accIn = $("cloudAccIn"), pinIn = $("cloudPinIn"), st = $("cloudStatus"), unbind = $("cloudUnbindBtn"), foldTag = $("plSyncFoldTag");
   if (accIn && CLOUD.account && !accIn.value) accIn.value = CLOUD.account;
   if (pinIn && CLOUD.pin && !pinIn.value) pinIn.value = CLOUD.pin;
   if (unbind) unbind.style.display = CLOUD.enabled ? "" : "none";
+  if (foldTag) {
+    foldTag.textContent = CLOUD.enabled
+      ? ("☁ 自动备份已开启（" + CLOUD.account + "）")
+      : (!STORAGE_OK ? "⚠ 存储受限 · 强烈建议开启云备份" : "点开迁移 / 开启云备份");
+  }
   if (!st) return;
   if (!CLOUD.enabled) {
     st.textContent = "未开启云端自动备份（推荐手机/平板及浏览器玩家开启，彻底防止 IP 变化或 Safari 清缓存丢档）";
@@ -7862,6 +7986,8 @@ function initBrowserStorageGuard() {
     warn.style.display = "block";
     warn.className = "browser-warn danger";
     warn.innerHTML = "<b>⚠ 当前浏览器处于无痕模式或禁用了本地存储</b>：关闭网页后本地缓存会被清空！请务必在下方右侧启用<b>「☁ 云存档自动备份」</b>，你的角色卡、身份 ID 与笔记会实时保存到 KP 服务器硬盘，下次进来输口令 1 秒恢复。";
+    var card = $("plSyncCard"); if (card) card.open = true;
+    renderCloudUi();
   } else {
     var idbOk = !!(window.COC_MEDIA && window.COC_MEDIA.hasIdb && window.COC_MEDIA.hasIdb());
     warn.style.display = "block";
@@ -7968,6 +8094,107 @@ app.cloudUnbind = function () {
   flashChip("已暂停本机自动云备份（KP 服务器上的旧备份仍保留）");
 };
 
+/* ============================================================
+   UI Simplification Helpers (Guide, ? Help, Mini Tabs, Talk Extras, Dropdowns)
+   ============================================================ */
+var HELP_TEXTS = {
+  kpbar: {
+    title: "检定广播与团内时钟",
+    msg: "• 检定广播：勾选多名调查员和多项检定一次性摊出，玩家弹窗点击即按各自卡面掷完，全员交齐自动汇总。\n• 团内时钟：开启后可按分钟/小时推进游戏内虚拟时间，新日志自动带时刻戳；跨天时自动清零调查员单日掉 SAN 累计。"
+  },
+  dice: {
+    title: "技能检定与暗骰说明",
+    msg: "• 支持 1~2 枚奖励骰 / 惩罚骰、修正加值、孤注一掷（Push）与 🔥 燃运。\n• KP 端仅鉴定 NPC：选到「·未公开」NPC 不会公开他，下发给玩家的日志与骰池会自动脱敏为「未知NPC」。\n• 判级规则（简化房规 vs CoC 7e 标准）与备注收在卡片下方「⚙ 更多选项」里。"
+  },
+  talk: {
+    title: "跑团对话 · 骰娘快捷指令",
+    msg: "行首输入「.」或「。」即可快捷掷骰（指令本身不污染对话记录）：\n\n.r 3d6+2       纯掷骰\n.rh 1d100      暗骰（仅自己与 KP 可见）\n.ra 侦查        常规技能检定（或 .ra 70 开门）\n.rb / .rb2     1~2 枚奖励骰检定\n.rp / .rp2     1~2 枚惩罚骰检定\n.sc 1/1d6      理智检定（成功扣/失败扣）\n.ti / .li      即时 / 总结疯狂症状表\n.en 技能名      幕间成长检定\n.st            查看角色属性快照\n.coc           随机生成 7e 调查员属性"
+  },
+  combat: {
+    title: "战斗 · 先攻与快捷伤害",
+    msg: "• 先攻按 DEX 从高到低自动排序（同敏比 SIZ）；谁行动完点「已行动」，全员动完点「下一轮」。\n• KP 可在「参战名单」勾选已公开 NPC 或按人数展开路人。\n• 「战斗伤害 · 快捷」会读取当前调查员的自定义武器栏，正确区分近战 DB / 远程无 DB，伤害自动扣在所选目标身上。"
+  },
+  chars: {
+    title: "调查员卡与本团上阵",
+    msg: "• 一个团本里每位 PL 只跑一张调查员卡：建卡/导入后点卡上「📤 提交本团上阵」才会交给 KP。\n• KP 点击「开团」后，PL 数值锁定由 KP 统一落账（PL 仍可改随身物品、武器栏，以及 SanCheck/燃运变动）。\n• 玩家临时换设备时，KP 可直接在卡上点「🔄 改绑卡主」将卡与定向线索权限无缝移交新设备。"
+  },
+  san: {
+    title: "理智（SAN）与疯狂规则",
+    msg: "• 掷 d100 ≤ 当前 SAN 为成功（扣成功值），否则扣失败值。\n• 单次损失 ≥ 5 点时，可点「🌀 疯狂症状助手」做智力（INT）检定并掷即时/总结症状与恐惧/躁狂症。\n• 单日累计掉 SAN ≥ 当日初始 SAN 的 1/5 会自动提醒不定性疯狂。"
+  },
+  npc: {
+    title: "NPC 露面与隐藏身份",
+    msg: "• 点 ▸ 展开可在卡内预填检定（数值仅 KP 可见）。\n• 同一个 NPC 可按地点独立控制露面，「仅」表示只在当前地点公开。\n• 隐藏身份（如「深潜者混血」）有独立公开开关；未公开前绝不泄露给玩家。"
+  },
+  storage: {
+    title: "快照 · 自动备份 · 本机清理",
+    msg: "• 存档快照：手动保存当前团本状态，随时回滚。\n• 自动备份：改动时最多滚动保留 8 份（间隔 ≥ 3 分钟，不含图片）。\n• 本机存档清单：查看各团本占用空间，支持逐团彻底清除（需输入口令确认，清除前请先导出团本）。"
+  },
+  net: {
+    title: "局域网联机与同步灯说明",
+    msg: "• KP 使用桌面内置同步服务器（默认 7788 端口），把页面上的 Radmin / 局域网地址发给队友即可。\n• 手机 / 平板 / 其他电脑免安装：直接浏览器打开 http://KP的IP:7788 即可进房。\n• 顶栏同步灯：● 已同步（正常）、◐ 同步变慢/后台降频（自动重试）、⚠ 连不上服务器（断线期间可离线看缓存）。\n• 玩家换设备或防 Safari 清缓存：在下方展开「📱 换设备迁移码 · 云存档自动备份」。"
+  },
+  explore: {
+    title: "地点 · 见闻与隐私边界",
+    msg: "• 这里只显示守密人已公开（或定向发给你）的地点、线索与露面 NPC。\n• 只要某 NPC 公开露过一次面，就会记入「我遇见过的 NPC」；你写下的记录与虚线绿底「✎ 我的标注」仅存本机，KP 看不到。\n• 未公开 NPC 的幕后检定只显示「未知NPC」，公开后旧记录也保持脱敏。"
+  }
+};
+
+app.showHelp = function (topic) {
+  var h = HELP_TEXTS[topic];
+  if (!h) return;
+  ui.tell(h.msg, { title: h.title, icon: "💡" });
+};
+
+app.openGuide = function () {
+  if (curTab() === "guide") switchTab("dice");
+  else switchTab("guide");
+};
+
+app.switchMoreDice = function (which) {
+  var isOpp = which === "opp";
+  var c = $("moreDiceCustom"), o = $("moreDiceOpp");
+  if (c) c.style.display = isOpp ? "none" : "";
+  if (o) o.style.display = isOpp ? "" : "none";
+  var tc = $("mdTabCustom"), to = $("mdTabOpp");
+  if (tc) tc.classList.toggle("on", !isOpp);
+  if (to) to.classList.toggle("on", isOpp);
+};
+
+app.toggleTalkExtras = function (force) {
+  var box = $("talkExtras"); if (!box) return;
+  var open = typeof force === "boolean" ? force : (box.style.display === "none" || !box.style.display);
+  box.style.display = open ? "" : "none";
+  app.syncTalkExtrasBadge();
+};
+
+app.syncTalkExtrasBadge = function () {
+  var btn = $("talkExtrasBtn"); if (!btn) return;
+  var spk = $("nlSpeaker") && $("nlSpeaker").value;
+  var wh = $("nlWhisper") && $("nlWhisper").value;
+  var parts = [];
+  if (spk) parts.push("NPC发言");
+  if (wh) parts.push("🔒密语中");
+  btn.textContent = parts.length ? ("📎 " + parts.join(" · ")) : "📎 附加（索引/NPC/密语）";
+  btn.classList.toggle("on", parts.length > 0);
+  if (parts.length) btn.style.borderColor = "var(--gold2)";
+  else btn.style.borderColor = "";
+};
+
+app.toggleDd = function (id, ev) {
+  if (ev && ev.stopPropagation) ev.stopPropagation();
+  var el = $(id); if (!el) return;
+  var was = el.classList.contains("open");
+  app.closeAllDd();
+  if (!was) el.classList.add("open");
+};
+
+app.closeAllDd = function () {
+  document.querySelectorAll(".dd-wrap.open").forEach(function (x) { x.classList.remove("open"); });
+};
+
+document.addEventListener("click", function () { app.closeAllDd(); });
+
 /* 观察者这一端唯一的写动作是场外聊天：下面这些"要动手"的入口统一在门口拦掉。
    界面已经用 .ob-hide 收掉了它们的按钮，这里再包一层是给程序化调用（和自检用例）兜底。
    必须放在最后一刻包：app 上的函数是散着往后定义的，早一步包会漏掉后面那些（笔记抽屉就在后面）。 */
@@ -8001,7 +8228,7 @@ app.cloudUnbind = function () {
  "audioPlaySfx", "audioStop", "audioAddFiles", "audioPlayTrack",
  "mapCreateFirstLoc", "mapUploadBase", "mapUseExistingImg", "mapRemoveBase", "mapProjectCurrent",
  "mapToggleFog", "mapSetTool", "mapSetBrush", "mapFogUndo", "mapFogReset", "mapFogRevealAll",
- "mapQuickAdd", "mapAddProp", "mapPinField", "mapPinToggleHide", "mapPinToggleProp", "mapPinDelete",
+ "mapQuickAdd", "mapAddProp", "mapPinField", "mapPinToggleHide", "mapPinToggleProp", "mapPinDelete", "mapToggleOverlay",
  "rebindOwner", "applyRebindOwner", "migrateCreate", "migrateClaim", "exportPlProfile", "importPlProfile",
  "cloudBindAndSave", "cloudLoad", "cloudUnbind"
 ].forEach(function (k) {

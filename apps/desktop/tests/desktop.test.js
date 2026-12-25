@@ -152,11 +152,16 @@ test('map board engine normalizes coordinates, redacts secrets, toggles prop sta
       { id: 'p_loc_sec', kind: 'loc', refId: 'l_sec', x: 0.7, y: 0.7 },
       { id: 'p_prop_vis', kind: 'prop', icon: '🔒', label: '上锁的门', status: '上锁', x: 0.5, y: 0.5, kpNote: '钥匙在书房' },
       { id: 'p_prop_hid', kind: 'prop', icon: '⚠️', label: '陷阱', x: 0.55, y: 0.55, hidden: true }
+    ],
+    overlays: [
+      { id: 'ov_hid', name: '书柜后密室', imgId: 'img_sec_1', x: 0.65, y: 0.08, w: 0.18, h: 0.15, revealed: false },
+      { id: 'ov_vis', name: '已开暗道', imgId: 'img_sec_2', x: 0.2, y: 0.2, w: 0.12, h: 0.12, revealed: true }
     ]
   };
   const norm = mapBoard.normalizeMap(raw);
   assert.equal(norm.fog.ops[0].x, 0);
   assert.equal(norm.pins[0].x, 1);
+  assert.equal(norm.overlays.length, 2);
 
   const redacted = mapBoard.redactMap(raw, {
     invMap: { inv1: { name: '艾伦', dead: true } },
@@ -165,6 +170,7 @@ test('map board engine normalizes coordinates, redacts secrets, toggles prop sta
     pubLocMap: { l_sub: { name: '旧教堂', hasMap: true } }
   });
   assert.deepEqual(redacted.pins.map(p => p.id), ['p_pc', 'p_npc_pub', 'p_clue_pub', 'p_loc_pub', 'p_prop_vis']);
+  assert.deepEqual(redacted.overlays.map(o => o.id), ['ov_vis']);
   assert.equal(redacted.pins[0].dead, true);
   assert.equal(redacted.pins[0].liveName, '艾伦');
   assert.equal(redacted.pins[1].liveName, '神父（邪教徒）');
@@ -282,15 +288,27 @@ test('embedded server enforces tokens, streams SSE, isolates private views/whisp
     assert.equal(pollPl2.json.events[0].payload.view.activeMapLocId, null);
     assert.equal(pollOb.json.events[0].payload.view.activeMapLocId, null);
 
-    // Local COC-MAP push bridge delivers ONLY to KP and is excluded from rooms.json disk persistence
+    // Local COC-MAP bridge exposes room locations locally and delivers map_push (with optional pins) ONLY to KP
+    const locBridge = await request(port, `/map-bridge/locations?room=${encodeURIComponent('测试团')}`);
+    assert.equal(locBridge.json.ok, true);
+    assert.equal(locBridge.json.locations.some(l => l.id === 'pub_loc'), true);
+    assert.equal(locBridge.json.locations.some(l => l.id === 'sec_loc'), true);
+
     const mpPush = await request(port, '/map-push', {
-      room: '测试团', name: '教堂平面图.png', w: 1200, h: 900,
-      data: 'data:image/png;base64,iVBORw0KGgo='
+      room: '测试团', name: '教堂平面图.png', locId: 'pub_loc', w: 1200, h: 900,
+      data: 'data:image/png;base64,iVBORw0KGgo=',
+      pins: [{ id: 'cm_op_1', kind: 'prop', x: 0.5, y: 0.5, label: '铜锁门', icon: '🔒', status: '上锁', color: '#d67a5c', hidden: false, kpNote: '困难开锁' }],
+      secretAreas: [{ id: 'sec_vault', name: '书柜后密室', x: 0.6, y: 0.1, w: 0.2, h: 0.15, data: 'data:image/png;base64,iVBORw0KGgo=' }],
+      replacePins: true
     });
     assert.equal(mpPush.json.ok, true);
     const kpSeesPush = await request(port, `/poll?room=${encodeURIComponent('测试团')}&since=${snap.json.seq}&token=${created.json.token}&id=kp1&role=kp`);
     const plSeesPush = await request(port, `/poll?room=${encodeURIComponent('测试团')}&since=${snap.json.seq}&token=${pl1Join.json.token}&id=pl1&role=pl`);
-    assert.equal(kpSeesPush.json.events.some(e => e.type === 'map_push'), true);
+    const pushEv = kpSeesPush.json.events.find(e => e.type === 'map_push');
+    assert.ok(pushEv);
+    assert.equal(pushEv.payload.pins.length, 1);
+    assert.equal(pushEv.payload.secretAreas.length, 1);
+    assert.equal(pushEv.payload.replacePins, true);
     assert.equal(plSeesPush.json.events.some(e => e.type === 'map_push'), false);
 
     // Whisper chat event filtered per recipient

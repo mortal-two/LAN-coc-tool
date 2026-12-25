@@ -11,7 +11,9 @@ const RENDERER = path.join(ROOT, '..', 'renderer');
 const RENDERER_UNPACKED = app.isPackaged ? RENDERER.replace(/app\.asar([\\/])/, 'app.asar.unpacked$1') : RENDERER;
 const SERVER_ASAR = path.join(ROOT, '..', 'server', 'server.js');
 const SERVER = app.isPackaged ? SERVER_ASAR.replace(/app\.asar([\\/])/, 'app.asar.unpacked$1') : SERVER_ASAR;
-const ICON = path.join(ROOT, '..', '..', 'resources', process.platform === 'darwin' ? 'app-icon.png' : 'coc-tool.ico');
+const ICON = process.platform === 'darwin'
+  ? path.join(RENDERER, 'app-icon.png')
+  : path.join(ROOT, '..', '..', 'resources', 'coc-tool.ico');
 const ROLES = new Set(['kp', 'pl', 'ob']);
 const moduleFiles = new Set();
 const DEFAULT_PORT = 7788;

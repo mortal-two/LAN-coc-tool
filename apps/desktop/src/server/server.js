@@ -84,7 +84,7 @@ function authInfo(r, token, fallbackId, fallbackRole) {
   return { ok: false };
 }
 
-/* Defense-in-depth map sanitizer: never leak hidden pins or KP-only notes */
+/* Defense-in-depth map sanitizer: never leak hidden pins, unrevealed secret overlays, or KP-only notes */
 function sanitizeMapForViewer(map) {
   if (!map || typeof map !== 'object') return map;
   const out = Object.assign({}, map);
@@ -95,7 +95,15 @@ function sanitizeMapForViewer(map) {
         const clean = Object.assign({}, p);
         delete clean.hidden;
         delete clean.kpNote;
+        delete clean.secretGroup;
         return clean;
+      });
+  }
+  if (Array.isArray(map.overlays)) {
+    out.overlays = map.overlays
+      .filter(function (o) { return o && o.revealed; })
+      .map(function (o) {
+        return { id: o.id, name: o.name, imgId: o.imgId, x: o.x, y: o.y, w: o.w, h: o.h, revealed: true };
       });
   }
   return out;
@@ -467,6 +475,41 @@ const server = http.createServer(function (req, res) {
     }).catch(function () { send(res, 400, { ok: false, error: 'bad json' }); });
   }
 
+  /* Local-only bridge for external COC-MAP editor to list KP's current locations */
+  if (req.method === 'GET' && u.pathname === '/map-bridge/locations') {
+    const ip = req.socket.remoteAddress || '';
+    if (ip !== '127.0.0.1' && ip !== '::1' && ip !== '::ffff:127.0.0.1') {
+      return send(res, 403, { ok: false, error: 'map-bridge is local only' });
+    }
+    const name = u.searchParams.get('room') || Object.keys(db.rooms)[0] || 'main';
+    const r = db.rooms[name];
+    if (!r) return send(res, 200, { ok: true, room: name, title: '', locations: [] });
+    const v = (r.snapshot && r.snapshot.view) ? r.snapshot.view : {};
+    const seen = new Set();
+    const locations = [];
+    const pushLoc = function (l, revealedFlag) {
+      if (!l || !l.id || seen.has(l.id)) return;
+      seen.add(l.id);
+      locations.push({
+        id: String(l.id),
+        name: String(l.name || '未命名地点'),
+        parent: l.parent ? String(l.parent) : null,
+        revealed: revealedFlag !== undefined ? !!revealedFlag : !!l.revealed,
+        hasMap: !!(l.map && l.map.imgId)
+      });
+    };
+    if (Array.isArray(v.locations)) v.locations.forEach(function (l) { pushLoc(l, l.revealed); });
+    if (v.privateViews && typeof v.privateViews === 'object') {
+      Object.keys(v.privateViews).forEach(function (oid) {
+        const pv = v.privateViews[oid];
+        if (pv && Array.isArray(pv.locations)) {
+          pv.locations.forEach(function (l) { pushLoc(l, false); });
+        }
+      });
+    }
+    return send(res, 200, { ok: true, room: name, title: String(v.title || ''), locations: locations });
+  }
+
   /* Local-only bridge for external COC-MAP editor to push a finished base map PNG straight into KP's room */
   if (req.method === 'POST' && u.pathname === '/map-push') {
     const ip = req.socket.remoteAddress || '';
@@ -479,6 +522,23 @@ const server = http.createServer(function (req, res) {
       if (!b.data || typeof b.data !== 'string' || !/^data:image\//i.test(b.data)) {
         return send(res, 400, { ok: false, error: 'missing image data url' });
       }
+      const rawPins = Array.isArray(b.pins) ? b.pins.slice(0, 150) : [];
+      const rawSecrets = Array.isArray(b.secretAreas)
+        ? b.secretAreas
+            .filter(function (s) { return s && typeof s.data === 'string' && /^data:image\//i.test(s.data); })
+            .slice(0, 24)
+            .map(function (s, idx) {
+              return {
+                id: String(s.id || ('sec_' + idx)).slice(0, 64),
+                name: String(s.name || '隐藏区域').slice(0, 60),
+                x: Number(s.x) || 0,
+                y: Number(s.y) || 0,
+                w: Number(s.w) || 0.2,
+                h: Number(s.h) || 0.2,
+                data: s.data
+              };
+            })
+        : [];
       r.seq += 1;
       const ev = {
         seq: r.seq,
@@ -489,7 +549,10 @@ const server = http.createServer(function (req, res) {
           locId: b.locId ? String(b.locId) : '',
           w: Math.max(1, Math.round(+b.w || 1600)),
           h: Math.max(1, Math.round(+b.h || 1000)),
-          data: b.data
+          data: b.data,
+          pins: rawPins,
+          replacePins: !!b.replacePins,
+          secretAreas: rawSecrets
         },
         ts: Date.now()
       };

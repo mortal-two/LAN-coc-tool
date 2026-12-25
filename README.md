@@ -55,7 +55,7 @@
   - **🎯 聚光灯定位（Ping）**：点击或右键/Shift+点击地图任意位置，所有玩家画面同步泛起金色波纹并伴随轻提示音。
   - **🌫 简易战争迷雾（按图开关）**：大地图默认关闭，场景内部图可一键开启；KP 看到半透明暗幕，玩家看到纯黑迷雾，支持矩形擦除/遮盖、多尺寸画笔擦除、撤销、全遮与全开。
   - **可变小物件 / 状态贴纸**：内置门状态（🔒 上锁 ↔ 🚪 已开一键切换）、灯光（🕯️ 亮着 ↔ 🌑 熄灭）、🔥 起火、🩸 血迹、⚠️ 危险、📦 物件、👣 足迹等贴纸，支持随时显隐与附带仅 KP 可见的私有备注。
-- **严格隐私隔离与扩展桥接**：隐藏标记、未公开 NPC/线索/地点标记与 KP 私有备注在客户端与服务端双重过滤，绝不泄露给 PL/OB；服务端预留本机 `POST /map-push` 接口，后续可与外部 `COC-MAP` 编辑器一键直推衔接。
+- **严格隐私隔离、密室图层与 COC-MAP 桥接**：隐藏标记、未公开 NPC/线索/地点标记、未公开密室/隐藏区域图层（`overlays`）与 KP 私有备注在客户端与服务端双重过滤，绝不泄露给 PL/OB；KP 随时可一键显隐密室图层并平滑叠显到底图上；服务端提供本机 `GET /map-bridge/locations` 与 `POST /map-push` 接口，支持外部 `COC-MAP` 编辑器直接读取地点列表并一键直推底图、可变元素与密室图层。
 
 ### 8. 团内时钟、团本原文阅读器与本机笔记
 - **团内时钟（KP 控制，PL/OB 只读）**：可自由开启/推进/设定虚拟时间，新产生的日志自动附带团内时刻与地点戳。
@@ -144,19 +144,19 @@
 │   ├── electron-builder.yml           # NSIS（Windows）与 DMG/ZIP（macOS）配置
 │   ├── build/installer.nsh            # Windows 安装器目录页中文路径提醒
 │   ├── scripts/publish-artifacts.js   # 发布产物整理与 SHA256SUMS 生成
-│   ├── resources/                     # 应用图标（ICO / PNG）与随包说明
+│   ├── resources/                     # Windows 图标（ICO）与随包说明
 │   ├── src/main/                      # Electron 主进程、IPC、媒体落盘、服务托管
 │   ├── src/preload/                   # 受限 contextBridge 预加载桥
-│   ├── src/server/server.js           # 零依赖同步服务器（SSE / Token / 音频流 / Web 托管）
+│   ├── src/server/server.js           # 零依赖同步服务器（SSE / Token / 音频流 / 云存档 / Web 托管）
 │   ├── src/renderer/
 │   │   ├── launcher.html / .js        # 桌面启动页
 │   │   ├── web-join.html              # 手机/平板浏览器免安装快捷进房页
-│   │   ├── console.html / styles.css  # 三端共用控制台与响应式样式
+│   │   ├── console.html / styles.css  # 三端共用控制台与响应式样式（按需折叠与工具坞布局）
 │   │   └── js/                        # 模块化核心（rules / media-store / pdf-text / replay / soundboard / map-board / console-app）
 │   └── tests/                         # 单元测试、服务端集成测试与真实 Electron smoke 测试
 ├── legacy/                            # 旧版浏览器独立发布包（kp / pl / ob）
-├── assets/                            # 项目头像与图标素材
-├── LICENSES/                          # 第三方完整许可证
+├── assets/                            # 项目头像素材（README 展示）
+├── LICENSES/                          # 第三方完整许可证与运行时依赖声明
 ├── .github/workflows/release.yml      # Windows & macOS 自动构建与 GitHub Release 工作流
 ├── LICENSE
 ├── README.md

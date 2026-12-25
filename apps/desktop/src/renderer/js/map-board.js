@@ -65,7 +65,7 @@
   function normalizePin(p) {
     if (!p || typeof p !== "object" || !p.id) return null;
     var kind = /^(pc|npc|loc|clue|prop)$/.test(p.kind) ? p.kind : "prop";
-    return {
+    var out = {
       id: String(p.id),
       kind: kind,
       refId: p.refId ? String(p.refId) : "",
@@ -78,6 +78,25 @@
       hidden: !!p.hidden,
       kpNote: String(p.kpNote || "").slice(0, 300)
     };
+    if (p.secretGroup) out.secretGroup = String(p.secretGroup).slice(0, 60);
+    return out;
+  }
+
+  function normalizeOverlay(o) {
+    if (!o || typeof o !== "object" || !o.id || !o.imgId) return null;
+    var x = clamp01(o.x), y = clamp01(o.y);
+    var w = clamp01(o.w), h = clamp01(o.h);
+    if (w <= 0.002 || h <= 0.002) return null;
+    return {
+      id: String(o.id).slice(0, 64),
+      name: String(o.name || "隐藏区域").slice(0, 60),
+      imgId: String(o.imgId),
+      x: x,
+      y: y,
+      w: w,
+      h: h,
+      revealed: !!o.revealed
+    };
   }
 
   function normalizeMap(raw) {
@@ -85,13 +104,15 @@
     var fogRaw = (raw.fog && typeof raw.fog === "object") ? raw.fog : {};
     var ops = Array.isArray(fogRaw.ops) ? fogRaw.ops.map(normalizeFogOp).filter(Boolean) : [];
     var pins = Array.isArray(raw.pins) ? raw.pins.map(normalizePin).filter(Boolean) : [];
+    var overlays = Array.isArray(raw.overlays) ? raw.overlays.map(normalizeOverlay).filter(Boolean) : [];
     return {
       imgId: String(raw.imgId),
       w: Math.max(1, Math.round(+raw.w || 1600)),
       h: Math.max(1, Math.round(+raw.h || 1000)),
       name: String(raw.name || "地图").slice(0, 100),
       fog: { enabled: !!fogRaw.enabled, ops: ops },
-      pins: pins
+      pins: pins,
+      overlays: overlays
     };
   }
 
@@ -147,6 +168,10 @@
       outPins.push(dto);
     }
 
+    var outOverlays = (m.overlays || []).filter(function (o) { return o && o.revealed; }).map(function (o) {
+      return { id: o.id, name: o.name, imgId: o.imgId, x: o.x, y: o.y, w: o.w, h: o.h, revealed: true };
+    });
+
     return {
       imgId: m.imgId,
       w: m.w,
@@ -156,7 +181,8 @@
         enabled: !!m.fog.enabled,
         ops: m.fog.enabled ? m.fog.ops.slice() : []
       },
-      pins: outPins
+      pins: outPins,
+      overlays: outOverlays
     };
   }
 
@@ -165,11 +191,15 @@
     var f = raw.fog || {};
     var ops = Array.isArray(f.ops) ? f.ops : [];
     var pins = Array.isArray(raw.pins) ? raw.pins : [];
+    var overlays = Array.isArray(raw.overlays) ? raw.overlays : [];
     var ps = pins.map(function (p) {
       return [p.id, p.kind, p.refId || "", p.x, p.y, p.label || "", p.liveName || "", p.icon || "", p.status || "", p.color || "", p.hidden ? 1 : 0, p.dead ? 1 : 0].join(".");
     }).join(";");
+    var os = overlays.map(function (o) {
+      return [o.id, o.imgId, o.revealed ? 1 : 0, o.x, o.y, o.w, o.h].join(".");
+    }).join(";");
     var fs = (f.enabled ? "1:" : "0:") + ops.length + ":" + (ops.length ? JSON.stringify(ops[ops.length - 1]).length : 0);
-    return raw.imgId + "|" + fs + "|" + ps;
+    return raw.imgId + "|" + fs + "|" + ps + "|" + os;
   }
 
   function togglePropState(pin) {
@@ -227,6 +257,7 @@
       map: null,
       img: null,
       imgIdLoaded: "",
+      overlayImgs: {}, // imgId -> HTMLImageElement
       isKp: !!opts.isKp,
       tool: "select", // select | ping | fog_reveal_rect | fog_hide_rect | fog_reveal_brush | fog_hide_brush
       brushSize: 0.055,
@@ -565,6 +596,63 @@
         ctx.font = "14px 'Microsoft YaHei', sans-serif";
         ctx.textAlign = "center";
         ctx.fillText("⏳ 正在同步底图…", state.tx + dw / 2, state.ty + dh / 2);
+      }
+
+      // Secret area / hidden room overlays (revealed pop seamlessly onto base map;
+      // unrevealed are NEVER drawn for PL and show an unmistakable purple dashed lock frame for KP)
+      var overlays = Array.isArray(state.map.overlays) ? state.map.overlays : [];
+      for (var oi = 0; oi < overlays.length; oi++) {
+        var ov = overlays[oi];
+        if (!ov || !ov.imgId) continue;
+        if (!ov.revealed && !state.isKp) continue;
+        var oim = state.overlayImgs[ov.imgId];
+        if (!oim) {
+          var odata = state.getImgData(ov.imgId);
+          if (odata) {
+            (function (oid, src) {
+              var im = new root.Image();
+              im.onload = function () { state.overlayImgs[oid] = im; scheduleDraw(); };
+              im.src = src;
+              state.overlayImgs[oid] = im;
+            })(ov.imgId, odata);
+            oim = state.overlayImgs[ov.imgId];
+          }
+        }
+        var ox = state.tx + ov.x * dw;
+        var oy = state.ty + ov.y * dh;
+        var ow = ov.w * dw;
+        var oh = ov.h * dh;
+        ctx.save();
+        if (oim && oim.complete && oim.naturalWidth) {
+          ctx.globalAlpha = ov.revealed ? 1 : 0.56;
+          ctx.drawImage(oim, ox, oy, ow, oh);
+        }
+        if (!ov.revealed && state.isKp) {
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = "rgba(130, 82, 210, 0.14)";
+          ctx.fillRect(ox, oy, ow, oh);
+          ctx.strokeStyle = "rgba(196, 150, 255, 0.92)";
+          ctx.lineWidth = 2;
+          ctx.setLineDash([7, 5]);
+          ctx.strokeRect(ox, oy, ow, oh);
+          ctx.setLineDash([]);
+          var otag = "🔒 未公开：" + (ov.name || "隐藏区域");
+          ctx.font = "600 11.5px 'Microsoft YaHei', sans-serif";
+          var otw = ctx.measureText(otag).width;
+          var obw = otw + 14, obh = 20;
+          var obx = ox + 4, oby = Math.max(8, oy - obh - 4);
+          roundRectPath(ctx, obx, oby, obw, obh, 5);
+          ctx.fillStyle = "rgba(32, 16, 54, 0.94)";
+          ctx.fill();
+          ctx.strokeStyle = "rgba(196, 150, 255, 0.85)";
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.fillStyle = "#ecd8ff";
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText(otag, obx + 7, oby + obh / 2 + 0.5);
+        }
+        ctx.restore();
       }
 
       var fogOn = !!(state.map.fog && state.map.fog.enabled);

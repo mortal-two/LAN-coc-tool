@@ -15,19 +15,19 @@
     color:var(--ink); line-height:1.5; font-size:15px;
   }
   header.top{
-    display:flex;align-items:center;gap:14px;row-gap:6px;padding:14px 22px;flex-wrap:wrap;
+    display:flex;align-items:center;gap:12px;row-gap:6px;padding:10px 20px;flex-wrap:wrap;
     border-bottom:1px solid var(--line);background:linear-gradient(180deg,var(--bg2),var(--bg));
     position:sticky;top:0;z-index:20;
   }
-  header.top .sigil{width:34px;height:34px;flex:none;border:1px solid var(--gold);border-radius:50%;
-    display:grid;place-items:center;color:var(--gold);font-size:20px}
-  header.top h1{font-size:19px;margin:0;letter-spacing:2px;font-weight:600;line-height:1.25}
-  header.top h1 small{color:var(--muted);font-size:12px;letter-spacing:1px;margin-left:0;display:block}
+  header.top .sigil{width:30px;height:30px;flex:none;border:1px solid var(--gold);border-radius:50%;
+    display:grid;place-items:center;color:var(--gold);font-size:17px}
+  header.top h1{font-size:17px;margin:0;letter-spacing:2px;font-weight:600;line-height:1.2}
+  header.top h1 small{color:var(--muted);font-size:11.5px;letter-spacing:1px;margin-left:0;display:block}
   .spacer{flex:1}
-  .tabs{display:flex;gap:6px;padding:10px 18px;border-bottom:1px solid var(--line);background:var(--bg);flex-wrap:wrap;position:sticky;top:var(--hdrH,63px);z-index:15}
-  .tab{padding:8px 16px;border:1px solid var(--line);border-bottom:none;background:var(--panel);color:var(--muted);
-    border-radius:8px 8px 0 0;cursor:pointer;font-size:14px;letter-spacing:1px;user-select:none;line-height:1.3}
-  .tab:hover{color:var(--ink)}
+  .tabs{display:flex;gap:5px;padding:8px 18px 0;border-bottom:1px solid var(--line);background:var(--bg);flex-wrap:wrap;position:sticky;top:var(--hdrH,56px);z-index:15}
+  .tab{padding:7px 14px;border:1px solid transparent;border-bottom:none;background:transparent;color:var(--muted);
+    border-radius:8px 8px 0 0;cursor:pointer;font-size:13.5px;letter-spacing:1px;user-select:none;line-height:1.3;transition:color .12s,background .12s}
+  .tab:hover{color:var(--ink);background:rgba(200,162,75,.06)}
   .tab.active{background:var(--panel2);color:var(--gold2);border-color:var(--gold);box-shadow:inset 0 2px 0 var(--gold)}
   main{padding:20px;max-width:1280px;margin:0 auto}
   .view{display:none;animation:fade .18s ease}
@@ -159,8 +159,9 @@
   h2 .row-name:focus{background:var(--bg);border:1px solid var(--gold);outline:none;color:var(--ink)}
   h2 .row-name[readonly]{border-color:transparent;color:var(--gold2);cursor:default}
   .muted{color:var(--muted)} .dim{color:var(--dim);font-size:12px}
-  .skillrow{display:grid;grid-template-columns:1fr 74px auto auto;gap:8px;align-items:center;margin-bottom:6px}
+  .skillrow{display:grid;grid-template-columns:22px 1fr 74px auto auto;gap:8px;align-items:center;margin-bottom:6px}
   .skillrow input{padding:4px 6px}
+  .skillrow input.grow-cb{margin:0 auto}
   .npckrow{display:grid;grid-template-columns:1fr 62px auto auto auto auto;gap:8px;align-items:center;margin-bottom:6px}
   .npckrow input{padding:4px 6px}
   .reveal-on{background:rgba(92,138,84,.1);border-color:var(--ok)}
@@ -229,6 +230,7 @@
   body.mode-ob .ob-hide{display:none!important}
   .only-ob{display:none}
   body.mode-ob .only-ob{display:block}
+  body.mode-kp #view-net .grid.cols-2{grid-template-columns:1fr}
   body.mode-pl #view-net .grid.cols-2{grid-template-columns:1fr}   /* PL 端只剩自己那张卡，别留半屏空位 */
   body.mode-ob #view-net .grid.cols-2{grid-template-columns:1fr}
   .loctree .loc-pub,.loctree .loc-sec{width:100%;margin:4px 0 0;min-height:38px}
@@ -283,11 +285,14 @@
   .chat-nm input{flex:1;min-width:0;min-height:0;padding:4px 8px;font-size:12px}
   #chatText{flex:1;min-height:38px;max-height:110px}
   #chatSend{flex:none;min-height:38px;padding-top:6px;padding-bottom:6px}
-  #chatLauncher{position:fixed;right:16px;bottom:16px;z-index:29;background:linear-gradient(180deg,var(--gold2),var(--gold));color:#1a1408;border:1px solid var(--gold);border-radius:22px;padding:10px 16px;font-size:14px;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.4)}
+  /* ---- 右下角统一悬浮工具坞（聊天 / 音效 / 原文或笔记）：整齐收拢，不再散落遮挡 ---- */
+  .float-dock{position:fixed;right:14px;bottom:14px;z-index:29;display:flex;flex-direction:column;align-items:flex-end;gap:7px;pointer-events:none}
+  .float-dock > button{pointer-events:auto;position:static!important;margin:0;border-radius:999px;padding:7px 13px;min-height:34px;font-size:12.5px;
+    box-shadow:0 6px 18px rgba(0,0,0,.45);backdrop-filter:blur(4px)}
+  #chatLauncher{background:linear-gradient(180deg,var(--gold2),var(--gold));color:#1a1408;border:1px solid var(--gold);font-weight:600}
   @media(max-width:900px){#chatDrawer:not(.float){left:8px;right:8px;width:auto}}
-  /* ---- 右下角那枚侧挂窗：KP 端是「团本原文」，PL 端是「笔记」；右侧可拖宽，也可换成悬浮窗 ---- */
-  #modLauncher,#noteLauncher{position:fixed;right:16px;bottom:62px;z-index:29;background:var(--panel);color:var(--gold2);
-    border:1px solid var(--gold);border-radius:22px;padding:9px 15px;font-size:13px;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.4)}
+  /* ---- 侧挂窗按钮（放入 .float-dock 统一排布）---- */
+  #modLauncher,#noteLauncher{background:rgba(28,21,34,.92);color:var(--gold2);border:1px solid var(--gold);cursor:pointer}
   #modLauncher:hover,#noteLauncher:hover{background:var(--panel2)}
   #modLauncher .dot,#noteLauncher .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--gold);margin-left:6px;vertical-align:1px}
   #modLauncher .dot.ask{background:var(--danger)}
@@ -466,9 +471,7 @@
 .net-ip-chip:hover{background:rgba(200,162,75,.22)}
 .net-ip-chip .kind{color:var(--muted);font-size:11px}
 
-/* Skill growth checkbox & custom weapons */
-.skillrow{grid-template-columns:22px 1fr 74px auto auto}
-.skillrow input.grow-cb{margin:0 auto}
+/* Custom weapons */
 .weapon-row{display:grid;grid-template-columns:1.4fr 0.9fr 0.9fr auto auto;gap:6px;align-items:center;margin-bottom:6px}
 .weapon-row input,.weapon-row select{padding:4px 6px;min-height:30px;font-size:13px}
 
@@ -488,9 +491,8 @@
 #modBody mark.mhit{background:rgba(200,162,75,.34);color:var(--gold2);border-radius:3px;padding:0 2px}
 #modBody mark.mhit.cur{background:var(--gold);color:#140f06}
 
-/* Soundboard drawer & launcher */
-#audioLauncher{position:fixed;right:16px;bottom:108px;z-index:29;background:var(--panel);color:var(--gold2);
-  border:1px solid var(--gold);border-radius:22px;padding:8px 14px;font-size:13px;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.4)}
+/* Soundboard drawer & launcher (positioned inside .float-dock) */
+#audioLauncher{background:rgba(28,21,34,.92);color:var(--gold2);border:1px solid var(--gold);cursor:pointer}
 #audioLauncher:hover{background:var(--panel2)}
 #audioLauncher.playing{border-color:var(--ok);color:#9fce95}
 #audioDrawer{position:fixed;right:16px;top:calc(var(--hdrH,63px) + var(--tabsH,52px) + 12px);bottom:16px;width:360px;max-width:calc(100vw - 32px);min-width:280px;
@@ -508,37 +510,6 @@
 .growth-row{display:flex;align-items:center;gap:10px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg2);margin-bottom:6px}
 .growth-row .nm{flex:1;font-weight:600;color:var(--gold2)}
 .opp-res{margin-top:10px;padding:10px 12px;border-radius:8px;border:1px solid var(--gold);background:rgba(200,162,75,.1);font-size:13.5px;line-height:1.7}
-
-/* ============================================================
-   Mobile / Tablet Responsive Layout (Browser direct join on :7788)
-   ============================================================ */
-@media (max-width: 760px) {
-  body { font-size: 14px; }
-  header.top { padding: 10px 12px; gap: 8px; }
-  header.top h1 { font-size: 16px; }
-  header.top .chips { gap: 5px; }
-  header.top .chip { font-size: 11.5px; padding: 3px 9px; min-height: 26px; }
-  .tabs { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; padding: 8px 10px; gap: 5px; scrollbar-width: none; }
-  .tabs::-webkit-scrollbar { display: none; }
-  .tab { flex: none; padding: 7px 12px; font-size: 13px; white-space: nowrap; }
-  main { padding: 12px 10px 84px; }
-  .card { padding: 12px; margin-bottom: 12px; }
-  button { min-height: 38px; padding: 7px 12px; font-size: 13.5px; }
-  input, select { min-height: 38px; font-size: 15px; }
-  .skillrow { grid-template-columns: 22px 1fr 62px auto auto; gap: 5px; }
-  .weapon-row { grid-template-columns: 1fr 78px 102px auto; }
-  #chatDrawer, #noteDrawer, #audioDrawer, #modDrawer {
-    left: 8px !important; right: 8px !important; width: auto !important;
-    top: calc(var(--hdrH, 58px) + 8px) !important; bottom: 8px !important;
-    max-width: none !important; resize: none !important;
-  }
-  #chatLauncher { right: 10px; bottom: 10px; padding: 9px 14px; }
-  #noteLauncher, #modLauncher { right: 10px; bottom: 56px; padding: 8px 12px; }
-  #audioLauncher { right: 10px; bottom: 102px; padding: 8px 12px; }
-  .map-stage { height: 52vh; min-height: 320px; }
-  .map-head-acts { width: 100%; }
-  .map-head-acts select { flex: 1; max-width: none !important; }
-}
 
 /* ============================================================
    Map & Scene Pinboard (大地图 / 场景定位画布)
@@ -593,4 +564,143 @@ body.tab-map main { max-width: 1560px; }
 .rebind-item .meta { flex: 1; min-width: 0; }
 .rebind-item .meta b { display: block; color: var(--gold2); font-size: 14px; }
 .rebind-item .meta span { font-size: 12px; color: var(--muted); }
+
+/* ============================================================
+   UI Simplification (v1.3): Toast, Help ?, Fold Cards, Dropdown, Quick Bar
+   ============================================================ */
+#storageChip.toast-chip {
+  position: fixed; left: 50%; top: calc(var(--hdrH, 56px) + 12px); transform: translate(-50%, -8px);
+  z-index: 80; pointer-events: none; opacity: 0; transition: opacity .18s ease, transform .18s ease;
+  background: rgba(24, 18, 30, 0.96); border: 1px solid var(--gold); color: var(--gold2);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .6); padding: 6px 16px; border-radius: 999px;
+  font-size: 13px; max-width: min(92vw, 560px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#storageChip.toast-chip.show { opacity: 1; transform: translate(-50%, 0); }
+#storageChip.toast-chip.err { border-color: var(--danger); color: #f2b4aa; background: rgba(46, 18, 20, 0.96); }
+
+.help-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; min-height: 20px; padding: 0; border-radius: 50%;
+  border: 1px solid var(--line); background: var(--bg2); color: var(--muted);
+  font-size: 11.5px; font-weight: 700; letter-spacing: 0; box-shadow: none; flex: none;
+}
+.help-btn:hover { border-color: var(--gold); color: var(--gold2); background: rgba(200, 162, 75, .14); }
+.hdr-help-btn {
+  min-height: 30px; width: 30px; padding: 0; border-radius: 50%;
+  border: 1px solid var(--line); background: var(--bg2); color: var(--muted);
+  font-size: 13px; font-weight: 700; box-shadow: none;
+}
+.hdr-help-btn:hover { border-color: var(--gold); color: var(--gold2); background: var(--panel2); }
+
+/* Collapsible card (<details class="card fold-card">) */
+details.fold-card { padding: 0; overflow: hidden; }
+details.fold-card > summary {
+  list-style: none; cursor: pointer; user-select: none;
+  display: flex; align-items: center; gap: 8px; padding: 12px 16px;
+  font-size: 14.5px; font-weight: 600; letter-spacing: 1.5px; color: var(--gold2);
+  background: rgba(200, 162, 75, .04); transition: background .12s;
+}
+details.fold-card > summary::-webkit-details-marker { display: none; }
+details.fold-card > summary::before {
+  content: "▸"; color: var(--gold); font-size: 13px; transition: transform .15s; flex: none;
+}
+details.fold-card[open] > summary::before { transform: rotate(90deg); }
+details.fold-card[open] > summary { border-bottom: 1px solid var(--line); background: rgba(200, 162, 75, .07); }
+details.fold-card > summary:hover { background: rgba(200, 162, 75, .1); }
+details.fold-card > summary .tag { margin-left: auto; font-size: 11px; font-weight: 400; color: var(--dim); letter-spacing: .5px; }
+details.fold-card > .fold-body { padding: 14px 16px; }
+details.fold-card.combat-active > summary { background: rgba(181, 72, 58, .15); color: #f3c4bc; }
+
+/* Inline lightweight disclosure inside cards */
+details.fold-inline { margin-top: 10px; border: 1px dashed var(--line); border-radius: 8px; background: rgba(0, 0, 0, .14); }
+details.fold-inline > summary {
+  list-style: none; cursor: pointer; user-select: none; padding: 6px 10px;
+  font-size: 12.5px; color: var(--muted); display: flex; align-items: center; gap: 6px;
+}
+details.fold-inline > summary::-webkit-details-marker { display: none; }
+details.fold-inline > summary::before { content: "▸"; color: var(--gold); font-size: 11px; transition: transform .12s; }
+details.fold-inline[open] > summary::before { transform: rotate(90deg); }
+details.fold-inline > summary:hover { color: var(--gold2); }
+details.fold-inline > .fold-in-body { padding: 8px 10px 10px; border-top: 1px dashed var(--line); }
+
+/* KP compact top utility bar on dice screen (Broadcast + Clock) */
+.kp-quick-bar {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 9px 14px; margin-bottom: 14px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+}
+.kp-quick-sep { width: 1px; height: 22px; background: var(--line); flex: none; }
+@media (max-width: 760px) { .kp-quick-sep { display: none; } }
+
+/* Mini segmented switch (e.g., Custom Dice vs Opposed Roll) */
+.mini-tabs { display: inline-flex; gap: 4px; padding: 3px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg2); margin-bottom: 10px; }
+.mini-tab {
+  background: transparent; border: 1px solid transparent; color: var(--muted);
+  padding: 4px 12px; min-height: 28px; font-size: 12.5px; border-radius: 6px; box-shadow: none;
+}
+.mini-tab:hover { color: var(--ink); filter: none; }
+.mini-tab.on { background: var(--panel2); border-color: var(--gold); color: var(--gold2); }
+
+/* Combat sub-sections inside unified Combat Panel */
+.cb-sub { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.cb-sub-title { font-size: 12.5px; font-weight: 600; color: var(--gold2); letter-spacing: 1px; margin-bottom: 6px; display: flex; align-items: center; gap: 6px; }
+
+/* Lightweight click dropdown menu (for Chars "导入 / 示例") */
+.dd-wrap { position: relative; display: inline-flex; }
+.dd-menu {
+  position: absolute; top: calc(100% + 5px); left: 0; min-width: 190px; z-index: 40;
+  background: var(--panel2); border: 1px solid var(--gold); border-radius: 9px; padding: 5px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .6); display: none; flex-direction: column; gap: 3px;
+}
+.dd-wrap.open .dd-menu { display: flex; }
+.dd-menu button {
+  width: 100%; justify-content: flex-start; background: transparent; border: 1px solid transparent;
+  color: var(--ink); font-size: 13px; padding: 6px 10px; min-height: 32px; box-shadow: none;
+}
+.dd-menu button:hover { background: rgba(200, 162, 75, .14); border-color: rgba(200, 162, 75, .35); color: var(--gold2); filter: none; }
+
+/* Collapsible Map KP toolbar */
+details.map-tools-fold { margin-bottom: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg2); }
+details.map-tools-fold > summary {
+  list-style: none; cursor: pointer; user-select: none; padding: 6px 10px;
+  font-size: 12.5px; color: var(--gold2); display: flex; align-items: center; gap: 6px;
+}
+details.map-tools-fold > summary::-webkit-details-marker { display: none; }
+details.map-tools-fold > summary::before { content: "▸"; color: var(--gold); font-size: 11px; transition: transform .12s; }
+details.map-tools-fold[open] > summary::before { transform: rotate(90deg); }
+details.map-tools-fold .map-tool-row, details.map-tools-fold .map-add-row { border: none; margin-bottom: 0; border-top: 1px dashed var(--line); border-radius: 0; }
+
+/* Compact Talk composer bar */
+.talk-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.talk-cmd-bar { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 11.5px; color: var(--dim); }
+
+/* ============================================================
+   Mobile / Tablet Responsive Layout (placed last so overrides apply cleanly)
+   ============================================================ */
+@media (max-width: 760px) {
+  body { font-size: 14px; }
+  header.top { padding: 10px 12px; gap: 8px; }
+  header.top h1 { font-size: 16px; }
+  header.top .chips { gap: 5px; }
+  header.top .chip { font-size: 11.5px; padding: 3px 9px; min-height: 26px; }
+  .tabs { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; padding: 8px 10px; gap: 5px; scrollbar-width: none; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab { flex: none; padding: 7px 12px; font-size: 13px; white-space: nowrap; }
+  main { padding: 12px 10px 84px; }
+  .card { padding: 12px; margin-bottom: 12px; }
+  button { min-height: 38px; padding: 7px 12px; font-size: 13.5px; }
+  input, select { min-height: 38px; font-size: 15px; }
+  .skillrow { grid-template-columns: 22px 1fr 62px auto auto; gap: 5px; }
+  .weapon-row { grid-template-columns: 1fr 78px 102px auto; }
+  #chatDrawer, #noteDrawer, #audioDrawer, #modDrawer {
+    left: 8px !important; right: 8px !important; width: auto !important;
+    top: calc(var(--hdrH, 58px) + 8px) !important; bottom: 8px !important;
+    max-width: none !important; resize: none !important;
+  }
+  .float-dock { right: 8px; bottom: 8px; flex-direction: row; align-items: center; gap: 6px; }
+  .float-dock > button { padding: 7px 11px; min-height: 34px; font-size: 12px; }
+  .map-stage { height: 52vh; min-height: 320px; }
+  .map-head-acts { width: 100%; }
+  .map-head-acts select { flex: 1; max-width: none !important; }
+}
 

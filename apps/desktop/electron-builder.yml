@@ -14,6 +14,14 @@ extraResources:
   - from: resources
     filter:
       - '**/*'
+  - from: ../../THIRD_PARTY_NOTICES.md
+    to: THIRD_PARTY_NOTICES.md
+  - from: ../../LICENSE
+    to: licenses/Project-MIT.txt
+  - from: ../../LICENSES
+    to: licenses
+    filter:
+      - '**/*'
 win:
   target:
     - nsis
@@ -31,10 +39,10 @@ nsis:
   include: build/installer.nsh
   multiLanguageInstaller: true
   displayLanguageSelector: false
-  license: resources/licenses/Project-MIT.txt
+  license: ../../LICENSE
 mac:
   category: public.app-category.games
-  icon: resources/app-icon.png
+  icon: src/renderer/app-icon.png
   hardenedRuntime: false
   gatekeeperAssess: false
   identity: null
