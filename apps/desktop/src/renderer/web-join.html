@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <title>跑团助手 · 手机/平板快捷进房</title>
 <style>
-:root{color-scheme:dark;--bg:#0d0b10;--panel:#1c1522;--panel2:#241a2b;--line:#3a2c44;--ink:#e7ddcf;--muted:#a898b2;--gold:#c8a24b;--gold2:#e6c877;--danger:#b5483a}
+:root{color-scheme:dark;--bg:#0d0b10;--panel:#1c1522;--panel2:#241a2b;--line:#3a2c44;--ink:#e7ddcf;--muted:#a898b2;--gold:#c8a24b;--gold2:#e6c877;--danger:#b5483a;--ok:#5ea878}
 *{box-sizing:border-box}
 body{margin:0;min-height:100vh;padding:20px 14px 40px;color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:radial-gradient(circle at 20% 5%,#33213f,transparent 50%),linear-gradient(150deg,#151019,var(--bg));display:flex;justify-content:center;align-items:flex-start}
 main{width:min(540px,100%)}
@@ -29,7 +29,14 @@ button.pri{width:100%;margin-top:16px;min-height:46px;border-radius:10px;border:
 button.ghost{min-height:42px;padding:0 14px;border-radius:8px;border:1px solid var(--gold);background:transparent;color:var(--gold2);font:inherit;font-size:13px;cursor:pointer}
 .status{margin-top:12px;font-size:13px;color:var(--muted);text-align:center;min-height:20px}
 .status.err{color:#e9a99f}
+.status.ok{color:#8be0a9}
 .hint{font-size:12px;color:var(--muted);line-height:1.6;margin-top:10px}
+.tabs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
+.tab-btn{min-height:36px;border-radius:8px;border:1px solid var(--line);background:#120d17;color:var(--muted);font:inherit;font-size:13px;cursor:pointer}
+.tab-btn.on{border-color:var(--gold);color:var(--gold2);background:rgba(200,162,75,.12)}
+.restore-badge{padding:9px 11px;border-radius:9px;border:1px solid var(--ok);background:rgba(94,168,120,.14);color:#b7f0ca;font-size:13px;margin-top:10px;display:none}
+.warn-box{padding:9px 11px;border-radius:9px;border:1px solid var(--danger);background:rgba(181,72,58,.15);color:#f3c4bc;font-size:12.5px;line-height:1.5;margin-bottom:12px;display:none}
+details summary{cursor:pointer;color:var(--gold2);font-size:14px;font-weight:600;user-select:none}
 </style>
 </head>
 <body>
@@ -39,6 +46,8 @@ button.ghost{min-height:42px;padding:0 14px;border-radius:8px;border:1px solid v
     <h1>跑团助手</h1>
     <p>免安装浏览器直连 · 手机 / 平板 / 电脑通用</p>
   </header>
+
+  <div id="privWarn" class="warn-box"></div>
 
   <section class="card">
     <label style="margin-top:0">选择本次身份</label>
@@ -62,9 +71,43 @@ button.ghost{min-height:42px;padding:0 14px;border-radius:8px;border:1px solid v
     <label>你的显示名（建议填调查员名）</label>
     <input id="nameIn" placeholder="如：艾伦·韦克菲尔德">
 
+    <div id="restoreBadge" class="restore-badge"></div>
+
     <button type="button" class="pri" id="btnEnter">进入房间 ▸</button>
     <div class="status" id="status"></div>
-    <div class="hint">数据保存在当前设备的浏览器本地，不会影响 KP 电脑的数据。若刷新后想换身份，可随时点击顶栏身份标签返回本页。</div>
+    <div class="hint">若 KP 换了局域网 IP/端口，或 Safari 清理了网站数据，使用下方「云存档」或「迁移码」即可 1 秒找回原有身份、角色卡与笔记；进房后也推荐在「联机」页开启「☁ 云存档自动备份」。</div>
+  </section>
+
+  <section class="card" id="restoreCard">
+    <details id="restoreDetails">
+      <summary>📱 已有存档？用迁移码 / 云存档口令继承（仅玩家 PL）</summary>
+      <div style="margin-top:12px">
+        <div class="tabs">
+          <button type="button" class="tab-btn on" id="tabCode">🔑 6 位换设备迁移码</button>
+          <button type="button" class="tab-btn" id="tabCloud">☁ 云存档口令找回</button>
+        </div>
+
+        <div id="paneCode">
+          <label style="margin-top:4px">输入电脑端生成的 6 位迁移码（15 分钟有效）</label>
+          <div class="row">
+            <input id="codeIn" placeholder="例如 K7M-3P9" maxlength="12" style="text-transform:uppercase;letter-spacing:2px">
+            <button type="button" class="ghost" id="btnClaimCode">验证并加载</button>
+          </div>
+        </div>
+
+        <div id="paneCloud" style="display:none">
+          <label style="margin-top:4px">云存档名（你的昵称 / 角色名）</label>
+          <input id="cloudAcc" placeholder="如：艾伦" maxlength="40">
+          <label>个人口令</label>
+          <div class="row">
+            <input id="cloudPin" type="password" placeholder="你设定的个人口令" maxlength="64">
+            <button type="button" class="ghost" id="btnLoadCloud">拉取存档</button>
+          </div>
+        </div>
+
+        <div class="status" id="restoreStatus"></div>
+      </div>
+    </details>
   </section>
 </main>
 <script>
@@ -75,18 +118,105 @@ button.ghost{min-height:42px;padding:0 14px;border-radius:8px;border:1px solid v
   var pwIn = document.getElementById("pwIn");
   var nameIn = document.getElementById("nameIn");
   var statusEl = document.getElementById("status");
+  var restoreStatusEl = document.getElementById("restoreStatus");
+  var restoreBadge = document.getElementById("restoreBadge");
+  var restoreCard = document.getElementById("restoreCard");
+  var pendingProfile = null;
+  var pendingCloud = null;
 
-  function setStatus(msg, err) {
+  /* Detect Private Mode / blocked localStorage early */
+  try {
+    localStorage.setItem("__coc_probe__", "1");
+    localStorage.removeItem("__coc_probe__");
+  } catch (e) {
+    var pw = document.getElementById("privWarn");
+    pw.style.display = "block";
+    pw.textContent = "⚠ 检测到当前浏览器禁用了本地存储（例如 Safari 无痕模式）。强烈建议进房后在「联机」页开启「☁ 云存档自动备份」，避免关闭网页后角色卡与笔记丢失。";
+  }
+
+  function setStatus(msg, cls) {
     statusEl.textContent = msg || "";
-    statusEl.className = "status" + (err ? " err" : "");
+    statusEl.className = "status" + (cls ? " " + cls : "");
+  }
+  function setRestoreStatus(msg, cls) {
+    restoreStatusEl.textContent = msg || "";
+    restoreStatusEl.className = "status" + (cls ? " " + cls : "");
   }
 
   document.querySelectorAll("[data-role]").forEach(function (btn) {
     btn.onclick = function () {
       role = btn.getAttribute("data-role") || "pl";
       document.querySelectorAll("[data-role]").forEach(function (b) { b.classList.toggle("on", b === btn); });
+      restoreCard.style.display = role === "pl" ? "" : "none";
     };
   });
+
+  document.getElementById("tabCode").onclick = function () {
+    this.classList.add("on");
+    document.getElementById("tabCloud").classList.remove("on");
+    document.getElementById("paneCode").style.display = "";
+    document.getElementById("paneCloud").style.display = "none";
+  };
+  document.getElementById("tabCloud").onclick = function () {
+    this.classList.add("on");
+    document.getElementById("tabCode").classList.remove("on");
+    document.getElementById("paneCloud").style.display = "";
+    document.getElementById("paneCode").style.display = "none";
+  };
+
+  function applyLoadedProfile(bundle, sourceLabel, cloudCred) {
+    pendingProfile = bundle;
+    pendingCloud = cloudCred || null;
+    if (bundle.room && !roomIn.value.trim()) roomIn.value = bundle.room;
+    if (bundle.netName && !nameIn.value.trim()) nameIn.value = bundle.netName;
+    role = "pl";
+    document.querySelectorAll("[data-role]").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-role") === "pl"); });
+    restoreBadge.style.display = "block";
+    restoreBadge.textContent = "✅ 已准备好" + sourceLabel + "（身份：" + (bundle.netName || bundle.chatName || "已继承") + "），点下方「进入房间 ▸」立即恢复角色卡与笔记！";
+  }
+
+  document.getElementById("btnClaimCode").onclick = function () {
+    var code = (document.getElementById("codeIn").value || "").trim();
+    if (!code) { setRestoreStatus("请先输入 6 位迁移码", "err"); return; }
+    setRestoreStatus("正在向 KP 服务器验证迁移码…");
+    fetch("/migrate/claim", {
+      method: "POST",
+      headers: { "Content-Type": "text/plain" },
+      body: JSON.stringify({ code: code })
+    }).then(function (r) { return r.json(); }).then(function (d) {
+      if (!d || !d.ok || !d.bundle) {
+        setRestoreStatus(d && d.error === "code invalid or expired" ? "迁移码无效或已过期，请在原设备重新生成" : ("验证失败：" + ((d && d.error) || "未知错误")), "err");
+        return;
+      }
+      applyLoadedProfile(d.bundle, "迁移码存档", null);
+      setRestoreStatus("迁移码验证成功！点上方「进入房间 ▸」即可无缝继承。", "ok");
+    }).catch(function () {
+      setRestoreStatus("连不上 KP 服务器，请确认处于同一局域网", "err");
+    });
+  };
+
+  document.getElementById("btnLoadCloud").onclick = function () {
+    var acc = (document.getElementById("cloudAcc").value || "").trim();
+    var pin = (document.getElementById("cloudPin").value || "").trim();
+    if (!acc || !pin) { setRestoreStatus("请输入存档名和个人口令", "err"); return; }
+    setRestoreStatus("正在拉取云存档…");
+    fetch("/profile/load", {
+      method: "POST",
+      headers: { "Content-Type": "text/plain" },
+      body: JSON.stringify({ account: acc, pin: pin })
+    }).then(function (r) { return r.json(); }).then(function (d) {
+      if (!d || !d.ok || !d.bundle) {
+        var msg = d && d.error === "profile not found" ? "未找到这个云存档名"
+          : (d && d.error === "wrong pin" ? "个人口令不对" : ("拉取失败：" + ((d && d.error) || "未知错误")));
+        setRestoreStatus(msg, "err");
+        return;
+      }
+      applyLoadedProfile(d.bundle, "云存档「" + (d.account || acc) + "」", { account: d.account || acc, pin: pin });
+      setRestoreStatus("云存档已就绪！点上方「进入房间 ▸」后自动恢复并保持自动备份。", "ok");
+    }).catch(function () {
+      setRestoreStatus("连不上 KP 服务器，请确认处于同一局域网", "err");
+    });
+  };
 
   function loadRooms() {
     setStatus("正在读取 KP 服务器房间列表…");
@@ -101,7 +231,7 @@ button.ghost{min-height:42px;padding:0 14px;border-radius:8px;border:1px solid v
       }
       setStatus(list.length ? ("已发现 " + list.length + " 个房间") : "当前还没有房间：请等 KP 点击「建房并开播」后点刷新");
     }).catch(function () {
-      setStatus("暂时无法读取房间列表，请确认与 KP 处于同一局域网", true);
+      setStatus("暂时无法读取房间列表，请确认与 KP 处于同一局域网", "err");
     });
   }
 
@@ -114,6 +244,8 @@ button.ghost{min-height:42px;padding:0 14px;border-radius:8px;border:1px solid v
     var name = (nameIn.value || "").trim();
     try {
       sessionStorage.setItem("coc_web_join", JSON.stringify({ room: room, pw: pw, name: name, base: location.origin, auto: !!room }));
+      if (pendingProfile) sessionStorage.setItem("coc_pending_profile", JSON.stringify(pendingProfile));
+      if (pendingCloud) sessionStorage.setItem("coc_pending_cloud", JSON.stringify(pendingCloud));
     } catch (e) {}
     location.href = "/console.html?role=" + encodeURIComponent(role) + (room ? ("&room=" + encodeURIComponent(room)) : "");
   };

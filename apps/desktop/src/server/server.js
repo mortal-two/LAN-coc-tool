@@ -12,6 +12,7 @@ const crypto = require('crypto');
 
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 7788;
 const STORE_FILE = process.env.COC_STORE || path.join(__dirname, 'coc_rooms.json');
+const PROFILES_FILE = process.env.COC_PROFILES || path.join(path.dirname(STORE_FILE), 'coc_profiles.json');
 const LOG_FILE = process.env.COC_LOG || path.join(__dirname, 'server.log');
 const WEB_ROOT = process.env.COC_WEB_ROOT || path.join(__dirname, '..', 'renderer');
 const MANAGED = process.env.COC_MANAGED === '1';
@@ -19,6 +20,11 @@ const MAX_EVENTS = 2000;
 const IMG_EVENTS = 40;
 const MAX_AUDIO_TRACKS = 32;
 const MAX_AUDIO_BYTES = 26 * 1024 * 1024;
+const MAX_PROFILE_BYTES = 8 * 1024 * 1024;
+const MAX_PROFILES = 64;
+const MIGRATE_TTL_MS = 15 * 60 * 1000;
+const MIGRATE_MAX_CODES = 64;
+const MIGRATE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 const SHUTDOWN_GRACE = 12000;
 const ALIVE_SILENT = 300000;
 let lastAlive = Date.now(), everAlive = false, shutdownTimer = null;
@@ -30,12 +36,21 @@ function log(msg) {
 }
 
 const db = { rooms: {} };
+const profileDb = { accounts: {} }; // normalizedKey -> { account, salt, hash, updatedAt, bundle }
+const migrations = new Map();       // CODE -> { bundle, createdAt, expiresAt, claims }
 const roomStreams = new Map(); // roomName -> Set<{ res, id, role, token }>
 const audioBank = new Map();   // audioId -> { room, mime, name, buf, ts }
 
 try {
   const loaded = JSON.parse(fs.readFileSync(STORE_FILE, 'utf8'));
   if (loaded && loaded.rooms) db.rooms = loaded.rooms;
+} catch (e) { /* first run */ }
+
+try {
+  const loadedProfiles = JSON.parse(fs.readFileSync(PROFILES_FILE, 'utf8'));
+  if (loadedProfiles && loadedProfiles.accounts && typeof loadedProfiles.accounts === 'object') {
+    profileDb.accounts = loadedProfiles.accounts;
+  }
 } catch (e) { /* first run */ }
 
 function ensureRoom(name) {
@@ -69,6 +84,23 @@ function authInfo(r, token, fallbackId, fallbackRole) {
   return { ok: false };
 }
 
+/* Defense-in-depth map sanitizer: never leak hidden pins or KP-only notes */
+function sanitizeMapForViewer(map) {
+  if (!map || typeof map !== 'object') return map;
+  const out = Object.assign({}, map);
+  if (Array.isArray(map.pins)) {
+    out.pins = map.pins
+      .filter(function (p) { return p && !p.hidden; })
+      .map(function (p) {
+        const clean = Object.assign({}, p);
+        delete clean.hidden;
+        delete clean.kpNote;
+        return clean;
+      });
+  }
+  return out;
+}
+
 /* Strip per-player private views and secrets so each client only receives what they are allowed to see */
 function filterSnapshotFor(snap, viewerId, viewerRole) {
   if (!snap || typeof snap !== 'object') return snap;
@@ -82,6 +114,17 @@ function filterSnapshotFor(snap, viewerId, viewerRole) {
       const pv = privMap[viewerId];
       if (Array.isArray(pv.clues) && pv.clues.length) v.clues = (v.clues || []).concat(pv.clues);
       if (Array.isArray(pv.locations) && pv.locations.length) v.locations = (v.locations || []).concat(pv.locations);
+    }
+    if (Array.isArray(v.locations)) {
+      v.locations = v.locations.map(function (l) {
+        if (!l || !l.map) return l;
+        return Object.assign({}, l, { map: sanitizeMapForViewer(l.map) });
+      });
+      if (v.activeMapLocId && !v.locations.some(function (l) { return l && l.id === v.activeMapLocId; })) {
+        v.activeMapLocId = null;
+      }
+    } else if (v.activeMapLocId) {
+      v.activeMapLocId = null;
     }
     if (Array.isArray(v.log)) {
       v.log = v.log.filter(function (e) {
@@ -97,6 +140,7 @@ function filterSnapshotFor(snap, viewerId, viewerRole) {
 
 function eventVisibleTo(ev, viewerId, viewerRole) {
   if (!ev) return false;
+  if (ev.type === 'map_push') return viewerRole === 'kp';
   if (ev.type === 'chat' && ev.payload && ev.payload.to) {
     if (viewerRole === 'kp') return true;
     if (viewerRole === 'ob') return false;
@@ -122,7 +166,7 @@ function diskView() {
   Object.keys(db.rooms).forEach(function (k) {
     const r = db.rooms[k];
     out.rooms[k] = Object.assign({}, r, {
-      events: r.events.filter(function (e) { return e.type !== 'imgdata'; })
+      events: r.events.filter(function (e) { return e.type !== 'imgdata' && e.type !== 'map_push'; })
     });
   });
   return out;
@@ -130,6 +174,7 @@ function diskView() {
 
 function flush() {
   try { fs.writeFileSync(STORE_FILE, JSON.stringify(diskView())); } catch (e) { log('存档写入失败：' + e.message); }
+  try { fs.writeFileSync(PROFILES_FILE, JSON.stringify(profileDb)); } catch (e) { log('玩家云存档写入失败：' + e.message); }
 }
 
 let saveTimer = null;
@@ -139,6 +184,59 @@ function persist() {
     saveTimer = null;
     try { fs.writeFileSync(STORE_FILE, JSON.stringify(diskView())); } catch (e) {}
   }, 300);
+}
+
+let profileSaveTimer = null;
+function persistProfiles() {
+  if (profileSaveTimer) return;
+  profileSaveTimer = setTimeout(function () {
+    profileSaveTimer = null;
+    try { fs.writeFileSync(PROFILES_FILE, JSON.stringify(profileDb)); } catch (e) {}
+  }, 300);
+}
+
+function normalizeAccountKey(raw) {
+  return String(raw || '').trim().slice(0, 40).toLowerCase();
+}
+
+function hashPin(pin, salt) {
+  return crypto.scryptSync(String(pin || ''), String(salt || ''), 32).toString('hex');
+}
+
+function verifyPin(pin, salt, expectedHex) {
+  if (!salt || !expectedHex) return false;
+  const got = Buffer.from(hashPin(pin, salt), 'hex');
+  const exp = Buffer.from(String(expectedHex), 'hex');
+  if (got.length !== exp.length) return false;
+  return crypto.timingSafeEqual(got, exp);
+}
+
+function pruneMigrations() {
+  const now = Date.now();
+  for (const [code, item] of Array.from(migrations.entries())) {
+    if (!item || item.expiresAt <= now) migrations.delete(code);
+  }
+  if (migrations.size > MIGRATE_MAX_CODES) {
+    const entries = Array.from(migrations.entries()).sort((a, b) => a[1].createdAt - b[1].createdAt);
+    entries.slice(0, entries.length - MIGRATE_MAX_CODES).forEach(([k]) => migrations.delete(k));
+  }
+}
+
+function genMigrateCode() {
+  for (let tries = 0; tries < 20; tries++) {
+    const bytes = crypto.randomBytes(6);
+    let out = '';
+    for (let i = 0; i < 6; i++) out += MIGRATE_ALPHABET[bytes[i] % MIGRATE_ALPHABET.length];
+    if (!migrations.has(out)) return out;
+  }
+  return crypto.randomBytes(4).toString('hex').toUpperCase().slice(0, 6);
+}
+
+function pruneProfiles() {
+  const keys = Object.keys(profileDb.accounts);
+  if (keys.length <= MAX_PROFILES) return;
+  keys.sort((a, b) => (profileDb.accounts[a].updatedAt || 0) - (profileDb.accounts[b].updatedAt || 0));
+  keys.slice(0, keys.length - MAX_PROFILES).forEach(k => delete profileDb.accounts[k]);
 }
 
 function ssePush(roomName, eventName, dataFn) {
@@ -366,6 +464,139 @@ const server = http.createServer(function (req, res) {
         return { seq: r.seq, event: filterEventFor(ev, client.id, client.role), roster: r.roster };
       });
       send(res, 200, { ok: true, seq: r.seq });
+    }).catch(function () { send(res, 400, { ok: false, error: 'bad json' }); });
+  }
+
+  /* Local-only bridge for external COC-MAP editor to push a finished base map PNG straight into KP's room */
+  if (req.method === 'POST' && u.pathname === '/map-push') {
+    const ip = req.socket.remoteAddress || '';
+    if (ip !== '127.0.0.1' && ip !== '::1' && ip !== '::ffff:127.0.0.1') {
+      return send(res, 403, { ok: false, error: 'map-push is local only' });
+    }
+    return readBody(req, 12e6).then(function (b) {
+      const name = b.room || Object.keys(db.rooms)[0] || 'main';
+      const r = ensureRoom(name);
+      if (!b.data || typeof b.data !== 'string' || !/^data:image\//i.test(b.data)) {
+        return send(res, 400, { ok: false, error: 'missing image data url' });
+      }
+      r.seq += 1;
+      const ev = {
+        seq: r.seq,
+        from: 'coc_map_bridge',
+        type: 'map_push',
+        payload: {
+          name: String(b.name || 'COC-MAP 导入底图.png').slice(0, 100),
+          locId: b.locId ? String(b.locId) : '',
+          w: Math.max(1, Math.round(+b.w || 1600)),
+          h: Math.max(1, Math.round(+b.h || 1000)),
+          data: b.data
+        },
+        ts: Date.now()
+      };
+      r.events.push(ev);
+      if (r.events.length > MAX_EVENTS) r.events.splice(0, r.events.length - MAX_EVENTS);
+      ssePush(name, 'ev', client => {
+        if (!eventVisibleTo(ev, client.id, client.role)) return null;
+        return { seq: r.seq, event: ev, roster: r.roster };
+      });
+      send(res, 200, { ok: true, room: name, seq: r.seq });
+    }).catch(function () { send(res, 400, { ok: false, error: 'bad json' }); });
+  }
+
+  /* Ephemeral device migration code (6-char, 15 min TTL) for PC <-> Phone/Tablet handoff */
+  if (req.method === 'POST' && u.pathname === '/migrate/create') {
+    return readBody(req, MAX_PROFILE_BYTES).then(function (b) {
+      const bundle = b && b.bundle;
+      if (!bundle || typeof bundle !== 'object' || bundle.__type !== 'coc-pl-profile') {
+        return send(res, 400, { ok: false, error: 'invalid profile bundle' });
+      }
+      pruneMigrations();
+      const code = genMigrateCode();
+      const now = Date.now();
+      migrations.set(code, { bundle: bundle, createdAt: now, expiresAt: now + MIGRATE_TTL_MS, claims: 0 });
+      send(res, 200, { ok: true, code: code, expiresAt: now + MIGRATE_TTL_MS, ttlSec: Math.round(MIGRATE_TTL_MS / 1000) });
+    }).catch(function () { send(res, 400, { ok: false, error: 'bad json or too large' }); });
+  }
+
+  if (req.method === 'POST' && u.pathname === '/migrate/claim') {
+    return readBody(req).then(function (b) {
+      pruneMigrations();
+      const code = String((b && b.code) || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (!code) return send(res, 400, { ok: false, error: 'missing code' });
+      const item = migrations.get(code);
+      if (!item || item.expiresAt <= Date.now()) {
+        migrations.delete(code);
+        return send(res, 404, { ok: false, error: 'code invalid or expired' });
+      }
+      item.claims += 1;
+      const bundle = item.bundle;
+      if (item.claims >= 3) migrations.delete(code);
+      send(res, 200, { ok: true, bundle: bundle });
+    }).catch(function () { send(res, 400, { ok: false, error: 'bad json' }); });
+  }
+
+  /* Persistent KP-hosted player profile vault (survives KP IP/port changes & Safari cache eviction) */
+  if (req.method === 'POST' && u.pathname === '/profile/save') {
+    return readBody(req, MAX_PROFILE_BYTES).then(function (b) {
+      const account = String((b && b.account) || '').trim().slice(0, 40);
+      const key = normalizeAccountKey(account);
+      const pin = String((b && b.pin) || '').trim();
+      const bundle = b && b.bundle;
+      if (!key) return send(res, 400, { ok: false, error: 'missing account' });
+      if (pin.length < 4 || pin.length > 64) return send(res, 400, { ok: false, error: 'pin must be 4-64 chars' });
+      if (!bundle || typeof bundle !== 'object' || bundle.__type !== 'coc-pl-profile') {
+        return send(res, 400, { ok: false, error: 'invalid profile bundle' });
+      }
+      const existing = profileDb.accounts[key];
+      if (existing) {
+        if (!verifyPin(pin, existing.salt, existing.hash)) {
+          return send(res, 401, { ok: false, error: 'wrong pin' });
+        }
+        existing.account = account;
+        existing.updatedAt = Date.now();
+        existing.bundle = bundle;
+      } else {
+        const salt = crypto.randomBytes(16).toString('hex');
+        profileDb.accounts[key] = {
+          account: account,
+          salt: salt,
+          hash: hashPin(pin, salt),
+          updatedAt: Date.now(),
+          bundle: bundle
+        };
+        pruneProfiles();
+      }
+      persistProfiles();
+      send(res, 200, { ok: true, account: account, updatedAt: profileDb.accounts[key].updatedAt });
+    }).catch(function () { send(res, 400, { ok: false, error: 'bad json or too large' }); });
+  }
+
+  if (req.method === 'POST' && u.pathname === '/profile/load') {
+    return readBody(req).then(function (b) {
+      const key = normalizeAccountKey(b && b.account);
+      const pin = String((b && b.pin) || '').trim();
+      if (!key) return send(res, 400, { ok: false, error: 'missing account' });
+      const existing = profileDb.accounts[key];
+      if (!existing) return send(res, 404, { ok: false, error: 'profile not found' });
+      if (!verifyPin(pin, existing.salt, existing.hash)) {
+        return send(res, 401, { ok: false, error: 'wrong pin' });
+      }
+      send(res, 200, { ok: true, account: existing.account, updatedAt: existing.updatedAt, bundle: existing.bundle });
+    }).catch(function () { send(res, 400, { ok: false, error: 'bad json' }); });
+  }
+
+  if (req.method === 'POST' && u.pathname === '/profile/delete') {
+    return readBody(req).then(function (b) {
+      const key = normalizeAccountKey(b && b.account);
+      const pin = String((b && b.pin) || '').trim();
+      const existing = profileDb.accounts[key];
+      if (!existing) return send(res, 404, { ok: false, error: 'profile not found' });
+      if (!verifyPin(pin, existing.salt, existing.hash)) {
+        return send(res, 401, { ok: false, error: 'wrong pin' });
+      }
+      delete profileDb.accounts[key];
+      persistProfiles();
+      send(res, 200, { ok: true });
     }).catch(function () { send(res, 400, { ok: false, error: 'bad json' }); });
   }
 

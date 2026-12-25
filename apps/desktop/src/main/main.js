@@ -136,6 +136,7 @@ async function startServer(customPort) {
         COC_MANAGED: '1',
         COC_WEB_ROOT: RENDERER_UNPACKED,
         COC_STORE: path.join(dataDir(), 'coc_rooms.json'),
+        COC_PROFILES: path.join(dataDir(), 'coc_profiles.json'),
         COC_LOG: path.join(dataDir(), 'server.log')
       },
       stdio: 'pipe'

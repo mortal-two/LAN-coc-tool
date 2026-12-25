@@ -101,6 +101,27 @@ async function evaluateSafe(client, expression) {
   assert.equal(await client.evaluate('Object.keys(localStorage).some(k => k.startsWith("coc_pl_") || k.startsWith("coc_ob_"))'), false);
   const alive = await fetch('http://127.0.0.1:7788/alive', { method: 'POST', body: '{}' }).then(r => r.json());
   assert.equal(alive.ok, true);
+  // Smoke-test the interactive Map Board on KP side
+  await client.evaluate(`(() => {
+    document.querySelector('[data-view="map"]').click();
+    app.mapCreateFirstLoc();
+    const loc = __coc.state.scenario.locations[0];
+    loc.map = { imgId: 'smoke_m1', w: 800, h: 600, name: 'smoke.png', fog: { enabled: true, ops: [] }, pins: [] };
+    window.COC_MEDIA.put('kp', __coc.CUR.slug, 'smoke_m1', 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
+    app.mapAddProp('door_locked');
+    app.mapPinToggleProp(loc.map.pins[0].id);
+    __coc.renderAll();
+  })()`);
+  assert.equal(await client.evaluate('__coc.state.scenario.locations[0].map.pins[0].icon'), '🚪');
+  // Smoke-test KP owner rebind + targeted clue migration
+  assert.equal(await client.evaluate(`(() => {
+    __coc.state.investigators.push({ id: 'inv_rb', name: '艾伦', owner: 'pl_old', onstage: 1, attributes: { str:50,con:50,siz:50,dex:50,app:50,int:50,pow:50,edu:50,luck:50 }, hp:{cur:10}, mp:{cur:10}, san:{cur:50}, luck:{cur:50}, skills:{} });
+    __coc.state.scenario.clues.push({ id: 'cl_rb', title: '密信', text: '仅旧卡主可见', revealed: false, targets: ['pl_old'] });
+    app.applyRebindOwner('inv_rb', 'pl_new');
+    const inv = __coc.state.investigators.find(x => x.id === 'inv_rb');
+    const cl = __coc.state.scenario.clues.find(x => x.id === 'cl_rb');
+    return inv.owner === 'pl_new' && cl.targets.includes('pl_new') && !cl.targets.includes('pl_old');
+  })()`), true);
   const kp = await client.send('Page.captureScreenshot', { format: 'png' });
   fs.writeFileSync(path.join(shots, 'kp.png'), Buffer.from(kp.data, 'base64'));
 
@@ -110,6 +131,15 @@ async function evaluateSafe(client, expression) {
   await ready(client, 'body.mode-pl');
   assert.equal(await client.evaluate('document.body.classList.contains("mode-pl")'), true);
   assert.equal(await client.evaluate('Object.keys(localStorage).some(k => k.startsWith("coc_pl_"))'), true);
+  // Smoke-test PL profile migration bundle & rebind adoption
+  assert.equal(await client.evaluate(`(() => {
+    const b = __coc.buildPlProfileBundle();
+    b.netId = 'n_migrated_test';
+    b.note = { text: '迁移测试笔记', imgs: [], at: Date.now() };
+    __coc.applyPlProfileBundle(b);
+    __coc.plWasRebound({ invId: 'inv_rb2', oldOwner: 'pl_a', newOwner: 'n_migrated_test', inv: { id: 'inv_rb2', name: '改绑角色', owner: 'n_migrated_test', onstage: 1, attributes: { str:50,con:50,siz:50,dex:50,app:50,int:50,pow:50,edu:50,luck:50 }, hp:{cur:10}, mp:{cur:10}, san:{cur:50}, luck:{cur:50}, skills:{} } });
+    return __coc.NET.id === 'n_migrated_test' && __coc.state.myInvId === 'inv_rb2';
+  })()`), true);
 
   await client.evaluate('app.switchRole()');
   await ready(client);
@@ -118,6 +148,8 @@ async function evaluateSafe(client, expression) {
   assert.equal(await client.evaluate('document.body.classList.contains("mode-ob")'), true);
   assert.equal(await client.evaluate('document.querySelectorAll(".ob-hide").length > 0'), true);
   assert.equal(await client.evaluate('Object.keys(localStorage).some(k => k.startsWith("coc_ob_"))'), true);
+  await client.evaluate('document.querySelector(\'[data-view="map"]\').click(); app.mapCreateFirstLoc();');
+  assert.equal(await client.evaluate('(__coc.state.scenario.locations || []).length'), 0);
   const ob = await client.send('Page.captureScreenshot', { format: 'png' });
   fs.writeFileSync(path.join(shots, 'ob.png'), Buffer.from(ob.data, 'base64'));
   assert.deepEqual(client.errors, []);

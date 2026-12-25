@@ -3,18 +3,128 @@
    - On Electron desktop: persists image data URLs to disk via
      scoped IPC (userData/media/<role>/<bucket>/<id>.dat),
      removing the 5 MB localStorage quota limit.
+   - On mobile / tablet / PC browser: persists images to IndexedDB
+     (coc_media_idb_v1, 30 MB budget) so maps & notepad images never
+     exhaust the 5 MB localStorage quota, with safe fallback when
+     IndexedDB or localStorage is blocked (e.g. Private Mode).
    - Maintains an in-memory cache so existing synchronous imgGet()
-     calls work seamlessly while disk I/O runs in the background.
-   - Transparently reads legacy localStorage entries if present.
+     calls work seamlessly while disk/IDB I/O runs in the background.
    ============================================================ */
 (function (root) {
   "use strict";
 
   var cache = {};      // key = bucket + "#" + id -> dataUrl
   var loadedBuckets = {};
+  var IDB_NAME = "coc_media_idb_v1";
+  var IDB_STORE = "media";
+  var idbPromise = null;
+  var idbBroken = false;
 
   function hasDesktopMedia() {
     return !!(root.cocDesktop && typeof root.cocDesktop.mediaSave === "function");
+  }
+
+  function hasIdb() {
+    return !hasDesktopMedia() && !idbBroken && typeof root.indexedDB !== "undefined";
+  }
+
+  function openIdb() {
+    if (!hasIdb()) return Promise.resolve(null);
+    if (idbPromise) return idbPromise;
+    idbPromise = new Promise(function (resolve) {
+      try {
+        var req = root.indexedDB.open(IDB_NAME, 1);
+        req.onupgradeneeded = function () {
+          var db = req.result;
+          if (!db.objectStoreNames.contains(IDB_STORE)) {
+            db.createObjectStore(IDB_STORE, { keyPath: "k" });
+          }
+        };
+        req.onsuccess = function () { resolve(req.result); };
+        req.onerror = function () { idbBroken = true; resolve(null); };
+      } catch (e) {
+        idbBroken = true;
+        resolve(null);
+      }
+    });
+    return idbPromise;
+  }
+
+  function idbKey(role, bucket, id) {
+    return String(role || "pl") + "|" + safeBucket(bucket) + "|" + String(id || "");
+  }
+
+  function idbPut(role, bucket, id, dataUrl) {
+    return openIdb().then(function (db) {
+      if (!db) return false;
+      return new Promise(function (resolve) {
+        try {
+          var tx = db.transaction(IDB_STORE, "readwrite");
+          tx.objectStore(IDB_STORE).put({ k: idbKey(role, bucket, id), r: String(role || "pl"), b: safeBucket(bucket), id: String(id), d: dataUrl });
+          tx.oncomplete = function () { resolve(true); };
+          tx.onerror = function () { resolve(false); };
+        } catch (e) { resolve(false); }
+      });
+    });
+  }
+
+  function idbDelete(role, bucket, id) {
+    return openIdb().then(function (db) {
+      if (!db) return;
+      return new Promise(function (resolve) {
+        try {
+          var tx = db.transaction(IDB_STORE, "readwrite");
+          tx.objectStore(IDB_STORE).delete(idbKey(role, bucket, id));
+          tx.oncomplete = tx.onerror = function () { resolve(); };
+        } catch (e) { resolve(); }
+      });
+    });
+  }
+
+  function idbPurgeBucket(role, bucket) {
+    var prefix = String(role || "pl") + "|" + safeBucket(bucket) + "|";
+    return openIdb().then(function (db) {
+      if (!db) return;
+      return new Promise(function (resolve) {
+        try {
+          var tx = db.transaction(IDB_STORE, "readwrite");
+          var st = tx.objectStore(IDB_STORE);
+          var req = st.openCursor();
+          req.onsuccess = function () {
+            var cur = req.result;
+            if (!cur) return;
+            if (String(cur.key || "").indexOf(prefix) === 0) cur.delete();
+            cur.continue();
+          };
+          tx.oncomplete = tx.onerror = function () { resolve(); };
+        } catch (e) { resolve(); }
+      });
+    });
+  }
+
+  function idbLoadBucket(role, bucket) {
+    var prefix = String(role || "pl") + "|" + safeBucket(bucket) + "|";
+    return openIdb().then(function (db) {
+      if (!db) return {};
+      return new Promise(function (resolve) {
+        var map = {};
+        try {
+          var tx = db.transaction(IDB_STORE, "readonly");
+          var req = tx.objectStore(IDB_STORE).openCursor();
+          req.onsuccess = function () {
+            var cur = req.result;
+            if (!cur) return;
+            var val = cur.value;
+            if (val && String(val.k || "").indexOf(prefix) === 0 && val.id && val.d) {
+              map[val.id] = val.d;
+            }
+            cur.continue();
+          };
+          tx.oncomplete = function () { resolve(map); };
+          tx.onerror = function () { resolve(map); };
+        } catch (e) { resolve(map); }
+      });
+    });
   }
 
   function safeBucket(slug) {
@@ -37,6 +147,10 @@
             root.cocDesktop.mediaSave(role, safeBucket(bucket), id, v).then(function () {
               try { root.localStorage.removeItem(legacyLsKey); } catch (e) {}
             }).catch(function () {});
+          } else if (hasIdb()) {
+            idbPut(role, bucket, id, v).then(function (ok) {
+              if (ok) { try { root.localStorage.removeItem(legacyLsKey); } catch (e) {} }
+            }).catch(function () {});
           }
           return v;
         }
@@ -53,9 +167,17 @@
       root.cocDesktop.mediaSave(role, b, id, dataUrl).catch(function () {});
       return true;
     }
+    if (hasIdb()) {
+      idbPut(role, b, id, dataUrl).then(function (ok) {
+        if (!ok && legacyLsKey) {
+          try { root.localStorage.setItem(legacyLsKey, dataUrl); } catch (e) {}
+        }
+      }).catch(function () {});
+      return true;
+    }
     if (legacyLsKey) {
       try { root.localStorage.setItem(legacyLsKey, dataUrl); return true; }
-      catch (e) { return false; }
+      catch (e) { return true; } // keep in memory for current session even in restricted Private Mode
     }
     return true;
   }
@@ -66,6 +188,8 @@
     delete cache[ck(b, id)];
     if (hasDesktopMedia()) {
       root.cocDesktop.mediaDelete(role, b, id).catch(function () {});
+    } else if (hasIdb()) {
+      idbDelete(role, b, id).catch(function () {});
     }
     if (legacyLsKey) {
       try { root.localStorage.removeItem(legacyLsKey); } catch (e) {}
@@ -81,6 +205,8 @@
     delete loadedBuckets[b];
     if (hasDesktopMedia()) {
       root.cocDesktop.mediaPurge(role, b).catch(function () {});
+    } else if (hasIdb()) {
+      idbPurgeBucket(role, b).catch(function () {});
     }
     if (legacyPrefix) {
       try {
@@ -96,16 +222,15 @@
 
   function hydrateBucket(role, bucket, onDone) {
     var b = safeBucket(bucket);
-    if (!hasDesktopMedia()) {
-      if (typeof onDone === "function") onDone();
-      return Promise.resolve();
-    }
     if (loadedBuckets[b]) {
       if (typeof onDone === "function") onDone();
       return Promise.resolve();
     }
     loadedBuckets[b] = true;
-    return root.cocDesktop.mediaLoadBucket(role, b).then(function (map) {
+    var loader = hasDesktopMedia()
+      ? root.cocDesktop.mediaLoadBucket(role, b)
+      : (hasIdb() ? idbLoadBucket(role, b) : Promise.resolve({}));
+    return loader.then(function (map) {
       if (map && typeof map === "object") {
         Object.keys(map).forEach(function (id) {
           if (map[id]) cache[ck(b, id)] = map[id];
@@ -135,7 +260,8 @@
 
   var api = {
     isDesktop: hasDesktopMedia,
-    budgetBytes: function () { return hasDesktopMedia() ? 200 * 1024 * 1024 : 4200000; },
+    hasIdb: hasIdb,
+    budgetBytes: function () { return hasDesktopMedia() ? 200 * 1024 * 1024 : (hasIdb() ? 30 * 1024 * 1024 : 4200000); },
     get: get,
     put: put,
     drop: drop,

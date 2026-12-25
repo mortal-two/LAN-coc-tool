@@ -1,0 +1,879 @@
+/* ============================================================
+   CoC Map & Scene Pinboard Engine (COC_MAP)
+   - Dual-layer LAN projection: static base image + lightweight JSON overlay
+   - Normalized 0..1 coordinates (desktop widescreen & mobile vertical aligned)
+   - Strict redaction helper (hides hidden pins, unpublished NPCs/clues/locs & kpNote)
+   - Interactive HTML5 Canvas with pan/zoom, drag pins, Fog of War (rect & brush),
+     and live golden Spotlight Ping ripples
+   ============================================================ */
+(function (root) {
+  "use strict";
+
+  var PROP_PRESETS = [
+    { key: "door_locked", icon: "🔒", label: "上锁的门", status: "上锁", color: "#d67a5c", alt: { icon: "🚪", label: "已开的门", status: "已开", color: "#7cc97e" } },
+    { key: "door_open", icon: "🚪", label: "已开的门", status: "已开", color: "#7cc97e", alt: { icon: "🔒", label: "上锁的门", status: "上锁", color: "#d67a5c" } },
+    { key: "fire", icon: "🔥", label: "起火", status: "危险", color: "#e85d3f" },
+    { key: "blood", icon: "🩸", label: "血迹", status: "异常", color: "#c94242" },
+    { key: "warn", icon: "⚠️", label: "陷阱 / 危险", status: "注意", color: "#e5a93c" },
+    { key: "light", icon: "🕯️", label: "灯光 / 照明", status: "亮着", color: "#ebd078", alt: { icon: "🌑", label: "灯光已熄", status: "熄灭", color: "#7c7a8a" } },
+    { key: "item", icon: "📦", label: "关键物件", status: "", color: "#c8a24b" },
+    { key: "tracks", icon: "👣", label: "足迹", status: "", color: "#8fb6d9" },
+    { key: "sigil", icon: "🔮", label: "神秘法阵", status: "诡异", color: "#b182e8" },
+    { key: "body", icon: "💀", label: "尸体", status: "", color: "#a59eb0" }
+  ];
+
+  function r4(n) {
+    var v = Number(n);
+    if (!isFinite(v)) return 0;
+    return Math.round(v * 10000) / 10000;
+  }
+
+  function clamp01(n) {
+    var v = Number(n);
+    if (!isFinite(v)) return 0.5;
+    if (v < 0) return 0;
+    if (v > 1) return 1;
+    return r4(v);
+  }
+
+  function normalizeFogOp(op) {
+    if (!op || typeof op !== "object") return null;
+    var mode = op.mode === "hide" ? "hide" : "reveal";
+    if (op.shape === "rect") {
+      var x = clamp01(op.x), y = clamp01(op.y);
+      var w = clamp01(op.w), h = clamp01(op.h);
+      if (w <= 0.002 || h <= 0.002) return null;
+      return { mode: mode, shape: "rect", x: x, y: y, w: w, h: h };
+    }
+    if (op.shape === "path" && Array.isArray(op.pts) && op.pts.length) {
+      var pts = [];
+      for (var i = 0; i < op.pts.length; i++) {
+        var pt = op.pts[i];
+        if (!Array.isArray(pt) || pt.length < 2) continue;
+        pts.push([clamp01(pt[0]), clamp01(pt[1])]);
+      }
+      if (!pts.length) return null;
+      var rad = Math.max(0.01, Math.min(0.35, r4(op.r || 0.055)));
+      return { mode: mode, shape: "path", r: rad, pts: pts };
+    }
+    if (op.shape === "circle") {
+      return { mode: mode, shape: "circle", x: clamp01(op.x), y: clamp01(op.y), r: Math.max(0.01, Math.min(0.5, r4(op.r || 0.08))) };
+    }
+    return null;
+  }
+
+  function normalizePin(p) {
+    if (!p || typeof p !== "object" || !p.id) return null;
+    var kind = /^(pc|npc|loc|clue|prop)$/.test(p.kind) ? p.kind : "prop";
+    return {
+      id: String(p.id),
+      kind: kind,
+      refId: p.refId ? String(p.refId) : "",
+      x: clamp01(p.x),
+      y: clamp01(p.y),
+      label: String(p.label || "").slice(0, 60),
+      icon: String(p.icon || "").slice(0, 8),
+      color: String(p.color || "").slice(0, 24),
+      status: String(p.status || "").slice(0, 24),
+      hidden: !!p.hidden,
+      kpNote: String(p.kpNote || "").slice(0, 300)
+    };
+  }
+
+  function normalizeMap(raw) {
+    if (!raw || typeof raw !== "object" || !raw.imgId) return null;
+    var fogRaw = (raw.fog && typeof raw.fog === "object") ? raw.fog : {};
+    var ops = Array.isArray(fogRaw.ops) ? fogRaw.ops.map(normalizeFogOp).filter(Boolean) : [];
+    var pins = Array.isArray(raw.pins) ? raw.pins.map(normalizePin).filter(Boolean) : [];
+    return {
+      imgId: String(raw.imgId),
+      w: Math.max(1, Math.round(+raw.w || 1600)),
+      h: Math.max(1, Math.round(+raw.h || 1000)),
+      name: String(raw.name || "地图").slice(0, 100),
+      fog: { enabled: !!fogRaw.enabled, ops: ops },
+      pins: pins
+    };
+  }
+
+  /* Strict KP -> PL/OB redaction:
+     - Drops hidden pins
+     - Drops pins bound to unpublished NPCs, clues, or locations
+     - Strips kpNote from all pins
+     - Enriches PC/NPC pins with live public names and PC dead state */
+  function redactMap(raw, ctx) {
+    var m = normalizeMap(raw);
+    if (!m) return null;
+    ctx = ctx || {};
+    var pubLocMap = ctx.pubLocMap || {};
+    var pubClueMap = ctx.pubClueMap || {};
+    var pubNpcMap = ctx.pubNpcMap || {};
+    var invMap = ctx.invMap || {};
+
+    var outPins = [];
+    for (var i = 0; i < m.pins.length; i++) {
+      var p = m.pins[i];
+      if (p.hidden) continue;
+      var dto = {
+        id: p.id,
+        kind: p.kind,
+        refId: p.refId,
+        x: p.x,
+        y: p.y,
+        label: p.label,
+        icon: p.icon,
+        color: p.color,
+        status: p.status
+      };
+      if (p.kind === "npc") {
+        var npcInfo = p.refId ? pubNpcMap[p.refId] : null;
+        if (!npcInfo) continue;
+        dto.liveName = npcInfo.name || dto.label || "NPC";
+      } else if (p.kind === "clue") {
+        var clueInfo = p.refId ? pubClueMap[p.refId] : null;
+        if (!clueInfo) continue;
+        dto.liveName = clueInfo.title || dto.label || "线索";
+      } else if (p.kind === "loc") {
+        var locInfo = p.refId ? pubLocMap[p.refId] : null;
+        if (!locInfo) continue;
+        dto.liveName = locInfo.name || dto.label || "地点";
+        dto.hasMap = !!locInfo.hasMap;
+      } else if (p.kind === "pc") {
+        var invInfo = p.refId ? invMap[p.refId] : null;
+        if (invInfo) {
+          dto.liveName = invInfo.name || dto.label || "调查员";
+          dto.dead = !!invInfo.dead;
+        }
+      }
+      outPins.push(dto);
+    }
+
+    return {
+      imgId: m.imgId,
+      w: m.w,
+      h: m.h,
+      name: m.name,
+      fog: {
+        enabled: !!m.fog.enabled,
+        ops: m.fog.enabled ? m.fog.ops.slice() : []
+      },
+      pins: outPins
+    };
+  }
+
+  function mapSig(raw) {
+    if (!raw || !raw.imgId) return "-";
+    var f = raw.fog || {};
+    var ops = Array.isArray(f.ops) ? f.ops : [];
+    var pins = Array.isArray(raw.pins) ? raw.pins : [];
+    var ps = pins.map(function (p) {
+      return [p.id, p.kind, p.refId || "", p.x, p.y, p.label || "", p.liveName || "", p.icon || "", p.status || "", p.color || "", p.hidden ? 1 : 0, p.dead ? 1 : 0].join(".");
+    }).join(";");
+    var fs = (f.enabled ? "1:" : "0:") + ops.length + ":" + (ops.length ? JSON.stringify(ops[ops.length - 1]).length : 0);
+    return raw.imgId + "|" + fs + "|" + ps;
+  }
+
+  function togglePropState(pin) {
+    if (!pin || pin.kind !== "prop") return false;
+    for (var i = 0; i < PROP_PRESETS.length; i++) {
+      var pr = PROP_PRESETS[i];
+      if (pr.alt && (pin.icon === pr.icon || (pin.status && pin.status === pr.status))) {
+        pin.icon = pr.alt.icon;
+        if (!pin.label || pin.label === pr.label) pin.label = pr.alt.label;
+        pin.status = pr.alt.status;
+        pin.color = pr.alt.color;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function defaultPinVisual(pin) {
+    if (pin.kind === "pc") {
+      return { bg: pin.dead ? "#4a4854" : "#1c5b43", border: pin.dead ? "#9a95a8" : "#6fe3b0", icon: pin.dead ? "💀" : (pin.icon || "🕵️") };
+    }
+    if (pin.kind === "npc") {
+      return { bg: "#5d262c", border: pin.color || "#eb857a", icon: pin.icon || "👤" };
+    }
+    if (pin.kind === "loc") {
+      return { bg: "#4e3c14", border: pin.color || "#f0ca6b", icon: pin.icon || "📍" };
+    }
+    if (pin.kind === "clue") {
+      return { bg: "#2b2554", border: pin.color || "#a88ff0", icon: pin.icon || "🔎" };
+    }
+    return { bg: "#26212e", border: pin.color || "#c8a24b", icon: pin.icon || "📌" };
+  }
+
+  function roundRectPath(ctx, x, y, w, h, r) {
+    var rr = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rr);
+    ctx.arcTo(x + w, y + h, x, y + h, rr);
+    ctx.arcTo(x, y + h, x, y, rr);
+    ctx.arcTo(x, y, x + w, y, rr);
+    ctx.closePath();
+  }
+
+  /* ============================================================
+     Interactive Canvas Board Instance (used by KP editor & PL/OB viewer)
+     ============================================================ */
+  function createBoard(canvas, opts) {
+    opts = opts || {};
+    var ctx = canvas.getContext("2d");
+    var fogCanvas = root.document ? root.document.createElement("canvas") : null;
+    var fogCtx = fogCanvas ? fogCanvas.getContext("2d") : null;
+
+    var state = {
+      map: null,
+      img: null,
+      imgIdLoaded: "",
+      isKp: !!opts.isKp,
+      tool: "select", // select | ping | fog_reveal_rect | fog_hide_rect | fog_reveal_brush | fog_hide_brush
+      brushSize: 0.055,
+      selectedPinId: null,
+      scale: 1,
+      tx: 0,
+      ty: 0,
+      fittedFor: "",
+      pings: [], // [{ x, y, label, startedAt, duration }]
+      drag: null, // active pointer interaction
+      hoverPinId: null,
+      raf: 0,
+      fogDirty: true,
+      resolvePinMeta: opts.resolvePinMeta || function (p) { return { text: p.label || p.liveName || "", hidden: !!p.hidden, dead: !!p.dead }; },
+      getImgData: opts.getImgData || function () { return ""; },
+      onSelectPin: opts.onSelectPin || function () {},
+      onPinActivate: opts.onPinActivate || function () {},
+      onMapMutate: opts.onMapMutate || function () {},
+      onPing: opts.onPing || function () {}
+    };
+
+    function cssSize() {
+      var rect = canvas.getBoundingClientRect();
+      return { w: Math.max(100, Math.round(rect.width)), h: Math.max(100, Math.round(rect.height)) };
+    }
+
+    function ensureCanvasSize() {
+      var sz = cssSize();
+      var dpr = Math.min(2, root.devicePixelRatio || 1);
+      var rw = Math.round(sz.w * dpr), rh = Math.round(sz.h * dpr);
+      if (canvas.width !== rw || canvas.height !== rh) {
+        canvas.width = rw;
+        canvas.height = rh;
+      }
+      return { w: sz.w, h: sz.h, dpr: dpr };
+    }
+
+    function mapDims() {
+      if (state.img && state.img.naturalWidth) return { w: state.img.naturalWidth, h: state.img.naturalHeight };
+      if (state.map) return { w: state.map.w || 1600, h: state.map.h || 1000 };
+      return { w: 1600, h: 1000 };
+    }
+
+    function fitView() {
+      var sz = cssSize(), md = mapDims();
+      var pad = 20;
+      var sc = Math.min((sz.w - pad * 2) / md.w, (sz.h - pad * 2) / md.h);
+      state.scale = Math.max(0.1, Math.min(3, sc || 1));
+      state.tx = (sz.w - md.w * state.scale) / 2;
+      state.ty = (sz.h - md.h * state.scale) / 2;
+      scheduleDraw();
+    }
+
+    function zoomBy(factor, cx, cy) {
+      var sz = cssSize();
+      var px = (cx == null) ? sz.w / 2 : cx;
+      var py = (cy == null) ? sz.h / 2 : cy;
+      var next = Math.max(0.15, Math.min(6, state.scale * factor));
+      var ratio = next / state.scale;
+      state.tx = px - (px - state.tx) * ratio;
+      state.ty = py - (py - state.ty) * ratio;
+      state.scale = next;
+      scheduleDraw();
+    }
+
+    function screenToNorm(sx, sy) {
+      var md = mapDims();
+      var mx = (sx - state.tx) / state.scale;
+      var my = (sy - state.ty) / state.scale;
+      return { x: mx / md.w, y: my / md.h, inBounds: mx >= 0 && my >= 0 && mx <= md.w && my <= md.h };
+    }
+
+    function normToScreen(nx, ny) {
+      var md = mapDims();
+      return { x: state.tx + nx * md.w * state.scale, y: state.ty + ny * md.h * state.scale };
+    }
+
+    function loadImgIfNeeded() {
+      var m = state.map;
+      if (!m || !m.imgId) { state.img = null; state.imgIdLoaded = ""; return; }
+      var dataUrl = state.getImgData(m.imgId);
+      if (!dataUrl) {
+        if (state.imgIdLoaded !== "") { state.img = null; state.imgIdLoaded = ""; }
+        return;
+      }
+      if (state.imgIdLoaded === m.imgId && state.img) return;
+      state.imgIdLoaded = m.imgId;
+      var im = new root.Image();
+      im.onload = function () {
+        if (state.map && state.map.imgId === m.imgId) {
+          state.img = im;
+          if (state.fittedFor !== m.imgId) {
+            state.fittedFor = m.imgId;
+            fitView();
+          }
+          state.fogDirty = true;
+          scheduleDraw();
+        }
+      };
+      im.src = dataUrl;
+    }
+
+    function rebuildFog() {
+      if (!fogCanvas || !fogCtx || !state.map || !state.map.fog || !state.map.fog.enabled) return;
+      var md = mapDims();
+      var maxFogSide = 1280;
+      var sc = Math.min(1, maxFogSide / Math.max(md.w, md.h));
+      var fw = Math.max(64, Math.round(md.w * sc)), fh = Math.max(64, Math.round(md.h * sc));
+      if (fogCanvas.width !== fw || fogCanvas.height !== fh) {
+        fogCanvas.width = fw;
+        fogCanvas.height = fh;
+      }
+      fogCtx.save();
+      fogCtx.globalCompositeOperation = "source-over";
+      fogCtx.clearRect(0, 0, fw, fh);
+      fogCtx.fillStyle = state.isKp ? "rgba(10, 8, 16, 0.58)" : "rgba(8, 7, 13, 0.985)";
+      fogCtx.fillRect(0, 0, fw, fh);
+
+      var ops = state.map.fog.ops || [];
+      for (var i = 0; i < ops.length; i++) {
+        applyFogOp(fogCtx, ops[i], fw, fh, state.isKp);
+      }
+      fogCtx.restore();
+      state.fogDirty = false;
+    }
+
+    function applyFogOp(fctx, op, fw, fh, isKp) {
+      if (!op) return;
+      fctx.save();
+      if (op.mode === "hide") {
+        fctx.globalCompositeOperation = "source-over";
+        fctx.fillStyle = isKp ? "rgba(10, 8, 16, 0.58)" : "rgba(8, 7, 13, 0.985)";
+        fctx.strokeStyle = fctx.fillStyle;
+      } else {
+        fctx.globalCompositeOperation = "destination-out";
+        fctx.fillStyle = "rgba(0,0,0,1)";
+        fctx.strokeStyle = "rgba(0,0,0,1)";
+      }
+      if (op.shape === "rect") {
+        fctx.fillRect(op.x * fw, op.y * fh, op.w * fw, op.h * fh);
+      } else if (op.shape === "circle") {
+        var r = op.r * Math.min(fw, fh);
+        fctx.beginPath();
+        fctx.arc(op.x * fw, op.y * fh, r, 0, Math.PI * 2);
+        fctx.fill();
+      } else if (op.shape === "path" && op.pts && op.pts.length) {
+        var rad = (op.r || 0.055) * Math.min(fw, fh);
+        fctx.lineCap = "round";
+        fctx.lineJoin = "round";
+        fctx.lineWidth = rad * 2;
+        if (op.pts.length === 1) {
+          fctx.beginPath();
+          fctx.arc(op.pts[0][0] * fw, op.pts[0][1] * fh, rad, 0, Math.PI * 2);
+          fctx.fill();
+        } else {
+          fctx.beginPath();
+          fctx.moveTo(op.pts[0][0] * fw, op.pts[0][1] * fh);
+          for (var j = 1; j < op.pts.length; j++) fctx.lineTo(op.pts[j][0] * fw, op.pts[j][1] * fh);
+          fctx.stroke();
+        }
+      }
+      fctx.restore();
+    }
+
+    function hitPin(sx, sy) {
+      if (!state.map || !Array.isArray(state.map.pins)) return null;
+      var pins = state.map.pins;
+      for (var i = pins.length - 1; i >= 0; i--) {
+        var p = pins[i];
+        var pt = normToScreen(p.x, p.y);
+        var dx = sx - pt.x, dy = sy - pt.y;
+        if (dx * dx + dy * dy <= 22 * 22) return p;
+      }
+      return null;
+    }
+
+    function drawPin(p) {
+      var meta = state.resolvePinMeta(p) || {};
+      var vis = defaultPinVisual({ kind: p.kind, color: p.color, icon: p.icon, dead: meta.dead || p.dead });
+      var pt = normToScreen(p.x, p.y);
+      var selected = p.id === state.selectedPinId;
+      var hovered = p.id === state.hoverPinId;
+      var isHidden = !!meta.hidden || !!p.hidden;
+
+      ctx.save();
+      if (isHidden && state.isKp) ctx.globalAlpha = 0.64;
+
+      if (p.kind === "prop") {
+        var text = (vis.icon ? vis.icon + " " : "") + (meta.text || p.label || "物件") + (p.status ? " · " + p.status : "");
+        ctx.font = "600 12px 'Microsoft YaHei', sans-serif";
+        var tw = ctx.measureText(text).width;
+        var bw = Math.max(46, tw + 18), bh = 26;
+        roundRectPath(ctx, pt.x - bw / 2, pt.y - bh / 2, bw, bh, 13);
+        ctx.fillStyle = "rgba(18, 15, 24, 0.92)";
+        ctx.fill();
+        ctx.lineWidth = selected ? 2.6 : (hovered ? 2 : 1.4);
+        if (isHidden) ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = selected ? "#ffe08a" : vis.border;
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = "#f2ead8";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(text, pt.x, pt.y + 0.5);
+        if (isHidden && state.isKp) {
+          ctx.font = "10px sans-serif";
+          ctx.fillText("🔒", pt.x + bw / 2 - 4, pt.y - bh / 2);
+        }
+        ctx.restore();
+        return;
+      }
+
+      var rad = selected ? 18 : 16;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, rad + 3, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, rad, 0, Math.PI * 2);
+      ctx.fillStyle = vis.bg;
+      ctx.fill();
+      ctx.lineWidth = selected ? 3 : (hovered ? 2.4 : 1.8);
+      if (isHidden) ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = selected ? "#ffe08a" : vis.border;
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.font = "15px 'Segoe UI Emoji','Apple Color Emoji','Noto Color Emoji',sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "#fff";
+      ctx.fillText(vis.icon, pt.x, pt.y + 1);
+
+      if (isHidden && state.isKp) {
+        ctx.font = "11px sans-serif";
+        ctx.fillText("🔒", pt.x + rad - 2, pt.y - rad + 2);
+      }
+
+      var label = meta.text || p.liveName || p.label || "";
+      if (p.kind === "loc" && (meta.hasMap || p.hasMap)) label += " ▸";
+      if (p.status) label += " [" + p.status + "]";
+      if (label) {
+        ctx.font = "600 11.5px 'Microsoft YaHei', sans-serif";
+        var lw = ctx.measureText(label).width;
+        var pw = lw + 12, ph = 19;
+        var py = pt.y + rad + 5;
+        roundRectPath(ctx, pt.x - pw / 2, py, pw, ph, 5);
+        ctx.fillStyle = "rgba(11, 9, 15, 0.86)";
+        ctx.fill();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = selected ? "#ffe08a" : "rgba(200, 162, 75, 0.45)";
+        ctx.stroke();
+        ctx.fillStyle = (meta.dead || p.dead) ? "#b7b2c2" : "#f3ead4";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(label, pt.x, py + ph / 2 + 0.5);
+      }
+      ctx.restore();
+    }
+
+    function drawPings(now) {
+      var alive = [];
+      for (var i = 0; i < state.pings.length; i++) {
+        var pg = state.pings[i];
+        var age = now - pg.startedAt;
+        if (age < 0 || age > pg.duration) continue;
+        alive.push(pg);
+        var t = age / pg.duration;
+        var pt = normToScreen(pg.x, pg.y);
+        for (var ring = 0; ring < 3; ring++) {
+          var rt = (t * 2.2 - ring * 0.28);
+          if (rt <= 0 || rt >= 1) continue;
+          var r = 10 + rt * 74;
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
+          ctx.lineWidth = 3 * (1 - rt) + 1;
+          ctx.strokeStyle = "rgba(245, 206, 98, " + ((1 - rt) * 0.92).toFixed(3) + ")";
+          ctx.stroke();
+          ctx.restore();
+        }
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 6, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(255, 232, 148, " + (1 - t * 0.6).toFixed(3) + ")";
+        ctx.fill();
+        if (pg.label) {
+          ctx.font = "600 12px 'Microsoft YaHei', sans-serif";
+          ctx.fillStyle = "rgba(255, 234, 165, " + (1 - t * 0.7).toFixed(3) + ")";
+          ctx.textAlign = "center";
+          ctx.fillText(pg.label, pt.x, pt.y - 16);
+        }
+        ctx.restore();
+      }
+      state.pings = alive;
+      return alive.length > 0;
+    }
+
+    function draw() {
+      state.raf = 0;
+      var sz = ensureCanvasSize();
+      ctx.save();
+      ctx.scale(sz.dpr, sz.dpr);
+      ctx.fillStyle = "#0e0c14";
+      ctx.fillRect(0, 0, sz.w, sz.h);
+
+      // Subtle background grid
+      ctx.strokeStyle = "rgba(200,162,75,0.05)";
+      ctx.lineWidth = 1;
+      for (var gx = 0; gx < sz.w; gx += 32) { ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, sz.h); ctx.stroke(); }
+      for (var gy = 0; gy < sz.h; gy += 32) { ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(sz.w, gy); ctx.stroke(); }
+
+      if (!state.map) {
+        ctx.fillStyle = "#8a8298";
+        ctx.font = "14px 'Microsoft YaHei', sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(state.isKp ? "当前地点还没有导入底图，点击上方「导入底图」上传大地图或场景平面图" : "当前地点暂无地图", sz.w / 2, sz.h / 2);
+        ctx.restore();
+        return;
+      }
+
+      loadImgIfNeeded();
+      var md = mapDims();
+      var dw = md.w * state.scale, dh = md.h * state.scale;
+
+      if (state.img) {
+        ctx.drawImage(state.img, state.tx, state.ty, dw, dh);
+      } else {
+        ctx.fillStyle = "#191522";
+        ctx.fillRect(state.tx, state.ty, dw, dh);
+        ctx.strokeStyle = "rgba(200,162,75,0.35)";
+        ctx.strokeRect(state.tx, state.ty, dw, dh);
+        ctx.fillStyle = "#b7ab94";
+        ctx.font = "14px 'Microsoft YaHei', sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("⏳ 正在同步底图…", state.tx + dw / 2, state.ty + dh / 2);
+      }
+
+      var fogOn = !!(state.map.fog && state.map.fog.enabled);
+      if (fogOn && state.fogDirty) rebuildFog();
+
+      var pins = state.map.pins || [];
+
+      if (state.isKp) {
+        // KP sees semi-transparent fog below pins so all pins remain crisp & draggable
+        if (fogOn && fogCanvas) ctx.drawImage(fogCanvas, state.tx, state.ty, dw, dh);
+        for (var i = 0; i < pins.length; i++) drawPin(pins[i]);
+      } else {
+        // PL/OB: non-PC pins sit beneath Fog of War (so fog hides unexplored rooms' markers);
+        // PC tokens stay above Fog so players never lose sight of their own position
+        for (var a = 0; a < pins.length; a++) if (pins[a].kind !== "pc") drawPin(pins[a]);
+        if (fogOn && fogCanvas) ctx.drawImage(fogCanvas, state.tx, state.ty, dw, dh);
+        for (var b = 0; b < pins.length; b++) if (pins[b].kind === "pc") drawPin(pins[b]);
+      }
+
+      // Live fog drag preview (KP rect tool)
+      if (state.drag && (state.drag.mode === "fog_reveal_rect" || state.drag.mode === "fog_hide_rect")) {
+        var p0 = normToScreen(Math.min(state.drag.x0, state.drag.x1), Math.min(state.drag.y0, state.drag.y1));
+        var p1 = normToScreen(Math.max(state.drag.x0, state.drag.x1), Math.max(state.drag.y0, state.drag.y1));
+        ctx.save();
+        ctx.strokeStyle = state.drag.mode === "fog_reveal_rect" ? "#6fe3b0" : "#e07a6c";
+        ctx.fillStyle = state.drag.mode === "fog_reveal_rect" ? "rgba(111,227,176,0.16)" : "rgba(224,122,108,0.18)";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.fillRect(p0.x, p0.y, p1.x - p0.x, p1.y - p0.y);
+        ctx.strokeRect(p0.x, p0.y, p1.x - p0.x, p1.y - p0.y);
+        ctx.restore();
+      }
+
+      var hasAnim = drawPings(Date.now());
+      ctx.restore();
+      if (hasAnim) scheduleDraw();
+    }
+
+    function scheduleDraw() {
+      if (state.raf) return;
+      if (typeof root.requestAnimationFrame === "function") {
+        state.raf = root.requestAnimationFrame(draw);
+      } else {
+        draw();
+      }
+    }
+
+    function pointerPos(ev) {
+      var rect = canvas.getBoundingClientRect();
+      var cx = ev.touches && ev.touches[0] ? ev.touches[0].clientX : ev.clientX;
+      var cy = ev.touches && ev.touches[0] ? ev.touches[0].clientY : ev.clientY;
+      return { x: cx - rect.left, y: cy - rect.top };
+    }
+
+    function onDown(ev) {
+      if (!state.map) return;
+      if (ev.button === 2) return; // contextmenu handled separately
+      var pt = pointerPos(ev);
+      var nm = screenToNorm(pt.x, pt.y);
+
+      if (state.isKp && (state.tool === "ping" || ev.shiftKey)) {
+        if (nm.inBounds) {
+          var nx = clamp01(nm.x), ny = clamp01(nm.y);
+          addPing(nx, ny, "🎯 守密人指点");
+          state.onPing(nx, ny);
+        }
+        return;
+      }
+
+      if (state.isKp && (state.tool === "fog_reveal_rect" || state.tool === "fog_hide_rect")) {
+        state.drag = { mode: state.tool, x0: clamp01(nm.x), y0: clamp01(nm.y), x1: clamp01(nm.x), y1: clamp01(nm.y) };
+        scheduleDraw();
+        return;
+      }
+
+      if (state.isKp && (state.tool === "fog_reveal_brush" || state.tool === "fog_hide_brush")) {
+        var op = {
+          mode: state.tool === "fog_hide_brush" ? "hide" : "reveal",
+          shape: "path",
+          r: state.brushSize,
+          pts: [[clamp01(nm.x), clamp01(nm.y)]]
+        };
+        state.map.fog = state.map.fog || { enabled: true, ops: [] };
+        state.map.fog.enabled = true;
+        state.map.fog.ops.push(op);
+        state.drag = { mode: state.tool, op: op };
+        state.fogDirty = true;
+        scheduleDraw();
+        return;
+      }
+
+      var hit = hitPin(pt.x, pt.y);
+      if (hit) {
+        state.selectedPinId = hit.id;
+        state.onSelectPin(hit);
+        if (state.isKp) {
+          state.drag = { mode: "pin", pin: hit, startSx: pt.x, startSy: pt.y, moved: false };
+        } else {
+          state.drag = { mode: "pin_tap", pin: hit, startSx: pt.x, startSy: pt.y, moved: false };
+        }
+        scheduleDraw();
+        return;
+      }
+
+      if (state.selectedPinId) {
+        state.selectedPinId = null;
+        state.onSelectPin(null);
+      }
+      state.drag = { mode: "pan", startSx: pt.x, startSy: pt.y, origTx: state.tx, origTy: state.ty };
+      canvas.style.cursor = "grabbing";
+      scheduleDraw();
+    }
+
+    function onMove(ev) {
+      if (!state.map) return;
+      var pt = pointerPos(ev);
+      if (!state.drag) {
+        var h = hitPin(pt.x, pt.y);
+        var hid = h ? h.id : null;
+        if (hid !== state.hoverPinId) {
+          state.hoverPinId = hid;
+          canvas.style.cursor = hid ? "pointer" : (state.isKp && state.tool !== "select" ? "crosshair" : "grab");
+          scheduleDraw();
+        }
+        return;
+      }
+      if (ev.cancelable) ev.preventDefault();
+      var d = state.drag;
+      if (d.mode === "pan") {
+        state.tx = d.origTx + (pt.x - d.startSx);
+        state.ty = d.origTy + (pt.y - d.startSy);
+        scheduleDraw();
+      } else if (d.mode === "pin") {
+        if (Math.hypot(pt.x - d.startSx, pt.y - d.startSy) > 4) d.moved = true;
+        if (d.moved) {
+          var nm = screenToNorm(pt.x, pt.y);
+          d.pin.x = clamp01(nm.x);
+          d.pin.y = clamp01(nm.y);
+          scheduleDraw();
+        }
+      } else if (d.mode === "pin_tap") {
+        if (Math.hypot(pt.x - d.startSx, pt.y - d.startSy) > 6) {
+          d.moved = true;
+          state.drag = { mode: "pan", startSx: d.startSx, startSy: d.startSy, origTx: state.tx, origTy: state.ty };
+        }
+      } else if (d.mode === "fog_reveal_rect" || d.mode === "fog_hide_rect") {
+        var rnm = screenToNorm(pt.x, pt.y);
+        d.x1 = clamp01(rnm.x);
+        d.y1 = clamp01(rnm.y);
+        scheduleDraw();
+      } else if (d.mode === "fog_reveal_brush" || d.mode === "fog_hide_brush") {
+        var bnm = screenToNorm(pt.x, pt.y);
+        var nx = clamp01(bnm.x), ny = clamp01(bnm.y);
+        var last = d.op.pts[d.op.pts.length - 1];
+        if (!last || Math.hypot(nx - last[0], ny - last[1]) >= 0.008) {
+          d.op.pts.push([nx, ny]);
+          state.fogDirty = true;
+          scheduleDraw();
+        }
+      }
+    }
+
+    function onUp() {
+      if (!state.drag) return;
+      var d = state.drag;
+      state.drag = null;
+      canvas.style.cursor = state.isKp && state.tool !== "select" ? "crosshair" : "grab";
+      if (d.mode === "pin") {
+        if (d.moved) state.onMapMutate("move_pin");
+        else state.onPinActivate(d.pin);
+      } else if (d.mode === "pin_tap" && !d.moved) {
+        state.onPinActivate(d.pin);
+      } else if (d.mode === "fog_reveal_rect" || d.mode === "fog_hide_rect") {
+        var x = Math.min(d.x0, d.x1), y = Math.min(d.y0, d.y1);
+        var w = Math.abs(d.x1 - d.x0), h = Math.abs(d.y1 - d.y0);
+        if (w > 0.006 && h > 0.006 && state.map) {
+          state.map.fog = state.map.fog || { enabled: true, ops: [] };
+          state.map.fog.enabled = true;
+          state.map.fog.ops.push({ mode: d.mode === "fog_hide_rect" ? "hide" : "reveal", shape: "rect", x: r4(x), y: r4(y), w: r4(w), h: r4(h) });
+          state.fogDirty = true;
+          state.onMapMutate("fog");
+        }
+      } else if (d.mode === "fog_reveal_brush" || d.mode === "fog_hide_brush") {
+        state.onMapMutate("fog");
+      }
+      scheduleDraw();
+    }
+
+    function onWheel(ev) {
+      if (!state.map) return;
+      ev.preventDefault();
+      var pt = pointerPos(ev);
+      var factor = ev.deltaY < 0 ? 1.15 : (1 / 1.15);
+      zoomBy(factor, pt.x, pt.y);
+    }
+
+    function onContextMenu(ev) {
+      if (!state.isKp || !state.map) return;
+      ev.preventDefault();
+      var pt = pointerPos(ev);
+      var nm = screenToNorm(pt.x, pt.y);
+      if (nm.inBounds) {
+        var nx = clamp01(nm.x), ny = clamp01(nm.y);
+        addPing(nx, ny, "🎯 守密人指点");
+        state.onPing(nx, ny);
+      }
+    }
+
+    function addPing(nx, ny, label) {
+      state.pings.push({ x: clamp01(nx), y: clamp01(ny), label: label || "", startedAt: Date.now(), duration: 2400 });
+      scheduleDraw();
+    }
+
+    var pinch = null;
+
+    function touchPair(ev) {
+      var rect = canvas.getBoundingClientRect();
+      var t0 = ev.touches[0], t1 = ev.touches[1];
+      var x0 = t0.clientX - rect.left, y0 = t0.clientY - rect.top;
+      var x1 = t1.clientX - rect.left, y1 = t1.clientY - rect.top;
+      return {
+        cx: (x0 + x1) / 2,
+        cy: (y0 + y1) / 2,
+        dist: Math.max(10, Math.hypot(x1 - x0, y1 - y0))
+      };
+    }
+
+    canvas.addEventListener("mousedown", onDown);
+    root.addEventListener("mousemove", onMove);
+    root.addEventListener("mouseup", onUp);
+    canvas.addEventListener("wheel", onWheel, { passive: false });
+    canvas.addEventListener("contextmenu", onContextMenu);
+    canvas.addEventListener("touchstart", function (e) {
+      if (!state.map) return;
+      if (e.touches.length === 2) {
+        if (e.cancelable) e.preventDefault();
+        state.drag = null;
+        var p = touchPair(e);
+        pinch = { dist: p.dist, cx: p.cx, cy: p.cy, scale: state.scale, tx: state.tx, ty: state.ty };
+        return;
+      }
+      if (e.touches.length === 1) {
+        pinch = null;
+        onDown(e);
+      }
+    }, { passive: false });
+    canvas.addEventListener("touchmove", function (e) {
+      if (!state.map) return;
+      if (e.touches.length === 2 && pinch) {
+        if (e.cancelable) e.preventDefault();
+        var p = touchPair(e);
+        var nextScale = Math.max(0.15, Math.min(6, pinch.scale * (p.dist / pinch.dist)));
+        var ratio = nextScale / pinch.scale;
+        state.scale = nextScale;
+        state.tx = p.cx - (pinch.cx - pinch.tx) * ratio;
+        state.ty = p.cy - (pinch.cy - pinch.ty) * ratio;
+        scheduleDraw();
+        return;
+      }
+      if (e.touches.length === 1 && !pinch) onMove(e);
+    }, { passive: false });
+    canvas.addEventListener("touchend", function (e) {
+      if (e.touches.length < 2) pinch = null;
+      if (e.touches.length === 0) onUp();
+    });
+    canvas.addEventListener("touchcancel", function () { pinch = null; onUp(); });
+    root.addEventListener("resize", scheduleDraw);
+
+    return {
+      setMap: function (map, resetFit) {
+        var prevId = state.map ? state.map.imgId : "";
+        state.map = map || null;
+        if (!map || map.imgId !== prevId || resetFit) {
+          state.fittedFor = "";
+          if (state.selectedPinId && (!map || !(map.pins || []).some(function (p) { return p.id === state.selectedPinId; }))) {
+            state.selectedPinId = null;
+          }
+        }
+        state.fogDirty = true;
+        loadImgIfNeeded();
+        if (map && state.img && state.fittedFor !== map.imgId) {
+          state.fittedFor = map.imgId;
+          fitView();
+        }
+        scheduleDraw();
+      },
+      setIsKp: function (v) { state.isKp = !!v; state.fogDirty = true; scheduleDraw(); },
+      setTool: function (t) { state.tool = t || "select"; canvas.style.cursor = (state.isKp && state.tool !== "select") ? "crosshair" : "grab"; },
+      setBrushSize: function (r) { state.brushSize = Math.max(0.02, Math.min(0.2, +r || 0.055)); },
+      selectPin: function (id) { state.selectedPinId = id || null; scheduleDraw(); },
+      getSelectedPinId: function () { return state.selectedPinId; },
+      markFogDirty: function () { state.fogDirty = true; scheduleDraw(); },
+      fit: fitView,
+      zoomIn: function () { zoomBy(1.25); },
+      zoomOut: function () { zoomBy(1 / 1.25); },
+      ping: addPing,
+      redraw: scheduleDraw
+    };
+  }
+
+  var api = {
+    PROP_PRESETS: PROP_PRESETS,
+    normalizeMap: normalizeMap,
+    redactMap: redactMap,
+    mapSig: mapSig,
+    togglePropState: togglePropState,
+    createBoard: createBoard
+  };
+
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.COC_MAP = api;
+})(typeof window !== "undefined" ? window : globalThis);

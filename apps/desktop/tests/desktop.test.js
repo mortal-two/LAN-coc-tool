@@ -8,6 +8,7 @@ const net = require('node:net');
 const { findUninstaller, uninstallArguments } = require('../src/main/uninstall');
 const rules = require('../src/renderer/js/rules');
 const replay = require('../src/renderer/js/replay');
+const mapBoard = require('../src/renderer/js/map-board');
 
 const root = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(root, 'src/renderer/console.html'), 'utf8');
@@ -41,6 +42,7 @@ test('runtime role selects the matching legacy storage prefix and console is mod
   }
   assert.match(html, /<link rel="stylesheet" href="styles\.css">/);
   assert.match(html, /<script src="js\/rules\.js"><\/script>/);
+  assert.match(html, /<script src="js\/map-board\.js"><\/script>/);
   assert.match(html, /<script src="js\/console-app\.js"><\/script>/);
   assert.match(appJs, /function ls\(suffix\)\{ return "coc_" \+ PKG \+ "_" \+ suffix; \}/);
   assert.doesNotMatch(appJs, /var PKG = "kp"/);
@@ -133,6 +135,59 @@ test('replay exporter builds standalone HTML and Markdown while respecting KP-on
   assert.match(mdWithPriv, /测试模组/);
 });
 
+test('map board engine normalizes coordinates, redacts secrets, toggles prop states, and tracks signatures', () => {
+  const raw = {
+    imgId: 'img_map_1',
+    w: 2000,
+    h: 1200,
+    name: '阿卡姆镇.png',
+    fog: { enabled: true, ops: [{ mode: 'reveal', shape: 'rect', x: -0.2, y: 0.1, w: 0.4, h: 0.3 }] },
+    pins: [
+      { id: 'p_pc', kind: 'pc', refId: 'inv1', x: 1.5, y: 0.4, label: '', kpNote: '秘密监视中' },
+      { id: 'p_npc_pub', kind: 'npc', refId: 'n_pub', x: 0.3, y: 0.3, kpNote: '其实带了枪' },
+      { id: 'p_npc_sec', kind: 'npc', refId: 'n_sec', x: 0.4, y: 0.4 },
+      { id: 'p_clue_pub', kind: 'clue', refId: 'c_pub', x: 0.2, y: 0.2 },
+      { id: 'p_clue_sec', kind: 'clue', refId: 'c_sec', x: 0.25, y: 0.25 },
+      { id: 'p_loc_pub', kind: 'loc', refId: 'l_sub', x: 0.6, y: 0.6 },
+      { id: 'p_loc_sec', kind: 'loc', refId: 'l_sec', x: 0.7, y: 0.7 },
+      { id: 'p_prop_vis', kind: 'prop', icon: '🔒', label: '上锁的门', status: '上锁', x: 0.5, y: 0.5, kpNote: '钥匙在书房' },
+      { id: 'p_prop_hid', kind: 'prop', icon: '⚠️', label: '陷阱', x: 0.55, y: 0.55, hidden: true }
+    ]
+  };
+  const norm = mapBoard.normalizeMap(raw);
+  assert.equal(norm.fog.ops[0].x, 0);
+  assert.equal(norm.pins[0].x, 1);
+
+  const redacted = mapBoard.redactMap(raw, {
+    invMap: { inv1: { name: '艾伦', dead: true } },
+    pubNpcMap: { n_pub: { name: '神父（邪教徒）' } },
+    pubClueMap: { c_pub: { title: '血字纸条' } },
+    pubLocMap: { l_sub: { name: '旧教堂', hasMap: true } }
+  });
+  assert.deepEqual(redacted.pins.map(p => p.id), ['p_pc', 'p_npc_pub', 'p_clue_pub', 'p_loc_pub', 'p_prop_vis']);
+  assert.equal(redacted.pins[0].dead, true);
+  assert.equal(redacted.pins[0].liveName, '艾伦');
+  assert.equal(redacted.pins[1].liveName, '神父（邪教徒）');
+  assert.equal(redacted.pins[3].hasMap, true);
+  for (const p of redacted.pins) {
+    assert.equal('kpNote' in p, false);
+    assert.equal('hidden' in p, false);
+  }
+
+  // Toggle locked door <-> open door
+  const door = Object.assign({}, norm.pins[7]);
+  assert.equal(mapBoard.togglePropState(door), true);
+  assert.equal(door.icon, '🚪');
+  assert.equal(door.status, '已开');
+  assert.equal(mapBoard.togglePropState(door), true);
+  assert.equal(door.icon, '🔒');
+
+  // Signature changes on pin move or fog update
+  const s1 = mapBoard.mapSig(redacted);
+  redacted.pins[0].x = 0.25;
+  assert.notEqual(mapBoard.mapSig(redacted), s1);
+});
+
 test('embedded server enforces tokens, streams SSE, isolates private views/whispers, serves audio & web client', async () => {
   const port = await freePort();
   const dir = fs.mkdtempSync(path.join(root, 'tests', 'server-'));
@@ -181,14 +236,25 @@ test('embedded server enforces tokens, streams SSE, isolates private views/whisp
     const unauth = await request(port, '/poll?room=' + encodeURIComponent('测试团') + '&since=0');
     assert.equal(unauth.status, 401);
 
-    // Targeted snapshot privateViews & whisper isolation
+    // Targeted snapshot privateViews, whisper & defense-in-depth map isolation
     const snap = await request(port, '/event', {
       room: '测试团', from: 'kp1', token: created.json.token, type: 'snapshot',
       payload: {
         ob: true,
         view: {
+          activeMapLocId: 'sec_loc',
+          locations: [{
+            id: 'pub_loc', name: '教堂',
+            map: {
+              imgId: 'm1', w: 1000, h: 800,
+              pins: [
+                { id: 'v1', kind: 'prop', label: '门', kpNote: 'KP机密' },
+                { id: 'h1', kind: 'prop', label: '暗门', hidden: true }
+              ]
+            }
+          }],
           clues: [{ id: 'pub1', title: '公开线索' }],
-          privateViews: { pl1: { clues: [{ id: 'sec1', title: '仅给玩家1的秘密' }], locations: [] } },
+          privateViews: { pl1: { clues: [{ id: 'sec1', title: '仅给玩家1的秘密' }], locations: [{ id: 'sec_loc', name: '密室', map: { imgId: 'm2', pins: [] } }] } },
           log: [
             { id: 'l1', text: '公开对话' },
             { id: 'l2', text: '给玩家1的密语', to: 'pl1', by: 'kp1' }
@@ -208,6 +274,24 @@ test('embedded server enforces tokens, streams SSE, isolates private views/whisp
     assert.equal(pollPl1.json.events[0].payload.view.log.length, 2);
     assert.equal(pollPl2.json.events[0].payload.view.log.length, 1);
     assert.equal(pollOb.json.events[0].payload.view.log.length, 1);
+    // Server strips hidden pins & kpNote, and hides activeMapLocId from viewers who cannot see that location
+    const pubMapPl2 = pollPl2.json.events[0].payload.view.locations[0].map;
+    assert.deepEqual(pubMapPl2.pins.map(p => p.id), ['v1']);
+    assert.equal('kpNote' in pubMapPl2.pins[0], false);
+    assert.equal(pollPl1.json.events[0].payload.view.activeMapLocId, 'sec_loc');
+    assert.equal(pollPl2.json.events[0].payload.view.activeMapLocId, null);
+    assert.equal(pollOb.json.events[0].payload.view.activeMapLocId, null);
+
+    // Local COC-MAP push bridge delivers ONLY to KP and is excluded from rooms.json disk persistence
+    const mpPush = await request(port, '/map-push', {
+      room: '测试团', name: '教堂平面图.png', w: 1200, h: 900,
+      data: 'data:image/png;base64,iVBORw0KGgo='
+    });
+    assert.equal(mpPush.json.ok, true);
+    const kpSeesPush = await request(port, `/poll?room=${encodeURIComponent('测试团')}&since=${snap.json.seq}&token=${created.json.token}&id=kp1&role=kp`);
+    const plSeesPush = await request(port, `/poll?room=${encodeURIComponent('测试团')}&since=${snap.json.seq}&token=${pl1Join.json.token}&id=pl1&role=pl`);
+    assert.equal(kpSeesPush.json.events.some(e => e.type === 'map_push'), true);
+    assert.equal(plSeesPush.json.events.some(e => e.type === 'map_push'), false);
 
     // Whisper chat event filtered per recipient
     await request(port, '/event', {
@@ -219,6 +303,36 @@ test('embedded server enforces tokens, streams SSE, isolates private views/whisp
     assert.equal(chatPl1.json.events.length, 1);
     assert.equal(chatPl2.json.events.length, 0);
 
+    // Device migration code (create -> claim normalized -> invalid code rejected)
+    const sampleBundle = {
+      __type: 'coc-pl-profile',
+      v: 1,
+      netId: 'n_origin_pc',
+      chatName: '艾伦',
+      netName: '艾伦',
+      room: '测试团',
+      note: { text: '记得查祭坛', imgs: [], at: 123 }
+    };
+    const migCreate = await request(port, '/migrate/create', { bundle: sampleBundle });
+    assert.equal(migCreate.json.ok, true);
+    assert.equal(migCreate.json.code.length, 6);
+    const prettyCode = migCreate.json.code.slice(0, 3).toLowerCase() + '-' + migCreate.json.code.slice(3);
+    const migClaim = await request(port, '/migrate/claim', { code: prettyCode });
+    assert.equal(migClaim.json.ok, true);
+    assert.equal(migClaim.json.bundle.netId, 'n_origin_pc');
+    assert.equal(migClaim.json.bundle.note.text, '记得查祭坛');
+    const migBad = await request(port, '/migrate/claim', { code: 'ZZZZZZ' });
+    assert.equal(migBad.status, 404);
+
+    // Persistent player profile cloud vault (survives KP IP/port change & Safari eviction)
+    const pSave = await request(port, '/profile/save', { account: '艾伦', pin: '2468', bundle: sampleBundle });
+    assert.equal(pSave.json.ok, true);
+    const pWrong = await request(port, '/profile/load', { account: '艾伦', pin: '0000' });
+    assert.equal(pWrong.status, 401);
+    const pLoad = await request(port, '/profile/load', { account: '艾伦', pin: '2468' });
+    assert.equal(pLoad.json.ok, true);
+    assert.equal(pLoad.json.bundle.netId, 'n_origin_pc');
+
     // Audio upload & stream
     const au = await request(port, '/audio', {
       room: '测试团', from: 'kp1', token: created.json.token, id: 'track1', name: 'rain.mp3', mime: 'audio/mpeg',
@@ -229,11 +343,15 @@ test('embedded server enforces tokens, streams SSE, isolates private views/whisp
     assert.equal(auGet.status, 200);
     assert.equal(await auGet.text(), 'FAKEAUDIO');
 
-    // Shutdown & persistence check
+    // Shutdown & persistence check (map_push must NOT bloat rooms.json; profiles.json persists with hashed PIN)
     assert.equal((await request(port, '/shutdown', { force: true })).json.ok, true);
     await new Promise(resolve => child.once('exit', resolve));
     const stored = JSON.parse(fs.readFileSync(path.join(dir, 'rooms.json'), 'utf8'));
     assert.equal(stored.rooms['测试团'].snapshot.ob, true);
+    assert.equal(stored.rooms['测试团'].events.some(e => e.type === 'map_push'), false);
+    const profilesStored = JSON.parse(fs.readFileSync(path.join(dir, 'coc_profiles.json'), 'utf8'));
+    assert.equal(profilesStored.accounts['艾伦'].bundle.netId, 'n_origin_pc');
+    assert.equal(profilesStored.accounts['艾伦'].hash.includes('2468'), false);
   } finally {
     if (child.exitCode === null) child.kill();
     fs.rmSync(dir, { recursive: true, force: true });
