@@ -4,7 +4,7 @@
 
 一个面向 **Windows / macOS 桌面端 + 手机/平板免安装浏览器端** 的《克苏鲁的呼唤》（CoC 7e）局域网跑团辅助工具，提供 **守密人 KP、玩家 PL、观察者 OB** 三种身份。集成剧本编撰、大地图与场景定位画布、调查员卡、百分骰检定、对抗与战斗、理智疯狂助手、幕间成长、定向线索与小纸条密语、团内时钟、氛围音效同步、团本原文阅读、HTML/Markdown 战报导出与实时局域网联机。
 
-> 支持 Windows（NSIS 安装包）、macOS（DMG / ZIP，支持 Apple Silicon 与 Intel）桌面应用，以及 **手机 / 平板 / 电脑浏览器直连 KP 的 7788 端口免安装进房**。不需要另装 Node.js；旧版浏览器发布包继续保留在 `legacy/`。
+> 支持 Windows（NSIS 安装包）、macOS（DMG / ZIP，支持 Apple Silicon 与 Intel）桌面应用，以及 **手机 / 平板 / 电脑浏览器直连 KP 的 7788 端口免安装进房**。不需要另装 Node.js。
 
 ## 完整功能清单
 
@@ -105,18 +105,6 @@
 
 ---
 
-## 旧版浏览器发布包
-
-`legacy/` 目录仍保留独立运行的旧版网页包（身份固定，不随桌面版新功能同步）。每个包应**整目录分发**：
-
-| 目录 | 快速开始 |
-| --- | --- |
-| `legacy/kp/` | 双击 `启动守密人端.bat`；封面会启动便携 Node.js 同步服务器 |
-| `legacy/pl/` | 双击 `启动玩家端.bat`，或打开 `跑团助手.html` |
-| `legacy/ob/` | 双击 `启动观察者端.bat`，或打开 `跑团助手.html` |
-
----
-
 ## 数据存放与隐私边界
 
 1. 桌面版用户数据位于：
@@ -154,7 +142,6 @@
 │   │   ├── console.html / styles.css  # 三端共用控制台与响应式样式（按需折叠与工具坞布局）
 │   │   └── js/                        # 模块化核心（rules / media-store / pdf-text / replay / soundboard / map-board / console-app）
 │   └── tests/                         # 单元测试、服务端集成测试与真实 Electron smoke 测试
-├── legacy/                            # 旧版浏览器独立发布包（kp / pl / ob）
 ├── assets/                            # 项目头像素材（README 展示）
 ├── LICENSES/                          # 第三方完整许可证与运行时依赖声明
 ├── .github/workflows/release.yml      # Windows & macOS 自动构建与 GitHub Release 工作流

@@ -1,6 +1,4 @@
 # 运行产生的本机数据，绝不提交
-legacy/kp/coc_rooms.json
-legacy/kp/server.log
 apps/desktop/node_modules/
 release/
 /coc-tabletop-assistant-setup-*.exe
