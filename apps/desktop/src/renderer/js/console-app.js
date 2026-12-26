@@ -10,7 +10,7 @@ var LS_SLOTS = ls("slots_v1");
 var LS_IMG = ls("img_v1");
 var LS_CHATNAME = ls("chatname_v1");
 var LS_SRV_AUTO = ls("srv_autooff_v1");
-var PRODUCT = "跑团助手", VER = "1.1.0", BUILD_DATE = "2026-11-30";
+var PRODUCT = "跑团助手", VER = "1.2.0", BUILD_DATE = "2026-12-26";
 
 var LS_CAMP = ls("campaigns_v1");
 var CAMPAIGNS = null;
