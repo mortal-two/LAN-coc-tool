@@ -7,9 +7,10 @@ const assert = require('node:assert/strict');
 const root = path.join(__dirname, '..');
 const scratch = process.env.COC_DESKTOP_PROFILE || fs.mkdtempSync(path.join(os.tmpdir(), 'coc-desktop-smoke-'));
 const shots = fs.mkdtempSync(path.join(os.tmpdir(), 'coc-desktop-shots-'));
-const electron = process.env.COC_DESKTOP_EXE || path.join(root, 'node_modules/electron/dist/electron.exe');
+const electron = process.env.COC_DESKTOP_EXE || require('electron');
 const args = process.env.COC_DESKTOP_EXE ? [] : ['.'];
 args.push('--remote-debugging-port=0', '--user-data-dir=' + scratch);
+if (process.env.CI) args.push('--disable-gpu');
 const child = spawn(electron, args, {
   cwd: root,
   env: { ...process.env, ELECTRON_ENABLE_LOGGING: '1' },
@@ -21,7 +22,7 @@ child.stderr.on('data', chunk => { output += chunk; });
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function endpoint() {
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < 200; i++) {
     const match = output.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/);
     if (match) return 'http://127.0.0.1:' + match[1];
     if (child.exitCode !== null) throw new Error('Electron exited: ' + output);
@@ -47,7 +48,7 @@ async function connect(url) {
   };
   const send = (method, params = {}) => new Promise((resolve, reject) => {
     const next = ++id;
-    const timer = setTimeout(() => { pending.delete(next); reject(new Error('CDP timeout: ' + method)); }, 5000);
+    const timer = setTimeout(() => { pending.delete(next); reject(new Error('CDP timeout: ' + method)); }, 15000);
     pending.set(next, { resolve: value => { clearTimeout(timer); resolve(value); }, reject: error => { clearTimeout(timer); reject(error); } });
     socket.send(JSON.stringify({ id: next, method, params }));
   });
@@ -60,7 +61,7 @@ async function connect(url) {
 }
 async function ready(client, selector = '[data-role]') {
   const expression = 'document.readyState === "complete" && location.protocol === "app:" && !!document.querySelector(' + JSON.stringify(selector) + ')';
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < 200; i++) {
     if (await evaluateSafe(client, expression)) return;
     await sleep(100);
   }

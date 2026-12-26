@@ -9,10 +9,10 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test tests/*.test.js",
-    "dist": "electron-builder --win nsis && node scripts/publish-artifacts.js",
-    "dist:dir": "electron-builder --win dir",
-    "dist:mac": "electron-builder --mac dmg zip && node scripts/publish-artifacts.js",
-    "dist:mac:dir": "electron-builder --mac dir"
+    "dist": "electron-builder --win nsis --publish never && node scripts/publish-artifacts.js",
+    "dist:dir": "electron-builder --win dir --publish never",
+    "dist:mac": "electron-builder --mac --publish never && node scripts/publish-artifacts.js",
+    "dist:mac:dir": "electron-builder --mac dir --publish never"
   },
   "devDependencies": {
     "electron": "45.5.0",
