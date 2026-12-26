@@ -298,9 +298,18 @@ const WEB_MIME = {
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.woff2': 'font/woff2',
   '.ico': 'image/x-icon',
   '.svg': 'image/svg+xml'
 };
+
+function isLocalReq(req) {
+  const ip = (req && req.socket && req.socket.remoteAddress) || '';
+  return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+}
 
 function serveWebAsset(res, pathname) {
   let rel = pathname === '/' || pathname === '/play' ? 'web-join.html' : pathname.replace(/^\/+/, '');
@@ -729,6 +738,20 @@ const server = http.createServer(function (req, res) {
       if (shutdownTimer) clearTimeout(shutdownTimer);
       shutdownTimer = setTimeout(function () { log('网页已关闭，服务器退出。'); flush(); process.exit(0); }, SHUTDOWN_GRACE);
     }).catch(function () { send(res, 400, { ok: false, error: 'bad json' }); });
+  }
+
+  /* Local-only bundled COC-MAP Studio hosting (zero Node.js / .bat required for end users) */
+  if (req.method === 'GET' && (u.pathname === '/map-studio' || u.pathname.startsWith('/map-studio/'))) {
+    if (!isLocalReq(req)) {
+      return send(res, 403, { ok: false, error: 'map-studio is local only' });
+    }
+    if (u.pathname === '/map-studio') {
+      res.writeHead(302, { Location: '/map-studio/' });
+      return res.end();
+    }
+    const targetPath = u.pathname === '/map-studio/' ? '/map-studio/index.html' : u.pathname;
+    if (serveWebAsset(res, targetPath)) return;
+    return send(res, 404, { ok: false, error: 'map-studio asset not found' });
   }
 
   if (req.method === 'GET' && serveWebAsset(res, u.pathname)) return;

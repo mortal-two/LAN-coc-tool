@@ -7328,6 +7328,23 @@ app.mapCreateFirstLoc = function () {
   save(); renderAll(); publishNow();
   flashChip("已创建「大地图」地点，点击右上角「📤 导入底图」即可上传图片");
 };
+app.mapOpenStudio = function () {
+  if (!isKpSide()) return;
+  if (window.cocDesktop && typeof window.cocDesktop.openMapStudio === "function") {
+    window.cocDesktop.openMapStudio().then(function (res) {
+      if (res && res.ok) {
+        flashChip("🎨 已在浏览器打开制图工坊，绘制完成后可直接点击「直推小工具」");
+      } else {
+        flashChip((res && res.error) || "无法打开制图工坊", true);
+      }
+    }).catch(function (err) {
+      flashChip("打开制图工坊失败：" + ((err && err.message) || err), true);
+    });
+    return;
+  }
+  var base = (typeof NET !== "undefined" && NET.base) ? NET.base : (location.origin && location.origin.indexOf("http") === 0 ? location.origin : "http://127.0.0.1:7788");
+  window.open(String(base).replace(/\/+$/, "") + "/map-studio/", "_blank", "noopener");
+};
 app.mapUploadBase = function (ev) {
   var files = (ev && ev.target && ev.target.files) ? Array.prototype.slice.call(ev.target.files) : [];
   if (ev && ev.target) ev.target.value = "";
@@ -8226,7 +8243,7 @@ document.addEventListener("click", function () { app.closeAllDd(); });
  "addWeapon", "updWeapon", "delWeapon", "resetDailySan", "madRollInt", "madRollTable", "madApplyPhobia",
  "toggleTargetVis", "clearTargetVis", "exportReplayHtml", "exportReplayMd", "restartDesktopServer",
  "audioPlaySfx", "audioStop", "audioAddFiles", "audioPlayTrack",
- "mapCreateFirstLoc", "mapUploadBase", "mapUseExistingImg", "mapRemoveBase", "mapProjectCurrent",
+ "mapCreateFirstLoc", "mapOpenStudio", "mapUploadBase", "mapUseExistingImg", "mapRemoveBase", "mapProjectCurrent",
  "mapToggleFog", "mapSetTool", "mapSetBrush", "mapFogUndo", "mapFogReset", "mapFogRevealAll",
  "mapQuickAdd", "mapAddProp", "mapPinField", "mapPinToggleHide", "mapPinToggleProp", "mapPinDelete", "mapToggleOverlay",
  "rebindOwner", "applyRebindOwner", "migrateCreate", "migrateClaim", "exportPlProfile", "importPlProfile",

@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('cocDesktop', {
   readModule: filePath => ipcRenderer.invoke('desktop:read-module', filePath),
   openAudio: () => ipcRenderer.invoke('desktop:open-audio'),
   openHelp: () => ipcRenderer.invoke('desktop:open-help'),
+  openMapStudio: () => ipcRenderer.invoke('desktop:open-map-studio'),
   openDataDir: () => ipcRenderer.invoke('desktop:open-data-dir'),
   netInfo: () => ipcRenderer.invoke('desktop:net-info'),
   restartServer: port => ipcRenderer.invoke('desktop:restart-server', port),

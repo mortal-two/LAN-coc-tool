@@ -883,6 +883,7 @@
         <div class="map-head-acts">
           <select id="mapLocSel" style="min-width:150px;max-width:220px" onchange="app.mapSelectLoc(this.value)"></select>
           <span class="kp-only" style="display:inline-flex;gap:6px;flex-wrap:wrap;align-items:center">
+            <button class="sm ghost" id="mapOpenStudioBtn" onclick="app.mapOpenStudio()" title="打开内置的 COC-MAP 制图工坊（绘制平面图/大地图后可一键直推回此处）">🎨 制图工坊</button>
             <label class="imgadd" style="height:auto;width:auto;padding:5px 10px" title="上传大地图或场景内部平面图（支持 PNG / JPG / WebP，也支持从 COC-MAP 导出的成品图）">📤 导入底图<input type="file" id="mapFileIn" accept="image/*" style="display:none" onchange="app.mapUploadBase(event)"></label>
             <button class="sm ghost" id="mapUseLocImgBtn" style="display:none" onclick="app.mapUseExistingImg()" title="直接把当前地点已上传的附图设为地图底图">🖼 用地点附图</button>
             <button class="sm" id="mapProjectBtn" onclick="app.mapProjectCurrent()" title="把当前地点地图设为全房间投放地图并通知玩家查看">📺 投放给全员</button>

@@ -387,6 +387,21 @@ function registerIpc() {
     if (error) throw new Error(error);
   });
 
+  ipcMain.handle('desktop:open-map-studio', async () => {
+    if (role !== 'kp') return { ok: false, error: '仅守密人 KP 端可打开制图工坊' };
+    const studioIndex = path.join(RENDERER_UNPACKED, 'map-studio', 'index.html');
+    if (!fs.existsSync(studioIndex)) {
+      return { ok: false, error: '未检测到内置制图工坊资源（map-studio）' };
+    }
+    if (!server) {
+      const started = await startServer(serverPort);
+      if (!started.ok) return { ok: false, error: started.error || '内置同步服务器未能启动' };
+    }
+    const url = `http://127.0.0.1:${serverPort}/map-studio/`;
+    await shell.openExternal(url);
+    return { ok: true, url };
+  });
+
   ipcMain.handle('desktop:check-update', async () => {
     if (!app.isPackaged) return { ok: false, message: '开发模式不检查更新' };
     const result = await autoUpdater.checkForUpdates();

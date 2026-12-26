@@ -227,6 +227,14 @@ test('embedded server enforces tokens, streams SSE, isolates private views/whisp
     const webTraversal = await fetch(`http://127.0.0.1:${port}/..%2Fmain%2Fmain.js`);
     assert.equal(webTraversal.status, 404);
 
+    // Bundled COC-MAP Studio served locally under /map-studio/ with trailing-slash redirect
+    const studioRedir = await fetch(`http://127.0.0.1:${port}/map-studio`, { redirect: 'manual' });
+    assert.equal(studioRedir.status, 302);
+    assert.equal(studioRedir.headers.get('location'), '/map-studio/');
+    const studioHome = await fetch(`http://127.0.0.1:${port}/map-studio/`);
+    assert.equal(studioHome.status, 200);
+    assert.match(await studioHome.text(), /COC-MAP/i);
+
     // Create room with password & verify token auth
     const created = await request(port, '/create', { room: '测试团', password: 'secret', id: 'kp1' });
     assert.equal(created.json.ok, true);
