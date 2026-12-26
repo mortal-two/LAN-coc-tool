@@ -57,7 +57,7 @@ mac:
         - x64
   artifactName: coc-tabletop-assistant-mac-${version}-${arch}.${ext}
 dmg:
-  title: 跑团助手 ${version}
+  title: 跑团助手 ${version} ${arch}
 publish:
   provider: github
   owner: mortal-two
