@@ -23,7 +23,7 @@ async function renderPlugins() {
     if (!list.length) {
       const empty = document.createElement('div');
       empty.style.cssText = 'color:#9c8ba6;font-size:12px;padding:6px 2px';
-      empty.textContent = '暂未加载插件。点击右上角「+ 加载本地插件目录」选择包含 plugin.json 的扩展目录（例如 COC-FORGE）。';
+      empty.textContent = '暂未加载插件。点击右上角「+ 加载本地插件目录」选择包含 plugin.json 的扩展目录（例如 COC-AIKP）。';
       pluginsList.appendChild(empty);
       return;
     }
