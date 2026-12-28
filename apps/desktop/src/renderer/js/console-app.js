@@ -1914,27 +1914,40 @@ function publishNpcAt(nid, lid) {
   if (a && !a.visible) app.toggleNpcAppear(nid, lid);
   return "「" + (n.name || "无名 NPC") + npcHrole(n) + "」已在「" + (l.name || "无名地点") + "」公开露面";
 }
-/* KP 挂索引即公开：省得为了给玩家挂个跳转还要回列表里再点一次 ✓。
-   NPC 要有地点才站得住：有地点上下文就当场露面，没有就只提醒——硬挂上去，玩家点标签跳不到人。 */
-function indexPublish(t, id, ctxLocId) {
-  if (!isKpSide()) return;
+/* KP 新增任何跳转引用（剧本条目 / 跑团对话 / 地图图钉）统一二次确认：
+   绝不自动公开未公开的地点/线索/NPC；哪怕目标已公开，也要给 KP 弹窗确认后再挂接。 */
+function kpRefTargetStatus(t, id) {
   var sc = state.scenario || {};
   if (t === "l") {
     var l = findIn(sc.locations, id);
-    if (l && !l.revealed) { app.revealLoc(id); flashChip("索引即公开：地点「" + (l.name || "无名") + "」已下发给玩家"); }
-    return;
+    return { kind: "地点", name: (l && l.name) || "无名地点", isPub: !!(l && l.revealed) };
   }
   if (t === "c") {
     var c = findIn(sc.clues, id);
-    if (c && !c.revealed) { app.toggleClue(id); flashChip("索引即公开：线索《" + (c.title || "无名") + "》已下发给玩家"); }
-    return;
+    return { kind: "线索", name: (c && c.title) || "无名线索", isPub: !!(c && c.revealed) };
   }
-  if (t !== "n") return;
-  if (ctxLocId) { var note = publishNpcAt(id, ctxLocId); if (note) flashChip("索引即公开：" + note); return; }
-  var n = findIn(sc.npcs, id); if (!n) return;
-  if ((n.appear || []).some(function (a) { return a.visible && findIn(state.scenario.locations, a.loc) && findIn(state.scenario.locations, a.loc).revealed; })) return;
-  ui.tell("「" + (n.name || "无名 NPC") + npcHrole(n) + "」还没公开：他在任何已公开地点都没露脸。索引照样挂上了，但玩家点这个标签跳不到他。" +
-    "想让他出场，去 NPC 名册把他分配到公开地点并点地点标签设为可见；或者在同一条索引里连地点一起挂上——那样他会在这个地点自动公开。");
+  if (t === "n") {
+    var n = findIn(sc.npcs, id);
+    var pub = !!(n && (n.appear || []).some(function (a) {
+      if (!a || !a.visible) return false;
+      var loc = findIn(sc.locations, a.loc);
+      return !!(loc && loc.revealed);
+    }));
+    return { kind: "NPC", name: n ? ((n.name || "无名 NPC") + npcHtag(n)) : "无名 NPC", isPub: pub };
+  }
+  return { kind: "条目", name: String(id || ""), isPub: false };
+}
+
+function kpConfirmAddRef(opts, onConfirm) {
+  var info = kpRefTargetStatus(opts.t, opts.id);
+  var src = opts.sourceLabel || "当前条目";
+  var msg = "确定为「" + src + "」新增跳转引用「" + info.kind + "：" + info.name + "」吗？";
+  var tip = info.isPub
+    ? "该目标目前已对玩家公开；本次仅确认是否建立跳转引用，不会自动更改任何条目的公开状态。"
+    : "⚠ 该目标当前【尚未公开】：系统不会自动向玩家公布它。确认挂接后仅 KP 可见此引用；如需让玩家看到，请稍后手动公开该条目。";
+  ui.ask(msg, { title: "确认新增跳转引用", icon: "🔗", ok: "确认挂接", cancel: "取消", tip: tip }).then(function (yes) {
+    if (yes && typeof onConfirm === "function") onConfirm(info);
+  });
 }
 function flushFields(host, upd){ host.querySelectorAll("[data-field]").forEach(function(el){ upd(el.getAttribute("data-id"), el.getAttribute("data-field"), el.value); }); }
 /* 新建地点/线索/NPC 后把光标放到行首的名字框并选中默认名，直接打字就是改名 */
@@ -3043,24 +3056,41 @@ function refPicker(ownerId, p, addKind, label) {
 }
 function bindRefControls(host, rerender, flush) {
   host.querySelectorAll("[data-jump]").forEach(function (c) { c.onclick = function () { var a = c.getAttribute("data-jump").split("|"); app.jmp(a[0], a[1], a[2]); }; });
-  host.querySelectorAll("[data-addref]").forEach(function (s) { s.onchange = function () { var v = s.value; if (!v) return; var a = v.split(":"); var o = s.getAttribute("data-addref").split("|"); if (flush) flush(); app.addIndexRef(o[0], o[1], a[0], a[1]); if (rerender) rerender(); }; });
+  host.querySelectorAll("[data-addref]").forEach(function (s) {
+    s.onchange = function () {
+      var v = s.value; if (!v) return;
+      s.value = "";
+      var a = v.split(":");
+      var o = s.getAttribute("data-addref").split("|");
+      if (flush) flush();
+      app.addIndexRef(o[0], o[1], a[0], a[1], rerender);
+    };
+  });
   host.querySelectorAll("[data-delref]").forEach(function (b) { b.onclick = function () { var o = b.getAttribute("data-delref").split("|"); if (flush) flush(); app.delIndexRef(o[0], o[1], parseInt(o[2], 10)); if (rerender) rerender(); }; });
 }
 var SCN_ARR = { loc: "locations", clue: "clues", npc: "npcs" };
-app.addIndexRef = function (kind, ownerId, t, id) {
+app.addIndexRef = function (kind, ownerId, t, id, onDone) {
   if (kind === "note") {
     var inv = activeInv(); if (!inv) return; var o = encLoad(); var e = o[inv.id] && o[inv.id][ownerId]; if (!e) return;
     e.refs = e.refs || [];
     if (!e.refs.some(function (r) { return r.t === t && r.id === id; })) { e.refs.push({ t: t, id: id }); encSave(o); }
+    if (typeof onDone === "function") onDone();
     return;
   }
   var arrName = SCN_ARR[kind]; if (!arrName) return;
   var it = findIn(state.scenario[arrName] || [], ownerId); if (!it) return;
-  /* 索引没公开的对象 = 打算让他出场：KP 端当场公开，不用回列表再点一次 ✓ */
-  indexPublish(t, id, kind === "loc" ? ownerId : null);
-  it.refs = it.refs || [];
-  if (!it.refs.some(function (r) { return r.t === t && r.id === id; })) it.refs.push({ t: t, id: id });
-  save(); publishNow();   /* 挂上索引立刻广播，不等 1.5s 轮询 */
+  if ((it.refs || []).some(function (r) { return r.t === t && r.id === id; })) {
+    flashChip("该跳转引用已存在");
+    return;
+  }
+  var srcLabel = (kind === "loc" ? "地点：" : kind === "clue" ? "线索：" : "NPC：") + (it.name || it.title || "当前条目");
+  kpConfirmAddRef({ sourceLabel: srcLabel, t: t, id: id }, function () {
+    it.refs = it.refs || [];
+    if (!it.refs.some(function (r) { return r.t === t && r.id === id; })) it.refs.push({ t: t, id: id });
+    save(); publishNow();
+    if (typeof onDone === "function") onDone();
+    flashChip("🔗 已新增跳转引用（未改动原条目的公开状态）");
+  });
 };
 app.delIndexRef = function (kind, ownerId, idx) {
   if (kind === "note") {
@@ -3284,14 +3314,20 @@ function renderNlComposer() {
   talkThread();
 }
 app.nlAddRef = function (t, id) {
-  /* KP 挂索引即公开。这条消息里已经挂过地点时，那个地点就是 NPC 的落脚点——同时索引地点和他，就让他在这个地点自动露面 */
-  if (isKpSide()) {
-    var locInMsg = t === "n" ? (NLREFS.filter(function (r) { return r.t === "l"; })[0] || {}).id : null;
-    indexPublish(t, id, locInMsg);
-    if (t === "l") NLREFS.forEach(function (r) { if (r.t === "n") publishNpcAt(r.id, id); });
-  }
-  if (!NLREFS.some(function (r) { return r.t === t && r.id === id; })) NLREFS.push({ t: t, id: id });
   var sel = $("nlPicker"); if (sel) sel.value = "";
+  if (NLREFS.some(function (r) { return r.t === t && r.id === id; })) {
+    flashChip("本条对话已挂接该引用");
+    return;
+  }
+  if (isKpSide()) {
+    kpConfirmAddRef({ sourceLabel: "本条跑团对话", t: t, id: id }, function () {
+      if (!NLREFS.some(function (r) { return r.t === t && r.id === id; })) NLREFS.push({ t: t, id: id });
+      renderNlComposer();
+      flashChip("🔗 已挂接引用到当前对话（未自动公开原条目）");
+    });
+    return;
+  }
+  NLREFS.push({ t: t, id: id });
   renderNlComposer();
 };
 app.nlDelRef = function (i) { NLREFS.splice(i, 1); renderNlComposer(); };
@@ -5029,7 +5065,20 @@ function redactView() {
   npcs.forEach(function (n) { pubNpcMap[n.id] = { name: (n.name || "NPC") + npcHtag(n) }; });
   roster().forEach(function (inv) { invMap[inv.id] = { name: invPlain(inv), dead: !!(inv.status && inv.status.dead) }; });
   var pubMapCtx = { pubLocMap: pubLocMap, pubClueMap: pubClueMap, pubNpcMap: pubNpcMap, invMap: invMap };
+  function filterRefsBy(arr, lMap, cMap, nMap) {
+    if (!Array.isArray(arr) || !arr.length) return [];
+    return arr.filter(function (r) {
+      if (!r || !r.id) return false;
+      if (r.t === "l") return !!lMap[r.id];
+      if (r.t === "c") return !!cMap[r.id];
+      if (r.t === "n") return !!nMap[r.id];
+      return false;
+    });
+  }
+  clues.forEach(function (c) { c.refs = filterRefsBy(c.refs, pubLocMap, pubClueMap, pubNpcMap); });
+  npcs.forEach(function (n) { n.refs = filterRefsBy(n.refs, pubLocMap, pubClueMap, pubNpcMap); });
   var outLocs = locs.map(function (x) {
+    x.dto.refs = filterRefsBy(x.dto.refs, pubLocMap, pubClueMap, pubNpcMap);
     if (x.raw.map && window.COC_MAP) x.dto.map = window.COC_MAP.redactMap(x.raw.map, pubMapCtx);
     return x.dto;
   });
@@ -5039,7 +5088,7 @@ function redactView() {
       locMapForPl[x.dto.id] = { name: x.dto.name, hasMap: !!(x.raw.map && x.raw.map.imgId) };
       var clueMapForPl = Object.assign({}, pubClueMap);
       ((privateViews[oid] && privateViews[oid].clues) || []).forEach(function (pc) { clueMapForPl[pc.id] = { title: pc.title }; });
-      var copy = Object.assign({ secretOnly: true }, x.dto);
+      var copy = Object.assign({ secretOnly: true }, x.dto, { refs: filterRefsBy(x.dto.refs, locMapForPl, clueMapForPl, pubNpcMap) });
       if (x.raw.map && window.COC_MAP) {
         copy.map = window.COC_MAP.redactMap(x.raw.map, { pubLocMap: locMapForPl, pubClueMap: clueMapForPl, pubNpcMap: pubNpcMap, invMap: invMap });
       }
@@ -5048,9 +5097,10 @@ function redactView() {
   });
 
   var logs = state.log.filter(function (e) { return !e.priv; }).map(function (e) {
-    if (!e.pub) return e;
     var o = {}; for (var k in e) { if (Object.prototype.hasOwnProperty.call(e, k)) o[k] = e[k]; }
-    o.text = e.pub; delete o.pub; return o;
+    if (e.pub) { o.text = e.pub; delete o.pub; }
+    if (Array.isArray(o.refs) && o.refs.length) o.refs = filterRefsBy(o.refs, pubLocMap, pubClueMap, pubNpcMap);
+    return o;
   });
   var cb = combat();
   return {
@@ -7917,12 +7967,20 @@ app.mapPinAddRef = function (pinId, rawVal) {
   if (!/^(c|l|n)$/.test(t) || !id) return;
   var loc = mapFindLoc(MAP_UI.locId); if (!loc || !loc.map) return;
   var pin = (loc.map.pins || []).filter(function (p) { return p.id === pinId; })[0]; if (!pin) return;
-  pin.refs = Array.isArray(pin.refs) ? pin.refs : [];
-  if (!pin.refs.some(function (r) { return r && r.t === t && r.id === id; })) {
-    pin.refs.push({ t: t, id: id });
+  if ((pin.refs || []).some(function (r) { return r && r.t === t && r.id === id; })) {
+    flashChip("该图钉已挂接此跳转引用");
+    return;
   }
-  save(); renderMapView(); publishNow();
-  flashChip("🔗 已为图钉挂接跳转引用");
+  var pinMeta = mapResolvePinMeta(pin);
+  var srcLabel = "地图图钉：" + (pinMeta.text || pin.label || "标记");
+  kpConfirmAddRef({ sourceLabel: srcLabel, t: t, id: id }, function () {
+    pin.refs = Array.isArray(pin.refs) ? pin.refs : [];
+    if (!pin.refs.some(function (r) { return r && r.t === t && r.id === id; })) {
+      pin.refs.push({ t: t, id: id });
+    }
+    save(); renderMapView(); publishNow();
+    flashChip("🔗 已为图钉挂接跳转引用（未自动公开原条目）");
+  });
 };
 app.mapPinDelRef = function (pinId, idx) {
   if (!isKpSide()) return;
