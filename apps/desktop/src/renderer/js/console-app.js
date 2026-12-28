@@ -6787,6 +6787,45 @@ function renderAudioUi() {
    ============================================================ */
 var MAP_UI = { locId: null, tool: "select", board: null, selectedPinId: null, hoverPinId: null, parentStack: [] };
 
+/* PL-only private map-pin jump references: stored strictly in local ENC_KEY (never sent over network, only visible to this PL) */
+function plPinRefsKey(locId, pinId) {
+  var slug = (typeof CUR !== "undefined" && CUR && CUR.slug) ? CUR.slug : "_default";
+  return slug + "|" + String(locId || "") + "|" + String(pinId || "");
+}
+function plPinRefsGet(locId, pinId) {
+  if (isKpSide() || !canAct() || !locId || !pinId) return [];
+  var o = encLoad();
+  var bag = o.__mapPinRefs;
+  if (!bag || typeof bag !== "object") return [];
+  var list = bag[plPinRefsKey(locId, pinId)];
+  return Array.isArray(list) ? list : [];
+}
+function plPinRefsAdd(locId, pinId, t, id) {
+  if (isKpSide() || !canAct() || !locId || !pinId || !/^(c|l|n)$/.test(t) || !id) return false;
+  var o = encLoad();
+  o.__mapPinRefs = (o.__mapPinRefs && typeof o.__mapPinRefs === "object") ? o.__mapPinRefs : {};
+  var k = plPinRefsKey(locId, pinId);
+  var list = Array.isArray(o.__mapPinRefs[k]) ? o.__mapPinRefs[k] : [];
+  if (!list.some(function (r) { return r && r.t === t && r.id === id; })) {
+    list.push({ t: t, id: id });
+    if (list.length > 16) list = list.slice(-16);
+    o.__mapPinRefs[k] = list;
+    encSave(o);
+  }
+  return true;
+}
+function plPinRefsDel(locId, pinId, idx) {
+  if (isKpSide() || !canAct() || !locId || !pinId) return false;
+  var o = encLoad();
+  var bag = o.__mapPinRefs;
+  var k = plPinRefsKey(locId, pinId);
+  if (!bag || !Array.isArray(bag[k])) return false;
+  bag[k].splice(idx, 1);
+  if (!bag[k].length) delete bag[k];
+  encSave(o);
+  return true;
+}
+
 function mapResolveParentLoc(curLoc) {
   if (!curLoc) return null;
   // 1. Prefer nearest accessible ancestor in the location tree (parent -> grandparent...)
@@ -7040,16 +7079,45 @@ function renderMapPinPopover() {
   // Merge custom jump references attached directly to this pin (strictly redacted on PL/OB)
   addRefList(pin.refs);
 
+  // PL's own private local jump references (different color, strictly visible only to this PL)
+  var ownRefs = [];
+  if (!isKpSide() && canAct()) {
+    plPinRefsGet(curLoc.id, pin.id).forEach(function (r, idx) {
+      if (!r || !r.t || !r.id) return;
+      var info = refInfo(r, pProj);
+      if (!info || !info.ok) return;
+      ownRefs.push({ t: r.t, id: r.id, kind: info.kind, label: info.label, idx: idx });
+    });
+  }
+
   if (!isPinned && bodyText.length > 110) bodyText = bodyText.slice(0, 110) + "…";
 
   var refsHtml = collectedRefs.length
-    ? '<div class="map-pin-card-refs"><span class="dim" style="font-size:11px">🔗 引用：</span>' +
+    ? '<div class="map-pin-card-refs"><span class="dim" style="font-size:11px">🔗 KP 引用：</span>' +
         collectedRefs.map(function (r) {
           var lbl = r.kind + "：" + r.label;
           return '<button type="button" class="map-pin-ref-chip" onclick="app.jmp(\'' + jmpCtx + '\',\'' + r.t + '\',\'' + r.id + '\')" title="点击跳转到' + esc(lbl) + '">' + esc(lbl) + ' ▸</button>';
         }).join("") +
       '</div>'
     : '';
+
+  var ownRefsHtml = '';
+  if (!isKpSide() && canAct() && (ownRefs.length || isPinned)) {
+    ownRefsHtml = '<div class="map-pin-card-refs"><span class="dim" style="font-size:11px">✎ 我的跳转（仅你可见）：</span>' +
+      ownRefs.map(function (r) {
+        var lbl = r.kind + "：" + r.label;
+        return '<span class="map-pin-ref-chip own" title="仅自己可见的私有跳转">' +
+          '<span onclick="app.jmp(\'exp\',\'' + r.t + '\',\'' + r.id + '\')">✎ ' + esc(lbl) + ' ▸</span>' +
+          (isPinned ? '<button type="button" class="map-pin-ref-del" title="移除我的跳转" onclick="event.stopPropagation();app.mapPlPinDelRef(\'' + pin.id + '\',' + r.idx + ')">×</button>' : '') +
+        '</span>';
+      }).join("") +
+      (isPinned
+        ? '<select style="width:100%;margin-top:4px;min-height:26px;padding:2px 6px;font-size:11.5px;border-style:dashed;border-color:#63c7a6" onchange="app.mapPlPinAddRef(\'' + pin.id + '\',this.value);this.value=\'\'">' +
+            pickOptHtml(pubPick(pProj, null), '<option value="">+ 添加我的跳转（仅自己可见）…</option>') +
+          '</select>'
+        : '') +
+    '</div>';
+  }
 
   var kpNoteHtml = (isKpSide() && pin.kpNote)
     ? '<div class="map-pin-card-note">🔒 KP 备注：' + esc(pin.kpNote) + '</div>'
@@ -7069,6 +7137,7 @@ function renderMapPinPopover() {
     '<div class="map-pin-card-head"><b>' + esc(title) + '</b>' + badges + '</div>' +
     (bodyText ? '<div class="map-pin-card-body">' + esc(bodyText) + '</div>' : '') +
     refsHtml +
+    ownRefsHtml +
     kpNoteHtml +
     footHtml;
   card.style.display = "block";
@@ -7409,7 +7478,7 @@ function renderMapInspector() {
       }
     }
     var pinCustomRefsHtml = (Array.isArray(sel.refs) && sel.refs.length)
-      ? '<div class="map-pin-card-refs" style="margin-top:8px"><span class="dim" style="font-size:12px">🔗 跳转引用：</span>' +
+      ? '<div class="map-pin-card-refs" style="margin-top:8px"><span class="dim" style="font-size:12px">🔗 KP 跳转引用：</span>' +
           sel.refs.map(function (r) {
             var ri = refInfo(r, pProj);
             if (!ri || !ri.ok) return "";
@@ -7418,9 +7487,26 @@ function renderMapInspector() {
           }).join("") +
         '</div>'
       : '';
+    var plOwnList = canAct() ? plPinRefsGet(curLoc.id, sel.id) : [];
+    var plOwnRefsHtml = canAct()
+      ? '<div class="map-pin-card-refs" style="margin-top:8px"><span class="dim" style="font-size:12px">✎ 我的私有跳转（仅自己可见）：</span>' +
+          plOwnList.map(function (r, idx) {
+            var ri = refInfo(r, pProj);
+            if (!ri || !ri.ok) return "";
+            var lbl = ri.kind + "：" + ri.label;
+            return '<span class="map-pin-ref-chip own">' +
+              '<span onclick="app.jmp(\'exp\',\'' + r.t + '\',\'' + r.id + '\')">✎ ' + esc(lbl) + ' ▸</span>' +
+              '<button type="button" class="map-pin-ref-del" title="移除我的跳转" onclick="app.mapPlPinDelRef(\'' + sel.id + '\',' + idx + ')">×</button>' +
+            '</span>';
+          }).join("") +
+          '<select style="width:auto;min-width:180px;min-height:28px;padding:2px 8px;font-size:12px;border-style:dashed;border-color:#63c7a6" onchange="app.mapPlPinAddRef(\'' + sel.id + '\',this.value);this.value=\'\'">' +
+            pickOptHtml(pubPick(pProj, null), '<option value="">+ 添加我的跳转（仅自己可见）…</option>') +
+          '</select>' +
+        '</div>'
+      : '';
     box.innerHTML = '<div class="row" style="align-items:center"><b>' + esc((sel.icon || "") + " " + (meta.text || sel.label || "标记")) + '</b>' +
       (sel.status ? '<span class="tag">' + esc(sel.status) + '</span>' : '') +
-      '<div class="spacer"></div><button class="sm ghost" onclick="app.mapFocusPin(null)">关闭详情</button></div>' + detailHtml + pinCustomRefsHtml;
+      '<div class="spacer"></div><button class="sm ghost" onclick="app.mapFocusPin(null)">关闭详情</button></div>' + detailHtml + pinCustomRefsHtml + plOwnRefsHtml;
     bindImgs(box);
     return;
   }
@@ -7844,6 +7930,21 @@ app.mapPinDelRef = function (pinId, idx) {
   var pin = (loc.map.pins || []).filter(function (p) { return p.id === pinId; })[0]; if (!pin || !Array.isArray(pin.refs)) return;
   pin.refs.splice(idx, 1);
   save(); renderMapView(); publishNow();
+};
+app.mapPlPinAddRef = function (pinId, rawVal) {
+  if (isKpSide() || !canAct() || !rawVal || !MAP_UI.locId) return;
+  var parts = String(rawVal).split(":");
+  var t = parts[0], id = parts[1];
+  if (!plPinRefsAdd(MAP_UI.locId, pinId, t, id)) return;
+  renderMapInspector();
+  renderMapPinPopover();
+  flashChip("✎ 已添加你的私有跳转（仅自己可见）");
+};
+app.mapPlPinDelRef = function (pinId, idx) {
+  if (isKpSide() || !canAct() || !MAP_UI.locId) return;
+  if (!plPinRefsDel(MAP_UI.locId, pinId, idx)) return;
+  renderMapInspector();
+  renderMapPinPopover();
 };
 app.mapJumpInv = function (invId) {
   if (!invId) return;
@@ -8569,7 +8670,7 @@ document.addEventListener("click", function () { app.closeAllDd(); });
  "audioPlaySfx", "audioStop", "audioAddFiles", "audioPlayTrack",
  "mapCreateFirstLoc", "mapOpenStudio", "mapUploadBase", "mapUseExistingImg", "mapRemoveBase", "mapProjectCurrent",
  "mapToggleFog", "mapSetTool", "mapSetBrush", "mapFogUndo", "mapFogReset", "mapFogRevealAll",
- "mapQuickAdd", "mapAddProp", "mapPinField", "mapPinAddRef", "mapPinDelRef", "mapPinToggleHide", "mapPinToggleProp", "mapPinDelete", "mapToggleOverlay",
+ "mapQuickAdd", "mapAddProp", "mapPinField", "mapPinAddRef", "mapPinDelRef", "mapPlPinAddRef", "mapPlPinDelRef", "mapPinToggleHide", "mapPinToggleProp", "mapPinDelete", "mapToggleOverlay",
  "rebindOwner", "applyRebindOwner", "migrateCreate", "migrateClaim", "exportPlProfile", "importPlProfile",
  "cloudBindAndSave", "cloudLoad", "cloudUnbind"
 ].forEach(function (k) {
