@@ -493,7 +493,7 @@
         var p = pins[i];
         var pt = normToScreen(p.x, p.y);
         var dx = sx - pt.x, dy = sy - pt.y;
-        if (dx * dx + dy * dy <= 22 * 22) return p;
+        if (dx * dx + dy * dy <= 24 * 24) return p;
       }
       return null;
     }
@@ -505,52 +505,48 @@
       var selected = p.id === state.selectedPinId;
       var hovered = p.id === state.hoverPinId;
       var isHidden = !!meta.hidden || !!p.hidden;
+      var hasSubMap = p.kind === "loc" && !!(meta.hasMap || p.hasMap);
 
       ctx.save();
-      if (isHidden && state.isKp) ctx.globalAlpha = 0.64;
+      if (isHidden && state.isKp) ctx.globalAlpha = 0.68;
 
-      if (p.kind === "prop") {
-        var text = (vis.icon ? vis.icon + " " : "") + (meta.text || p.label || "物件") + (p.status ? " · " + p.status : "");
-        ctx.font = "600 12px 'Microsoft YaHei', sans-serif";
-        var tw = ctx.measureText(text).width;
-        var bw = Math.max(46, tw + 18), bh = 26;
-        roundRectPath(ctx, pt.x - bw / 2, pt.y - bh / 2, bw, bh, 13);
-        ctx.fillStyle = "rgba(18, 15, 24, 0.92)";
-        ctx.fill();
-        ctx.lineWidth = selected ? 2.6 : (hovered ? 2 : 1.4);
-        if (isHidden) ctx.setLineDash([4, 3]);
-        ctx.strokeStyle = selected ? "#ffe08a" : vis.border;
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.fillStyle = "#f2ead8";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText(text, pt.x, pt.y + 0.5);
-        if (isHidden && state.isKp) {
-          ctx.font = "10px sans-serif";
-          ctx.fillText("🔒", pt.x + bw / 2 - 4, pt.y - bh / 2);
-        }
-        ctx.restore();
-        return;
-      }
+      var rad = selected ? 20 : (hovered ? 19 : 17);
 
-      var rad = selected ? 18 : 16;
+      // 1. High-contrast outer dark halo so the circular pin pops on both bright parchment & dark maps
       ctx.beginPath();
-      ctx.arc(pt.x, pt.y, rad + 3, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
+      ctx.arc(pt.x, pt.y, rad + 5, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(8, 6, 12, 0.72)";
       ctx.fill();
 
+      // 2. Outer attention ring (extra-obvious circle around every icon pin; golden double ring for selected / enterable loc)
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, rad + 3.5, 0, Math.PI * 2);
+      ctx.lineWidth = selected ? 2.6 : (hovered || hasSubMap ? 2 : 1.5);
+      if (isHidden) ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = selected ? "#ffe48f" : (hasSubMap ? "#ffd86b" : vis.border);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // 3. Main circular badge fill + bold bright border circle
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, rad, 0, Math.PI * 2);
       ctx.fillStyle = vis.bg;
       ctx.fill();
-      ctx.lineWidth = selected ? 3 : (hovered ? 2.4 : 1.8);
+      ctx.lineWidth = selected ? 3.2 : (hovered ? 2.8 : 2.4);
       if (isHidden) ctx.setLineDash([4, 3]);
-      ctx.strokeStyle = selected ? "#ffe08a" : vis.border;
+      ctx.strokeStyle = selected ? "#fff2bf" : vis.border;
       ctx.stroke();
       ctx.setLineDash([]);
 
-      ctx.font = "15px 'Segoe UI Emoji','Apple Color Emoji','Noto Color Emoji',sans-serif";
+      // 4. Crisp inner white highlight rim for unmistakable readability
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, rad - 2, 0, Math.PI * 2);
+      ctx.lineWidth = 0.9;
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
+      ctx.stroke();
+
+      // 5. Centered small icon
+      ctx.font = (selected ? 18 : 16) + "px 'Segoe UI Emoji','Apple Color Emoji','Noto Color Emoji',sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillStyle = "#fff";
@@ -558,24 +554,25 @@
 
       if (isHidden && state.isKp) {
         ctx.font = "11px sans-serif";
-        ctx.fillText("🔒", pt.x + rad - 2, pt.y - rad + 2);
+        ctx.fillText("🔒", pt.x + rad - 1, pt.y - rad + 1);
       }
 
+      // 6. Compact caption pill beneath the circle
       var label = meta.text || p.liveName || p.label || "";
-      if (p.kind === "loc" && (meta.hasMap || p.hasMap)) label += " ▸";
+      if (hasSubMap) label += " ▸";
       if (p.status) label += " [" + p.status + "]";
       if (label) {
         ctx.font = "600 11.5px 'Microsoft YaHei', sans-serif";
         var lw = ctx.measureText(label).width;
         var pw = lw + 12, ph = 19;
-        var py = pt.y + rad + 5;
+        var py = pt.y + rad + 7;
         roundRectPath(ctx, pt.x - pw / 2, py, pw, ph, 5);
-        ctx.fillStyle = "rgba(11, 9, 15, 0.86)";
+        ctx.fillStyle = "rgba(11, 9, 15, 0.88)";
         ctx.fill();
-        ctx.lineWidth = 1;
-        ctx.strokeStyle = selected ? "#ffe08a" : "rgba(200, 162, 75, 0.45)";
+        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = selected ? "#ffe48f" : vis.border;
         ctx.stroke();
-        ctx.fillStyle = (meta.dead || p.dead) ? "#b7b2c2" : "#f3ead4";
+        ctx.fillStyle = (meta.dead || p.dead) ? "#b7b2c2" : "#f5eedc";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText(label, pt.x, py + ph / 2 + 0.5);

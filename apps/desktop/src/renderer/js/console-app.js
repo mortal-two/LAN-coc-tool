@@ -6991,8 +6991,8 @@ function bindMapBoard() {
   });
   var chipsBox = $("mapPropChips");
   if (chipsBox && window.COC_MAP) {
-    chipsBox.innerHTML = window.COC_MAP.PROP_PRESETS.slice(0, 7).map(function (pr) {
-      return '<span class="chip" onclick="app.mapAddProp(\'' + pr.key + '\')" title="放置「' + esc(pr.label) + '」贴纸到地图中心">' + pr.icon + " " + esc(pr.label) + "</span>";
+    chipsBox.innerHTML = window.COC_MAP.PROP_PRESETS.map(function (pr) {
+      return '<span class="chip" onclick="app.mapAddProp(\'' + pr.key + '\')" title="放置「' + esc(pr.label) + '」圆形小图标标记到地图中心">' + pr.icon + " " + esc(pr.label) + "</span>";
     }).join("") + '<span class="chip" onclick="app.mapAddProp(\'custom\')">📌 自定义</span>';
   }
 }
@@ -7297,6 +7297,14 @@ function renderMapInspector() {
   } else if ((sel.kind === "clue" || sel.kind === "npc") && sel.refId) {
     extraAct += '<button class="sm ghost" onclick="app.jmp(\'scn\',\'' + (sel.kind === "clue" ? "c" : "n") + '\',\'' + sel.refId + '\')">跳转剧本条目 ▸</button>';
   }
+  var quickIcons = ["🕵️", "👤", "📍", "🔎", "🔒", "🚪", "🕯️", "🌑", "🔥", "🩸", "⚠️", "📦", "👣", "🔮", "💀", "🗝️", "📜", "🏠", "⛪", "🏥"];
+  var iconPaletteHtml = '<div class="row" style="gap:4px;margin-top:6px;flex-wrap:wrap;align-items:center">' +
+    '<span class="dim" style="font-size:11px">一键换小图标：</span>' +
+    quickIcons.map(function (ic) {
+      var active = sel.icon === ic;
+      return '<button type="button" class="sm' + (active ? '' : ' ghost') + '" style="padding:2px 6px;min-height:24px;font-size:13px" onclick="app.mapPinField(\'' + sel.id + '\',\'icon\',\'' + ic + '\')">' + ic + '</button>';
+    }).join("") +
+  '</div>';
   box.innerHTML =
     '<div class="row" style="align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px">' +
       '<b>编辑标记：' + esc(km.text || sel.label || "标记") + '</b>' +
@@ -7313,7 +7321,7 @@ function renderMapInspector() {
       '<div><label>状态徽章（如 上锁/已开/起火）</label><input value="' + esc(sel.status || "") + '" onchange="app.mapPinField(\'' + sel.id + '\',\'status\',this.value)"></div>' +
       '<div style="max-width:96px"><label>图标</label><input value="' + esc(sel.icon || "") + '" onchange="app.mapPinField(\'' + sel.id + '\',\'icon\',this.value)"></div>' +
       '<div style="flex:2"><label>🔒 KP 私有备注（绝不下发给玩家）</label><input value="' + esc(sel.kpNote || "") + '" placeholder="如：门后有陷阱，聆听困难可察觉" onchange="app.mapPinField(\'' + sel.id + '\',\'kpNote\',this.value)"></div>' +
-    '</div>';
+    '</div>' + iconPaletteHtml;
 }
 
 function renderMapView(resetFit) {
