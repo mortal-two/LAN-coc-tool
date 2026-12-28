@@ -6785,7 +6785,37 @@ function renderAudioUi() {
    - Linked directly to state.scenario.locations hierarchy (大地图 ↔ 场景内部图)
    - KP edits variable elements, Fog of War, Spotlight Ping; PL/OB get zero-extension read-only canvas
    ============================================================ */
-var MAP_UI = { locId: null, tool: "select", board: null, selectedPinId: null };
+var MAP_UI = { locId: null, tool: "select", board: null, selectedPinId: null, parentStack: [] };
+
+function mapResolveParentLoc(curLoc) {
+  if (!curLoc) return null;
+  // 1. Prefer nearest accessible ancestor in the location tree (parent -> grandparent...)
+  var chain = locChain(curLoc.id);
+  for (var i = chain.length - 2; i >= 0; i--) {
+    var anc = chain[i];
+    if (!anc || anc.id === curLoc.id) continue;
+    if (isKpSide() || (anc.map && anc.map.imgId)) return anc;
+  }
+  // 2. Fallback to drill-down navigation history stack (handles sibling/cross-tree drill-down)
+  var stack = MAP_UI.parentStack || [];
+  for (var j = stack.length - 1; j >= 0; j--) {
+    var prev = mapFindLoc(stack[j]);
+    if (prev && prev.id !== curLoc.id && (isKpSide() || (prev.map && prev.map.imgId))) return prev;
+  }
+  return null;
+}
+
+function mapEnterSubLoc(targetId) {
+  if (!targetId) return;
+  if (MAP_UI.locId && MAP_UI.locId !== targetId) {
+    MAP_UI.parentStack = (MAP_UI.parentStack || []).filter(function (id) { return id !== targetId; });
+    MAP_UI.parentStack.push(MAP_UI.locId);
+    if (MAP_UI.parentStack.length > 20) MAP_UI.parentStack.shift();
+  }
+  MAP_UI.locId = targetId;
+  MAP_UI.selectedPinId = null;
+  renderMapView(true);
+}
 
 function mapVisibleLocations() {
   var sc = state.scenario || {};
@@ -6886,16 +6916,12 @@ function handleMapDrillDown(pin, overlay) {
   });
   if (!res || res.action === "ignore") return;
   if (res.action === "enter" && res.loc) {
-    MAP_UI.locId = res.loc.id;
-    MAP_UI.selectedPinId = null;
-    renderMapView(true);
-    flashChip("🗺 已进入「" + (res.loc.name || "内部地图") + "」内部地图（点上方路径可返回上一级）");
+    mapEnterSubLoc(res.loc.id);
+    flashChip("🗺 已进入「" + (res.loc.name || "内部地图") + "」内部地图（点左上角「⬅ 返回父图」可退回）");
     return;
   }
   if (res.action === "enter_empty_kp" && res.loc) {
-    MAP_UI.locId = res.loc.id;
-    MAP_UI.selectedPinId = null;
-    renderMapView(true);
+    mapEnterSubLoc(res.loc.id);
     flashChip("已切换至「" + (res.loc.name || "子地点") + "」（尚未导入内部底图）");
     return;
   }
@@ -7214,7 +7240,7 @@ function renderMapInspector() {
       if (lc) {
         detailHtml = '<div style="margin-top:6px;white-space:pre-wrap">' + esc(lc.desc || "（暂无公开描述）") + '</div>' +
           (lc.map && lc.map.imgId
-            ? '<div style="margin-top:6px"><button class="sm" onclick="app.mapSelectLoc(\'' + lc.id + '\')">🗺 进入此子地点内部地图 ▸</button> <span class="dim" style="font-size:11px">（也可直接在图上双击进入）</span></div>'
+            ? '<div style="margin-top:6px"><button class="sm" onclick="app.mapDrillTo(\'' + lc.id + '\')">🗺 进入此子地点内部地图 ▸</button> <span class="dim" style="font-size:11px">（也可直接在图上双击进入）</span></div>'
             : '<div class="dim" style="margin-top:6px;font-size:12px">（守密人暂未下发此地点的内部地图）</div>') +
           '<div style="margin-top:6px"><button class="sm ghost" onclick="app.jmp(\'exp\',\'l\',\'' + lc.id + '\')">在「地点 · 见闻」中查看 ▸</button></div>';
       }
@@ -7267,7 +7293,7 @@ function renderMapInspector() {
   var canFlip = sel.kind === "prop" && (sel.icon === "🔒" || sel.icon === "🚪" || sel.icon === "🕯️" || sel.icon === "🌑");
   var extraAct = "";
   if (sel.kind === "loc" && sel.refId) {
-    extraAct += '<button class="sm" onclick="app.mapSelectLoc(\'' + sel.refId + '\')">🗺 进入该地点地图 ▸</button>';
+    extraAct += '<button class="sm" onclick="app.mapDrillTo(\'' + sel.refId + '\')">🗺 进入该地点地图 ▸</button>';
   } else if ((sel.kind === "clue" || sel.kind === "npc") && sel.refId) {
     extraAct += '<button class="sm ghost" onclick="app.jmp(\'scn\',\'' + (sel.kind === "clue" ? "c" : "n") + '\',\'' + sel.refId + '\')">跳转剧本条目 ▸</button>';
   }
@@ -7308,6 +7334,18 @@ function renderMapView(resetFit) {
   }
 
   renderMapCrumb(curLoc);
+
+  var backBtn = $("mapBackParentBtn");
+  if (backBtn) {
+    var parentLoc = mapResolveParentLoc(curLoc);
+    if (parentLoc) {
+      backBtn.style.display = "";
+      backBtn.textContent = "⬅ 返回「" + (parentLoc.name || "父图") + "」";
+      backBtn.title = "返回上一级父地图：" + (parentLoc.name || "父图");
+    } else {
+      backBtn.style.display = "none";
+    }
+  }
 
   var hasMap = !!(curLoc && curLoc.map && curLoc.map.imgId);
   var kpBar = $("mapKpBar"); if (kpBar) kpBar.style.display = (isKpSide() && hasMap) ? "" : "none";
@@ -7362,6 +7400,23 @@ app.mapSelectLoc = function (locId) {
   MAP_UI.locId = locId || null;
   MAP_UI.selectedPinId = null;
   renderMapView(true);
+};
+app.mapDrillTo = function (locId) {
+  mapEnterSubLoc(locId);
+};
+app.mapGoParent = function () {
+  var curLoc = mapFindLoc(MAP_UI.locId);
+  var parentLoc = mapResolveParentLoc(curLoc);
+  if (!parentLoc) {
+    flashChip("当前已经在最顶层地图", true);
+    return;
+  }
+  var idx = (MAP_UI.parentStack || []).lastIndexOf(parentLoc.id);
+  if (idx >= 0) MAP_UI.parentStack = MAP_UI.parentStack.slice(0, idx);
+  MAP_UI.locId = parentLoc.id;
+  MAP_UI.selectedPinId = null;
+  renderMapView(true);
+  flashChip("⬅ 已返回父图「" + (parentLoc.name || "上级地图") + "」");
 };
 app.mapCreateFirstLoc = function () {
   if (!isKpSide()) return;
