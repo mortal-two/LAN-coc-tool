@@ -386,6 +386,19 @@ var ui = (function () {
     if (o.mode === "input") { wrap.style.display = ""; inp.value = o.value == null ? "" : String(o.value); inp.placeholder = o.placeholder || ""; }
     else wrap.style.display = "none";
     ft.innerHTML = "";
+    if (o.mode === "choose" && Array.isArray(o.choices)) {
+      var firstBtn = null;
+      o.choices.forEach(function (ch) {
+        var b = document.createElement("button"); b.type = "button"; b.textContent = ch.label;
+        if (ch.cls) b.className = ch.cls;
+        b.onclick = function () { done(ch.value); };
+        ft.appendChild(b);
+        if (ch.primary || !firstBtn) firstBtn = b;
+      });
+      prevFocus = document.activeElement;
+      if (firstBtn) firstBtn.focus();
+      return;
+    }
     if (o.mode !== "tell") mk(o.cancel || "取消", "ghost", false);
     var prim = mk(o.ok || (o.mode === "tell" ? "知道了" : "确定"), o.danger ? "danger" : "", true);
     prevFocus = document.activeElement;
@@ -400,8 +413,8 @@ var ui = (function () {
     next();
   }
   function next() { if (cur || !queue.length) return; cur = queue.shift(); paint(cur); $("uiqMask").classList.add("open"); }
-  function accept() { if (!cur) return; var m = cur.o.mode; done(m === "input" ? $("uiqInput").value : m === "ask" ? true : undefined); }
-  function cancel() { if (!cur) return; var m = cur.o.mode; done(m === "input" ? null : m === "ask" ? false : undefined); }
+  function accept() { if (!cur) return; var m = cur.o.mode; done(m === "input" ? $("uiqInput").value : m === "ask" ? true : m === "choose" ? null : undefined); }
+  function cancel() { if (!cur) return; var m = cur.o.mode; done(m === "input" || m === "choose" ? null : m === "ask" ? false : undefined); }
   $("uiqMask").addEventListener("mousedown", function (e) {
     if (e.target !== $("uiqMask") || !cur) return;
     if (cur.o.mode === "tell") accept(); else cancel();
@@ -418,6 +431,7 @@ var ui = (function () {
   return { tell: function (m, o) { return open("tell", m, o); },
            ask: function (m, o) { return open("ask", m, o); },
            input: function (m, o) { return open("input", m, o); },
+           choose: function (m, o) { return open("choose", m, o); },
            get pending() { return queue.length + (cur ? 1 : 0); } };
 })();
 /* ---------- 本团上阵 ----------
@@ -1956,15 +1970,26 @@ function kpRefTargetStatus(t, id) {
   return { kind: "条目", name: String(id || ""), isPub: false };
 }
 
-function kpConfirmAddRef(opts, onConfirm) {
+function kpConfirmAddRef(opts, onDecision) {
   var info = kpRefTargetStatus(opts.t, opts.id);
   var src = opts.sourceLabel || "当前条目";
-  var msg = "确定为「" + src + "」新增跳转引用「" + info.kind + "：" + info.name + "」吗？";
+  var msg = "为「" + src + "」建立跳转引用 → 「" + info.kind + "：" + info.name + "」\n\n是否将这条关联关系立即公开给玩家（PL）？";
   var tip = info.isPub
-    ? "该目标目前已对玩家公开；本次仅确认是否建立跳转引用，不会自动更改任何条目的公开状态。"
-    : "⚠ 该目标当前【尚未公开】：系统不会自动向玩家公布它。确认挂接后仅 KP 可见此引用；如需让玩家看到，请稍后手动公开该条目。";
-  ui.ask(msg, { title: "确认新增跳转引用", icon: "🔗", ok: "确认挂接", cancel: "取消", tip: tip }).then(function (yes) {
-    if (yes && typeof onConfirm === "function") onConfirm(info);
+    ? "说明：即使目标条目已公开，你也可以先选择「🔒 暂不公开（仅 KP 可见）」来隐藏这条关联关系，之后随时点标签旁的 👁 一键公开。"
+    : "⚠ 目标条目当前【尚未公开】：系统绝不会自动公布该条目。选「🔒 暂不公开」仅 KP 可见；选「👁 公开此引用」后，需等目标条目也手动公开时玩家才会看到。";
+  ui.choose(msg, {
+    title: "确认新增跳转引用",
+    icon: "🔗",
+    tip: tip,
+    choices: [
+      { label: "取消", value: null, cls: "ghost" },
+      { label: "🔒 暂不公开（仅KP）", value: "private", cls: "ghost" },
+      { label: "👁 建立并公开给PL", value: "public", cls: "", primary: true }
+    ]
+  }).then(function (choice) {
+    if ((choice === "public" || choice === "private") && typeof onDecision === "function") {
+      onDecision(choice === "public", info);
+    }
   });
 }
 function flushFields(host, upd){ host.querySelectorAll("[data-field]").forEach(function(el){ upd(el.getAttribute("data-id"), el.getAttribute("data-field"), el.value); }); }
@@ -3059,9 +3084,14 @@ function refChips(ownerId, refs, p, delKind, ctx, own) {
   var s = '<div class="row" style="margin-top:6px;align-items:center;flex-wrap:wrap"><span class="dim">' + (own ? "我的标注（只你可见）：" : "索引跳转：") + "</span>";
   refs.forEach(function (r, i) {
     var info = refInfo(r, p);
+    var isPriv = !own && r.pub === false;
     var op = info.ok ? "" : ";opacity:.5";
     var lab = info.kind + "：" + info.label;
-    s += '<span class="refpair"><span class="chip' + (own ? " own" : "") + '" style="cursor:pointer' + op + '" data-jump="' + ctx + '|' + r.t + '|' + r.id + '" title="' + esc(lab) + '">' + (own ? "✎ " : "") + esc(lab) + "</span>" +
+    var cls = "chip" + (own ? " own" : (isPriv ? " ref-priv" : ""));
+    var pre = own ? "✎ " : (isPriv ? "🔒 " : "");
+    var canTogglePub = !own && delKind && delKind !== "note" && isKpSide();
+    s += '<span class="refpair"><span class="' + cls + '" style="cursor:pointer' + op + '" data-jump="' + ctx + '|' + r.t + '|' + r.id + '" title="' + esc(lab + (isPriv ? "（仅KP可见，未公开给PL）" : "")) + '">' + pre + esc(lab) + "</span>" +
+      (canTogglePub ? '<button class="sm ghost" data-togref="' + delKind + "|" + ownerId + "|" + i + '" title="' + (isPriv ? '点击公开此关联引用给 PL' : '点击隐藏此关联引用（仅KP可见）') + '" style="padding:2px 6px">' + (isPriv ? "👁" : "🔒") + "</button>" : "") +
       (delKind ? '<button class="sm ghost" data-delref="' + delKind + "|" + ownerId + "|" + i + '" title="移除该索引" style="padding:2px 7px">×</button>' : "") + "</span>";
   });
   return s + "</div>";
@@ -3084,6 +3114,7 @@ function bindRefControls(host, rerender, flush) {
       app.addIndexRef(o[0], o[1], a[0], a[1], rerender);
     };
   });
+  host.querySelectorAll("[data-togref]").forEach(function (b) { b.onclick = function () { var o = b.getAttribute("data-togref").split("|"); if (flush) flush(); app.toggleIndexRefPub(o[0], o[1], parseInt(o[2], 10)); if (rerender) rerender(); }; });
   host.querySelectorAll("[data-delref]").forEach(function (b) { b.onclick = function () { var o = b.getAttribute("data-delref").split("|"); if (flush) flush(); app.delIndexRef(o[0], o[1], parseInt(o[2], 10)); if (rerender) rerender(); }; });
 }
 var SCN_ARR = { loc: "locations", clue: "clues", npc: "npcs" };
@@ -3102,13 +3133,23 @@ app.addIndexRef = function (kind, ownerId, t, id, onDone) {
     return;
   }
   var srcLabel = (kind === "loc" ? "地点：" : kind === "clue" ? "线索：" : "NPC：") + (it.name || it.title || "当前条目");
-  kpConfirmAddRef({ sourceLabel: srcLabel, t: t, id: id }, function () {
+  kpConfirmAddRef({ sourceLabel: srcLabel, t: t, id: id }, function (isPublic) {
     it.refs = it.refs || [];
-    if (!it.refs.some(function (r) { return r.t === t && r.id === id; })) it.refs.push({ t: t, id: id });
+    if (!it.refs.some(function (r) { return r.t === t && r.id === id; })) it.refs.push({ t: t, id: id, pub: !!isPublic });
     save(); publishNow();
     if (typeof onDone === "function") onDone();
-    flashChip("🔗 已新增跳转引用（未改动原条目的公开状态）");
+    flashChip(isPublic ? "👁 已建立跳转引用并公开给 PL" : "🔒 已建立跳转引用（暂不公开，仅 KP 可见）");
   });
+};
+app.toggleIndexRefPub = function (kind, ownerId, idx) {
+  if (!isKpSide()) return;
+  var arrName = SCN_ARR[kind]; if (!arrName) return;
+  var it = findIn(state.scenario[arrName] || [], ownerId);
+  if (!it || !Array.isArray(it.refs) || !it.refs[idx]) return;
+  var r = it.refs[idx];
+  r.pub = (r.pub === false);
+  save(); publishNow();
+  flashChip(r.pub ? "👁 该跳转引用已公开给 PL" : "🔒 该跳转引用已设为仅 KP 可见");
 };
 app.delIndexRef = function (kind, ownerId, idx) {
   if (kind === "note") {
@@ -3307,11 +3348,14 @@ function renderNlComposer() {
     box.innerHTML = NLREFS.length
       ? '<span class="dim">已挂索引：</span>' + NLREFS.map(function (r, i) {
           var info = refInfo(r, p);
-          return '<span class="refpair"><span class="chip' + (info.ok ? "" : " on") + '" style="cursor:pointer" data-jump="scn|' + r.t + "|" + r.id + '">' + esc(info.kind + "：" + info.label) + (info.ok ? "" : "（已失效）") + "</span>" +
+          var isPriv = isKpSide() && r.pub === false;
+          return '<span class="refpair"><span class="chip' + (isPriv ? " ref-priv" : (info.ok ? "" : " on")) + '" style="cursor:pointer" data-jump="scn|' + r.t + "|" + r.id + '">' + (isPriv ? "🔒 " : "") + esc(info.kind + "：" + info.label) + (info.ok ? "" : "（已失效）") + "</span>" +
+            (isKpSide() ? '<button class="sm ghost" data-nltog="' + i + '" title="' + (isPriv ? '改为公开给PL' : '改为仅KP可见') + '" style="padding:2px 6px">' + (isPriv ? "👁" : "🔒") + "</button>" : "") +
             '<button class="sm ghost" data-nldel="' + i + '" title="移除" style="padding:2px 7px">×</button></span>';
         }).join("")
       : '<span class="dim">（还没挂索引）</span>';
     box.querySelectorAll("[data-jump]").forEach(function (c) { c.onclick = function () { var a = c.getAttribute("data-jump").split("|"); app.jmp(a[0], a[1], a[2]); }; });
+    box.querySelectorAll("[data-nltog]").forEach(function (b) { b.onclick = function () { app.nlToggleRef(parseInt(b.getAttribute("data-nltog"), 10)); }; });
     box.querySelectorAll("[data-nldel]").forEach(function (b) { b.onclick = function () { app.nlDelRef(parseInt(b.getAttribute("data-nldel"), 10)); }; });
   }
   var nli = $("nlImgFile");
@@ -3338,14 +3382,19 @@ app.nlAddRef = function (t, id) {
     return;
   }
   if (isKpSide()) {
-    kpConfirmAddRef({ sourceLabel: "本条跑团对话", t: t, id: id }, function () {
-      if (!NLREFS.some(function (r) { return r.t === t && r.id === id; })) NLREFS.push({ t: t, id: id });
+    kpConfirmAddRef({ sourceLabel: "本条跑团对话", t: t, id: id }, function (isPublic) {
+      if (!NLREFS.some(function (r) { return r.t === t && r.id === id; })) NLREFS.push({ t: t, id: id, pub: !!isPublic });
       renderNlComposer();
-      flashChip("🔗 已挂接引用到当前对话（未自动公开原条目）");
+      flashChip(isPublic ? "👁 已挂接引用到当前对话（对 PL 可见）" : "🔒 已挂接引用到当前对话（暂不公开，仅 KP 可见）");
     });
     return;
   }
-  NLREFS.push({ t: t, id: id });
+  NLREFS.push({ t: t, id: id, pub: true });
+  renderNlComposer();
+};
+app.nlToggleRef = function (i) {
+  if (!isKpSide() || !NLREFS[i]) return;
+  NLREFS[i].pub = (NLREFS[i].pub === false);
   renderNlComposer();
 };
 app.nlDelRef = function (i) { NLREFS.splice(i, 1); renderNlComposer(); };
@@ -5086,7 +5135,7 @@ function redactView() {
   function filterRefsBy(arr, lMap, cMap, nMap) {
     if (!Array.isArray(arr) || !arr.length) return [];
     return arr.filter(function (r) {
-      if (!r || !r.id) return false;
+      if (!r || !r.id || r.pub === false) return false;
       if (r.t === "l") return !!lMap[r.id];
       if (r.t === "c") return !!cMap[r.id];
       if (r.t === "n") return !!nMap[r.id];
@@ -5237,7 +5286,7 @@ function primeSeen() { state.log.forEach(function (e) { if (e.id) NET.seenLog[e.
 /* public-scenario signature: lets PL repaint when KP merely reveals / edits / attaches an image,
    i.e. when neither the investigator list nor the log changed. */
 /* 索引（关联）是跑团中途最常增删的东西：只数条数会漏，把 “类型+目标id” 列表一起算进签名 */
-function refSig(o) { return ((o && o.refs) || []).map(function (r) { return r.t + r.id; }).join(","); }
+function refSig(o) { return ((o && o.refs) || []).map(function (r) { return r.t + r.id + (r.pub === false ? ":0" : ":1"); }).join(","); }
 /* 先攻表单独算一段：谁在序列里、什么顺序、动没动手、倒没倒、第几轮，任一样变了 PL 就要重画 */
 function cbSig(c) {
   if (!c) return "-";
@@ -7190,12 +7239,13 @@ function renderMapPinPopover() {
   function addRefList(arr) {
     (arr || []).forEach(function (r) {
       if (!r || !r.t || !r.id) return;
+      if (!isKpSide() && r.pub === false) return;
       var k = r.t + ":" + r.id;
       if (seenRefKey[k]) return;
       var info = refInfo(r, pProj);
       if (!info || !info.ok) return;
       seenRefKey[k] = 1;
-      collectedRefs.push({ t: r.t, id: r.id, kind: info.kind, label: info.label });
+      collectedRefs.push({ t: r.t, id: r.id, kind: info.kind, label: info.label, priv: r.pub === false });
     });
   }
 
@@ -7269,7 +7319,9 @@ function renderMapPinPopover() {
     ? '<div class="map-pin-card-refs"><span class="dim" style="font-size:11px">🔗 KP 引用：</span>' +
         collectedRefs.map(function (r) {
           var lbl = r.kind + "：" + r.label;
-          return '<button type="button" class="map-pin-ref-chip" onclick="app.jmp(\'' + jmpCtx + '\',\'' + r.t + '\',\'' + r.id + '\')" title="点击跳转到' + esc(lbl) + '">' + esc(lbl) + ' ▸</button>';
+          var pCls = r.priv ? " priv" : "";
+          var pre = r.priv ? "🔒 " : "";
+          return '<button type="button" class="map-pin-ref-chip' + pCls + '" onclick="app.jmp(\'' + jmpCtx + '\',\'' + r.t + '\',\'' + r.id + '\')" title="' + esc(lbl + (r.priv ? "（仅KP可见）" : "")) + '">' + pre + esc(lbl) + ' ▸</button>';
         }).join("") +
       '</div>'
     : '';
@@ -7736,8 +7788,10 @@ function renderMapInspector() {
     '<span class="dim" style="font-size:12px">🔗 跳转引用（线索 / 地点 / NPC）：</span>' +
     pinRefsList.map(function (r, idx) {
       var ri = refInfo(r, state.scenario || {});
+      var isPriv = r.pub === false;
       var lbl = (ri ? (ri.kind + "：" + ri.label) : (r.t + ":" + r.id));
-      return '<span class="refpair"><button type="button" class="map-pin-ref-chip" onclick="app.jmp(\'scn\',\'' + r.t + '\',\'' + r.id + '\')">' + esc(lbl) + ' ▸</button>' +
+      return '<span class="refpair"><button type="button" class="map-pin-ref-chip' + (isPriv ? ' priv' : '') + '" onclick="app.jmp(\'scn\',\'' + r.t + '\',\'' + r.id + '\')" title="' + esc(lbl + (isPriv ? "（仅KP可见）" : "（已公开给PL）")) + '">' + (isPriv ? "🔒 " : "") + esc(lbl) + ' ▸</button>' +
+        '<button type="button" class="sm ghost" style="padding:1px 6px;min-height:22px" title="' + (isPriv ? '一键公开此引用给PL' : '隐藏此引用（仅KP可见）') + '" onclick="app.mapPinToggleRef(\'' + sel.id + '\',' + idx + ')">' + (isPriv ? "👁" : "🔒") + '</button>' +
         '<button type="button" class="sm ghost" style="padding:1px 6px;min-height:22px" title="移除引用" onclick="app.mapPinDelRef(\'' + sel.id + '\',' + idx + ')">×</button></span>';
     }).join("") +
     '<select style="width:auto;min-width:170px;min-height:28px;padding:2px 8px;font-size:12px" onchange="app.mapPinAddRef(\'' + sel.id + '\', this.value); this.value=\'\'">' +
@@ -8096,14 +8150,23 @@ app.mapPinAddRef = function (pinId, rawVal) {
   }
   var pinMeta = mapResolvePinMeta(pin);
   var srcLabel = "地图图钉：" + (pinMeta.text || pin.label || "标记");
-  kpConfirmAddRef({ sourceLabel: srcLabel, t: t, id: id }, function () {
+  kpConfirmAddRef({ sourceLabel: srcLabel, t: t, id: id }, function (isPublic) {
     pin.refs = Array.isArray(pin.refs) ? pin.refs : [];
     if (!pin.refs.some(function (r) { return r && r.t === t && r.id === id; })) {
-      pin.refs.push({ t: t, id: id });
+      pin.refs.push({ t: t, id: id, pub: !!isPublic });
     }
     save(); renderMapView(); publishNow();
-    flashChip("🔗 已为图钉挂接跳转引用（未自动公开原条目）");
+    flashChip(isPublic ? "👁 已为图钉建立跳转引用并公开给 PL" : "🔒 已为图钉建立跳转引用（暂不公开，仅 KP 可见）");
   });
+};
+app.mapPinToggleRef = function (pinId, idx) {
+  if (!isKpSide()) return;
+  var loc = mapFindLoc(MAP_UI.locId); if (!loc || !loc.map) return;
+  var pin = (loc.map.pins || []).filter(function (p) { return p.id === pinId; })[0];
+  if (!pin || !Array.isArray(pin.refs) || !pin.refs[idx]) return;
+  pin.refs[idx].pub = (pin.refs[idx].pub === false);
+  save(); renderMapView(); publishNow();
+  flashChip(pin.refs[idx].pub ? "👁 该图钉跳转引用已公开给 PL" : "🔒 该图钉跳转引用已设为仅 KP 可见");
 };
 app.mapPinDelRef = function (pinId, idx) {
   if (!isKpSide()) return;
@@ -8824,7 +8887,7 @@ document.addEventListener("click", function () { app.closeAllDd(); });
 ["cbStart", "cbNext", "cbEnd", "cbClear", "cbToggleDone", "cbOut", "cbMove", "cbAddInv", "cbAddNpc", "cbPick", "cbPickAll", "cbJoin", "cbDone",
  "newInvestigator", "addSampleInvestigator", "submitOnstage", "delInvestigator", "importCard", "importXlsx",
  "charField", "charAttrNum", "charAttr", "charSkill", "charAddSkill", "charDelSkill", "renameSkill", "renameInv", "setStatus",
- "addImgs", "delImg", "nlAddImg", "addIndexRef", "delIndexRef", "encNote",
+ "addImgs", "delImg", "nlAddImg", "addIndexRef", "toggleIndexRefPub", "delIndexRef", "encNote",
  "exportAll", "importAll", "clearLocal", "exportCard",
  "noteToggle", "noteTyped", "noteBlur", "notePaste", "notePick", "noteUsePick", "noteClear", "noteDelImg",
  /* 上面是建卡与笔记那一摊；下面把「只有守密人才有的动作」也一并挡掉：编撰剧本、跑团对话编排、
@@ -8838,7 +8901,7 @@ document.addEventListener("click", function () { app.closeAllDd(); });
  "addNpc", "updNpc", "updNpcCt", "setNpcMob", "delNpc", "toggleNpcOpen", "toggleAllNpcs", "toggleNpcHpub",
  "addNpcAppear", "toggleNpcAppear", "delNpcAppear", "setNpcVisibleAll", "showNpcOnlyAt",
  "addNpcCheck", "updNpcCheck", "delNpcCheck", "rollNpcCheck", "npcQuickCheck", "checkNpc",
- "addLine", "updLine", "delLine", "sendLine", "nlAddRef", "nlDelRef", "nlClear",
+ "addLine", "updLine", "delLine", "sendLine", "nlAddRef", "nlToggleRef", "nlDelRef", "nlClear",
  "exportLog", "clearLog", "saveSlot", "loadSlot", "delSlot",
  "bkNow", "bkToggle", "bkDel", "bkRestore", "wipeCampaign", "wipeAllCampaigns",
  "clockEnable", "clockDisable", "clockStep", "clockMorning", "clockSet",
@@ -8851,7 +8914,7 @@ document.addEventListener("click", function () { app.closeAllDd(); });
  "audioPlaySfx", "audioStop", "audioAddFiles", "audioPlayTrack",
  "mapCreateFirstLoc", "mapOpenStudio", "mapUploadBase", "mapUseExistingImg", "mapRemoveBase", "mapProjectCurrent",
  "mapToggleFog", "mapSetTool", "mapSetBrush", "mapFogUndo", "mapFogReset", "mapFogRevealAll",
- "mapQuickAdd", "mapAddProp", "mapPinField", "mapPinAddRef", "mapPinDelRef", "mapPlPinAddRef", "mapPlPinDelRef", "mapPinToggleHide", "mapPinToggleProp", "mapPinDelete", "mapToggleOverlay",
+ "mapQuickAdd", "mapAddProp", "mapPinField", "mapPinAddRef", "mapPinToggleRef", "mapPinDelRef", "mapPlPinAddRef", "mapPlPinDelRef", "mapPinToggleHide", "mapPinToggleProp", "mapPinDelete", "mapToggleOverlay",
  "rebindOwner", "applyRebindOwner", "migrateCreate", "migrateClaim", "exportPlProfile", "importPlProfile",
  "cloudBindAndSave", "cloudLoad", "cloudUnbind"
 ].forEach(function (k) {

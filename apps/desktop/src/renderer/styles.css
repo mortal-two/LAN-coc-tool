@@ -557,6 +557,8 @@ body.tab-map main { max-width: 1560px; }
 .map-pin-ref-chip:hover { background: rgba(200, 162, 75, 0.28); border-color: #ffe48f; }
 .map-pin-ref-chip.own { background: rgba(66, 178, 138, 0.16); border: 1px dashed #63c7a6; color: #9ff0d2; }
 .map-pin-ref-chip.own:hover { background: rgba(66, 178, 138, 0.30); border-color: #9ff0d2; }
+.map-pin-ref-chip.priv, .chip.ref-priv { background: rgba(168, 118, 240, 0.14); border: 1px dashed rgba(196, 150, 255, 0.72); color: #e4ccff; }
+.map-pin-ref-chip.priv:hover, .chip.ref-priv:hover { background: rgba(168, 118, 240, 0.26); border-color: #e4ccff; }
 .map-pin-ref-del { background: transparent; border: 0; color: inherit; cursor: pointer; padding: 0 2px; font-size: 12px; opacity: 0.78; line-height: 1; }
 .map-pin-ref-del:hover { opacity: 1; }
 .hr-grid { display: grid; grid-template-columns: 1fr; gap: 7px; margin-top: 8px; }

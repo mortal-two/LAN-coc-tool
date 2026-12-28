@@ -168,7 +168,7 @@ test('map board engine normalizes coordinates, redacts secrets, toggles prop sta
       { id: 'p_clue_sec', kind: 'clue', refId: 'c_sec', x: 0.25, y: 0.25 },
       { id: 'p_loc_pub', kind: 'loc', refId: 'l_sub', x: 0.6, y: 0.6 },
       { id: 'p_loc_sec', kind: 'loc', refId: 'l_sec', x: 0.7, y: 0.7 },
-      { id: 'p_prop_vis', kind: 'prop', icon: '🔒', label: '上锁的门', status: '上锁', x: 0.5, y: 0.5, kpNote: '钥匙在书房', refs: [{ t: 'c', id: 'c_pub' }, { t: 'c', id: 'c_sec' }, { t: 'l', id: 'l_sub' }, { t: 'n', id: 'n_sec' }] },
+      { id: 'p_prop_vis', kind: 'prop', icon: '🔒', label: '上锁的门', status: '上锁', x: 0.5, y: 0.5, kpNote: '钥匙在书房', refs: [{ t: 'c', id: 'c_pub', pub: true }, { t: 'c', id: 'c_sec', pub: true }, { t: 'l', id: 'l_sub', pub: false }, { t: 'n', id: 'n_pub', pub: true }, { t: 'n', id: 'n_sec', pub: true }] },
       { id: 'p_prop_hid', kind: 'prop', icon: '⚠️', label: '陷阱', x: 0.55, y: 0.55, hidden: true }
     ],
     overlays: [
@@ -193,7 +193,7 @@ test('map board engine normalizes coordinates, redacts secrets, toggles prop sta
   assert.equal(redacted.pins[0].liveName, '艾伦');
   assert.equal(redacted.pins[1].liveName, '神父（邪教徒）');
   assert.equal(redacted.pins[3].hasMap, true);
-  assert.deepEqual(redacted.pins[4].refs, [{ t: 'c', id: 'c_pub' }, { t: 'l', id: 'l_sub' }]);
+  assert.deepEqual(redacted.pins[4].refs, [{ t: 'c', id: 'c_pub', pub: true }, { t: 'n', id: 'n_pub', pub: true }]);
   for (const p of redacted.pins) {
     assert.equal('kpNote' in p, false);
     assert.equal('hidden' in p, false);

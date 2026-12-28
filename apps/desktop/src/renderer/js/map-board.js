@@ -74,7 +74,7 @@
       var k = t + ":" + id;
       if (seen[k]) continue;
       seen[k] = 1;
-      out.push({ t: t, id: id });
+      out.push({ t: t, id: id, pub: r.pub !== false });
     }
     return out;
   }
@@ -185,7 +185,7 @@
       }
       if (Array.isArray(p.refs) && p.refs.length) {
         dto.refs = p.refs.filter(function (r) {
-          if (!r || !r.id) return false;
+          if (!r || !r.id || r.pub === false) return false;
           if (r.t === "c") return !!pubClueMap[r.id];
           if (r.t === "l") return !!pubLocMap[r.id];
           if (r.t === "n") return !!pubNpcMap[r.id];
@@ -220,7 +220,7 @@
     var pins = Array.isArray(raw.pins) ? raw.pins : [];
     var overlays = Array.isArray(raw.overlays) ? raw.overlays : [];
     var ps = pins.map(function (p) {
-      var rs = Array.isArray(p.refs) ? p.refs.map(function (r) { return r.t + r.id; }).join(",") : "";
+      var rs = Array.isArray(p.refs) ? p.refs.map(function (r) { return r.t + r.id + (r.pub === false ? ":0" : ":1"); }).join(",") : "";
       return [p.id, p.kind, p.refId || "", p.x, p.y, p.label || "", p.liveName || "", p.icon || "", p.status || "", p.color || "", p.hidden ? 1 : 0, p.dead ? 1 : 0, rs].join(".");
     }).join(";");
     var os = overlays.map(function (o) {
