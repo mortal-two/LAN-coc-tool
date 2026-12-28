@@ -122,7 +122,8 @@ var clamp = function(n,a,b){ return Math.max(a,Math.min(b,n)); };
 var pad2 = function(n){ return (n<10?"0":"")+n; };
 
 var R = window.COC_RULES;
-function ruleMode(){ return (state && state.ruleMode === "7e") ? "7e" : "house"; }
+function ruleMode(){ return (state && (state.ruleMode === "7e" || state.ruleMode === "strict3")) ? state.ruleMode : "house"; }
+function houseRules(){ return R.normalizeHouseRules(state && state.houseRules); }
 function d(n){ return R.d(n); }
 function rollPercentile(bp){ return R.rollPercentile(bp); }
 function judge(skill, roll){ return R.judge(skill, roll, ruleMode()); }
@@ -134,7 +135,7 @@ function dbBuild(str,siz){ return R.dbBuild(str, siz); }
 var state = defaultState();
 
 function defaultState(){
-  return { active:null, myInvId:"", investigators:[], scenario:{title:"",scenes:[],locations:[],clues:[],npcs:[]}, log:[], running:false, ruleMode:"house", clock:{on:false, t:18*60}, combat:{on:false, round:0, units:[], seq:0}, bcast:null };
+  return { active:null, myInvId:"", investigators:[], scenario:{title:"",scenes:[],locations:[],clues:[],npcs:[]}, log:[], running:false, ruleMode:"house", houseRules:R.normalizeHouseRules(null), clock:{on:false, t:18*60}, combat:{on:false, round:0, units:[], seq:0}, bcast:null };
 }
 /* ---------- 团内时钟（虚拟时间）：默认关闭，KP 自己开 ----------
    state.clock = { on: 有没有启用, t: 从第 1 天 00:00 起的分钟数 }，第几天由 t 现推，不另存。
@@ -225,7 +226,7 @@ function newInvestigatorTemplate(name){
     items:"", phobias:""
   };
 }
-function derived(inv){ return R.derived(inv); }
+function derived(inv){ return R.derived(inv, houseRules()); }
 function ensureCur(inv){
   if(!inv.attributes || typeof inv.attributes !== "object") inv.attributes = { str:50,con:50,siz:50,dex:50,app:50,int:50,pow:50,edu:50,luck:50 };
   if(!inv.hp || typeof inv.hp !== "object") inv.hp = {};
@@ -572,12 +573,14 @@ function rollCheck(o) {
   var line = [o.npc ? npcLogName(o.npc) : (o.inv ? invLabel(o.inv) : "—"), "检定", modTxt, label ? esc(label) : "", desc ? ("· " + esc(desc)) : "",
     "掷 " + r.val + "/" + target + " " + j.label + (push ? "（孤注一掷）" : "") + bpTxt].filter(Boolean).join(" ");
   logAdd("dice", line, null, null, o.inv && o.inv.name);
-  /* 技能检定成功时自动勾选技能成长勾 ✓ */
-  if (o.inv && o.skillKey && j.rank >= 2 && o.inv.skills && o.inv.skills[o.skillKey] != null) {
+  /* 技能检定成功时自动勾选技能成长勾 ✓（若开启「检定失败也打成长勾」村规，失败也会打勾） */
+  var hrNow = houseRules();
+  var shouldMarkGrowth = j.rank >= 2 || (hrNow.growthOnFail && j.rank < 2);
+  if (o.inv && o.skillKey && shouldMarkGrowth && o.inv.skills && o.inv.skills[o.skillKey] != null) {
     o.inv.growth = o.inv.growth || {};
     if (!o.inv.growth[o.skillKey]) {
       o.inv.growth[o.skillKey] = true;
-      flashChip("已为「" + o.skillKey + "」打上成长勾 ✓");
+      flashChip("已为「" + o.skillKey + "」打上成长勾 ✓" + (j.rank < 2 ? "（失败成长村规）" : ""));
     }
   }
   if (window.COC_AUDIO && !window.COC_AUDIO.muted) window.COC_AUDIO.playBuiltin("dice");
@@ -589,11 +592,12 @@ function rollCheck(o) {
     var sFailExpr = (String(o.sanFail == null ? "" : o.sanFail).trim() || "1d6");
     var sLoss = rollLoss(sSuccExpr, sFailExpr);
     var sPass = j.level !== "fail" && j.level !== "fumble";
-    var sDeduct = sPass ? sLoss.succ : sLoss.fail;
+    var sCritZero = !!(j.crit && hrNow.critZeroSan);
+    var sDeduct = sCritZero ? 0 : (sPass ? sLoss.succ : sLoss.fail);
     var sBefore = o.inv.san.cur;
     o.inv.san.cur = clamp(sBefore - sDeduct, 0, 99);
     var daily = trackDailySanLoss(o.inv, sDeduct, sBefore);
-    logAdd("san", invLabel(o.inv) + " SAN 检定 " + r.val + "/" + target + " → " + (sPass ? "成功" : "失败") + "，扣 " + sDeduct + "，SAN " + sBefore + " → " + o.inv.san.cur);
+    logAdd("san", invLabel(o.inv) + " SAN 检定 " + r.val + "/" + target + " → " + (sCritZero ? "大成功（村规免扣理智）" : (sPass ? "成功" : "失败")) + "，扣 " + sDeduct + "，SAN " + sBefore + " → " + o.inv.san.cur);
     if (o.inv.san.cur <= 0) logShow(invLabel(o.inv) + " 理智归 0，陷入永久疯狂！");
     else if (sDeduct >= 5) logShow(invLabel(o.inv) + " 单次掉 SAN " + sDeduct + "（≥5），触发临时疯狂判定！可在「SAN·状态」点疯狂助手掷症状。");
     if (daily.indef && o.inv.san.cur > 0) logShow(invLabel(o.inv) + " 单日累计掉 SAN " + daily.dayLoss + "（≥ 今日初始 1/5 即 " + daily.threshold + "），触发不定性疯狂！");
@@ -640,19 +644,31 @@ var lastCheck = null;
 function burnNeed(){ return lastCheck ? Math.max(0, lastCheck.roll - lastCheck.target) : 0; }
 function burnInv(){ return lastCheck && lastCheck.invId ? state.investigators.filter(function(x){ return x.id === lastCheck.invId; })[0] : null; }
 function burnAllowed(inv){ return MODE === "kp" || !state.running || !!(inv.owner && inv.owner === NET.id); }
+function burnRuleBlockReason(chk) {
+  if (!chk) return "";
+  var hr = houseRules();
+  if (chk.san && !hr.burnSan) return "当前本团未开启「燃运可改判 SanCheck」村规（按 7e 原版禁止对理智检定燃运）";
+  if (chk.level === "fumble" && !hr.burnFumble) return "当前本团未开启「燃运可救大失败」村规（按 7e 原版大失败不可燃运）";
+  return "";
+}
 function renderBurnUi(){
   var btn = $("dcBurn"), hint = $("dcBurnHint"); if(!btn || !hint) return;
   var inv = burnInv();
   if(!(lastCheck && inv && !lastCheck.burned && lastCheck.roll > lastCheck.target)){ btn.style.display = "none"; hint.style.display = "none"; return; }
   var need = burnNeed();
+  var blockReason = burnRuleBlockReason(lastCheck);
   btn.style.display = ""; btn.textContent = "🔥 燃运 −" + need + " 幸运 → 改为成功";
-  btn.disabled = inv.luck.cur < need || !burnAllowed(inv);
+  btn.disabled = !!blockReason || inv.luck.cur < need || !burnAllowed(inv);
   hint.style.display = "";
-  hint.textContent = "出目 " + lastCheck.roll + " 超目标 " + lastCheck.target + " 共 " + need + " 点：点「燃运」扣 " + invPlain(inv) + " 幸运 " + need + " 点（当前 " + inv.luck.cur + "），这次检定按成功结算。" + (lastCheck.san ? "SAN 检定改判成功后按“成功扣理智”（" + lastCheck.san.succ + "）重新结算理智。" : "") + (inv.luck.cur < need ? "（幸运不足，还差 " + (need - inv.luck.cur) + " 点）" : "");
+  hint.textContent = blockReason
+    ? ("⛔ " + blockReason)
+    : ("出目 " + lastCheck.roll + " 超目标 " + lastCheck.target + " 共 " + need + " 点：点「燃运」扣 " + invPlain(inv) + " 幸运 " + need + " 点（当前 " + inv.luck.cur + "），这次检定按成功结算。" + (lastCheck.san ? "SAN 检定改判成功后按“成功扣理智”（" + lastCheck.san.succ + "）重新结算理智。" : "") + (inv.luck.cur < need ? "（幸运不足，还差 " + (need - inv.luck.cur) + " 点）" : ""));
 }
 app.burnLuck = function(){
   if (!canAct()) { obBlock(); return; }
   if(!lastCheck){ flashChip("先掷一次检定，燃运只针对刚掷出的失败", true); return; }
+  var blockReason = burnRuleBlockReason(lastCheck);
+  if (blockReason) { flashChip(blockReason, true); return; }
   var inv = burnInv(); if(!inv){ flashChip("上次检定的调查员已不在卡池", true); return; }
   if(lastCheck.burned){ flashChip("这次检定已经燃过运了", true); return; }
   if(lastCheck.roll <= lastCheck.target){ flashChip("这次检定本来就成功，无需燃运", true); return; }
@@ -823,16 +839,18 @@ app.rollSan = function(){
   var j = judge(clamp(cur,1,99), r.val);
   var pass = j.level!=="fail" && j.level!=="fumble";
   var loss = rollLoss(succExpr, failExpr);
-  var deduct = pass ? loss.succ : loss.fail;
+  var critZero = !!(j.crit && houseRules().critZeroSan);
+  var deduct = critZero ? 0 : (pass ? loss.succ : loss.fail);
   inv.san.cur = clamp(cur - deduct, 0, 99);
   var daily = trackDailySanLoss(inv, deduct, cur);
   var v=$("sanVerdict"); v.style.display="block";
-  if(pass){ v.className="verdict v-success"; v.textContent="SAN 检定成功"; }
+  if(critZero){ v.className="verdict v-extreme"; v.textContent="SAN 大成功（村规免扣理智）"; }
+  else if(pass){ v.className="verdict v-success"; v.textContent="SAN 检定成功"; }
   else if(j.level==="fumble"){ v.className="verdict v-fumble"; v.textContent="SAN 大失败"; }
   else { v.className="verdict v-fail"; v.textContent="SAN 检定失败"; }
   $("sanResult").textContent = r.val+" / "+cur+"  −"+deduct;
-  $("sanBreak").textContent = "成功扣 " + loss.succ + "(" + loss.succDetail + ")，失败扣 " + loss.fail + "(" + loss.failDetail + ")；本次" + (pass?"成功":"失败") + "扣 " + deduct + "，SAN " + cur + " → " + inv.san.cur + (j.level==="fumble"?"（大失败另议）":"");
-  logAdd("san", invLabel(inv)+" SAN 检定 "+r.val+"/"+cur+" → "+(pass?"成功":"失败")+"，扣 "+deduct+"，SAN → "+inv.san.cur);
+  $("sanBreak").textContent = "成功扣 " + loss.succ + "(" + loss.succDetail + ")，失败扣 " + loss.fail + "(" + loss.failDetail + ")；本次" + (critZero ? "大成功按村规免扣理智" : ((pass?"成功":"失败") + "扣 " + deduct)) + "，SAN " + cur + " → " + inv.san.cur + (j.level==="fumble"?"（大失败另议）":"");
+  logAdd("san", invLabel(inv)+" SAN 检定 "+r.val+"/"+cur+" → "+(critZero?"大成功（村规免扣理智）":(pass?"成功":"失败"))+"，扣 "+deduct+"，SAN → "+inv.san.cur);
   if(inv.san.cur<=0){
     logShow(invLabel(inv)+" 理智归 0，陷入永久疯狂！");
   } else if(deduct>=5){
@@ -5110,6 +5128,7 @@ function redactView() {
     privateViews: privateViews,
     running: !!state.running,
     ruleMode: ruleMode(),
+    houseRules: houseRules(),
     clock: { on: !!ck.on, t: ck.t },
     investigators: roster(),
     combat: { on: !!cb.on, round: +cb.round || 0, units: (cb.units || []).map(function (u) {
@@ -5226,12 +5245,16 @@ function cbSig(c) {
     return [u.u, u.k, u.ref, +u.idx || 0, u.name || "", u.done ? 1 : 0, u.down ? 1 : 0, +u.dex || 0].join(".");
   }).join("|")].join("/");
 }
+function hrSig(hr) {
+  var h = R.normalizeHouseRules(hr);
+  return R.HOUSE_RULE_ITEMS.map(function (it) { return h[it.key] ? "1" : "0"; }).join("") + ":" + (h.customNote || "");
+}
 function viewSig(v) {
   if (!v) return "";
   function ent(list, f) { return (list || []).map(f).join("|"); }
   var ms = function (m) { return window.COC_MAP ? window.COC_MAP.mapSig(m) : "-"; };
   return [
-    v.title || "", v.running ? 1 : 0, v.ruleMode || "house", v.activeMapLocId || "",
+    v.title || "", v.running ? 1 : 0, v.ruleMode || "house", hrSig(v.houseRules), v.activeMapLocId || "",
     ent(v.locations, function (l) { return l.id + ":" + (l.revealed ? 1 : 0) + ":" + (l.parent || "") + ":" + (l.name || "") + ":" + (l.desc || "").length + ":" + ((l.imgs || []).length) + ":" + refSig(l) + ":" + ms(l.map); }),
     ent(v.clues, function (c) { return c.id + ":" + (c.revealed ? 1 : 0) + ":" + (c.title || "") + ":" + (c.text || "").length + ":" + ((c.imgs || []).length) + ":" + refSig(c); }),
     ent(v.npcs, function (n) { return n.id + ":" + (n.name || "") + ":" + (n.role || "") + ":" + (n.hpub ? 1 : 0) + ":" + (n.hrole || "") + ":" + (n.appear || []).map(function (a) { return a.loc; }).join(",") + ":" + ((n.imgs || []).length) + ":" + refSig(n); }),
@@ -5299,7 +5322,8 @@ function applySnap(v) {
   var prevActiveMap = state.scenario.activeMapLocId || null;
   state.scenario.activeMapLocId = v.activeMapLocId || null;
   state.running = !!v.running;
-  if (v.ruleMode === "7e" || v.ruleMode === "house") state.ruleMode = v.ruleMode;
+  if (v.ruleMode === "7e" || v.ruleMode === "house" || v.ruleMode === "strict3") state.ruleMode = v.ruleMode;
+  if (v.houseRules && typeof v.houseRules === "object") state.houseRules = R.normalizeHouseRules(v.houseRules);
   /* 团内时钟整个跟 KP 走：他关了就这边也不多这一列，他推了时间这边下一次打戳就用新时刻 */
   if (v.clock && typeof v.clock.t === "number") state.clock = { on: !!v.clock.on, t: v.clock.t };
   state.combatPub = (v.combat && Array.isArray(v.combat.units)) ? v.combat : { on: false, round: 0, units: [] };
@@ -5380,7 +5404,7 @@ function kpSig() {
   var mp = (v.locations || []).map(function (l) { return window.COC_MAP ? window.COC_MAP.mapSig(l.map) : "-"; }).join(";");
   var pvSig = v.privateViews ? JSON.stringify(v.privateViews).length : 0;
   var ownSig = roster().map(function (i) { return i.id + ":" + (i.owner || ""); }).join(",");
-  return v.locations.length + "/" + v.clues.length + "/" + v.npcs.length + "/" + c + "/" + roster().length + "/" + ownSig + "/" + (state.log[0] ? state.log[0].id : "0") + "/" + (v.log ? v.log.length : 0) + "/" + (state.running ? 1 : 0) + "/" + ruleMode() + "/" + (v.activeMapLocId || "") + "/" + mp + "/" + pvSig + "/" + imgSig(v) + "/" + rf.join(";") + "/" + cbSig(v.combat) + "/" + bcSig(state.bcast) + "/" + ckSig(v.clock);
+  return v.locations.length + "/" + v.clues.length + "/" + v.npcs.length + "/" + c + "/" + roster().length + "/" + ownSig + "/" + (state.log[0] ? state.log[0].id : "0") + "/" + (v.log ? v.log.length : 0) + "/" + (state.running ? 1 : 0) + "/" + ruleMode() + "/" + hrSig(state.houseRules) + "/" + (v.activeMapLocId || "") + "/" + mp + "/" + pvSig + "/" + imgSig(v) + "/" + rf.join(";") + "/" + cbSig(v.combat) + "/" + bcSig(state.bcast) + "/" + ckSig(v.clock);
 }
 function plSig() { ensureTags(); var h = 0; var on = onstageInvs(); on.forEach(function (i) { var s = (i.name||"") + "|" + (i.items||"") + "|" + (i.concept||"") + "|" + (i.occupation||"") + "|" + (i.hp && i.hp.cur) + "|" + (i.san && i.san.cur) + "|" + (i.luck && i.luck.cur) + "|" + (i.mp && i.mp.cur) + "|" + JSON.stringify(i.attributes||{}) + "|" + JSON.stringify(i.skills||{}); for (var k = 0; k < s.length; k++) { h = (h * 31 + s.charCodeAt(k)) >>> 0; } }); return on.length + "/" + myLogs().length + "/" + (state.log[0] ? state.log[0].id : "0") + "/" + h; }
 
@@ -6342,20 +6366,103 @@ document.addEventListener("wheel", function (e) {
    New v1.2 Features: Rule Mode, Opposed Roll, Weapons, Growth,
    Madness Helper, Targeted Clues/Whispers, Replay, LAN IP, Soundboard
    ============================================================ */
+function ruleModeText(m) {
+  if (m === "7e") return "CoC 7e 标准（01大成功，<50时96-100 / ≥50时100大失败）";
+  if (m === "strict3") return "常见村规 (01-03 大成功 / 98-100 大失败)";
+  return "简化村规 (01-05 大成功 / 95-100 大失败)";
+}
 function renderRuleMode() {
   var m = ruleMode();
-  var hBtn = $("ruleHouseBtn"), sBtn = $("rule7eBtn"), note = $("ruleModeNote");
+  var hBtn = $("ruleHouseBtn"), s3Btn = $("ruleStrict3Btn"), sBtn = $("rule7eBtn"), note = $("ruleModeNote");
   if (hBtn) hBtn.classList.toggle("on", m === "house");
+  if (s3Btn) s3Btn.classList.toggle("on", m === "strict3");
   if (sBtn) sBtn.classList.toggle("on", m === "7e");
-  if (note) note.textContent = isKpSide()
-    ? (m === "7e" ? "当前：01大成功，技能<50时96-100大失败，≥50时仅100大失败（同步全房）" : "当前：01-05大成功，95-100大失败（同步全房）")
-    : ("由 KP 设定：" + (m === "7e" ? "CoC 7e 标准" : "简化房规"));
+  if (note) note.textContent = (isKpSide() ? "当前：" : "由 KP 设定：") + ruleModeText(m);
+  renderHouseRulesPanel();
+}
+function renderHouseRulesPanel() {
+  var badge = $("houseRulesBadge"), body = $("houseRulesBody");
+  if (!badge || !body) return;
+  var m = ruleMode();
+  var hr = houseRules();
+  var onItems = R.HOUSE_RULE_ITEMS.filter(function (it) { return !!hr[it.key]; });
+  badge.textContent = (m === "7e" && !onItems.length) ? "标准 7e" : ("已开 " + onItems.length + " 项");
+
+  if (!isKpSide()) {
+    var pills = '<span class="tag">' + esc(m === "7e" ? "判级：7e 标准" : (m === "strict3" ? "判级：1-3 / 98-100" : "判级：1-5 / 95-100")) + '</span>' +
+      onItems.map(function (it) { return '<span class="tag" style="border-color:rgba(200,162,75,0.55);color:var(--gold2)" title="' + esc(it.desc) + '">' + esc(it.name) + '</span>'; }).join("");
+    body.innerHTML =
+      '<div class="dim" style="font-size:12px">本团当前生效的村规（由 KP 统一开关并实时同步）：</div>' +
+      '<div class="hr-pills">' + (pills || '<span class="dim">纯 CoC 7e 标准规则</span>') + '</div>' +
+      (hr.customNote ? '<div class="dim" style="margin-top:8px;padding:6px 8px;border:1px dashed var(--line);border-radius:7px">📝 KP 补充：' + esc(hr.customNote) + '</div>' : '');
+    return;
+  }
+
+  var rows = R.HOUSE_RULE_ITEMS.map(function (it) {
+    var on = !!hr[it.key];
+    return '<div class="hr-row' + (on ? ' on' : '') + '">' +
+      '<div class="hr-meta"><b>' + esc(it.name) + '</b><small>' + esc(it.desc) + '</small></div>' +
+      '<label class="switch" style="margin:0;flex-shrink:0"><input type="checkbox"' + (on ? ' checked' : '') + ' onchange="app.toggleHouseRule(\'' + it.key + '\', this.checked)"><span>' + (on ? '开' : '关') + '</span></label>' +
+    '</div>';
+  }).join("");
+
+  body.innerHTML =
+    '<div class="toolbar" style="margin-bottom:8px;gap:6px;flex-wrap:wrap">' +
+      '<span class="dim">一键预设：</span>' +
+      '<button type="button" class="sm ghost" onclick="app.applyHouseRulePreset(\'standard7e\')">📜 7e 原版</button>' +
+      '<button type="button" class="sm ghost" onclick="app.applyHouseRulePreset(\'cn_common\')">🏮 常用中文村规</button>' +
+      '<button type="button" class="sm ghost" onclick="app.applyHouseRulePreset(\'pulp\')">❤️ 纸浆防暴毙</button>' +
+    '</div>' +
+    '<div class="rule-bar" style="margin-bottom:8px">' +
+      '<span class="dim">大成/大败：</span>' +
+      '<span class="chip' + (m === "house" ? " on" : "") + '" onclick="app.setRuleMode(\'house\')">1-5 / 95-100</span>' +
+      '<span class="chip' + (m === "strict3" ? " on" : "") + '" onclick="app.setRuleMode(\'strict3\')">1-3 / 98-100</span>' +
+      '<span class="chip' + (m === "7e" ? " on" : "") + '" onclick="app.setRuleMode(\'7e\')">7e 标准</span>' +
+    '</div>' +
+    '<div class="hr-grid">' + rows + '</div>' +
+    '<div style="margin-top:8px"><label>补充村规说明（可选，同步展示给全房玩家）</label>' +
+      '<input value="' + esc(hr.customNote || "") + '" maxlength="160" placeholder="如：医学/急救允许互救、暗骰由 KP 决定是否告知…" onchange="app.setHouseRuleNote(this.value)">' +
+    '</div>';
 }
 app.setRuleMode = function (mode) {
   if (!isKpSide()) { flashChip("判级规则由 KP 统一设定并同步全房间", true); return; }
-  state.ruleMode = (mode === "7e") ? "7e" : "house";
-  logShow("⚖ 判级规则切换为：" + (state.ruleMode === "7e" ? "CoC 7e 标准" : "简化房规 (01-05/95-100)"));
+  state.ruleMode = (mode === "7e" || mode === "strict3") ? mode : "house";
+  logShow("⚖ 判级规则切换为：" + ruleModeText(state.ruleMode));
   save(); renderRuleMode(); renderPool(); publishNow();
+};
+app.toggleHouseRule = function (key, enabled) {
+  if (!isKpSide()) { flashChip("村规开关仅 KP 可调整并同步全房", true); return; }
+  var item = R.HOUSE_RULE_ITEMS.filter(function (it) { return it.key === key; })[0];
+  if (!item) return;
+  state.houseRules = R.normalizeHouseRules(state.houseRules);
+  state.houseRules[key] = !!enabled;
+  logShow("🏮 村规变更：" + item.name + " → " + (enabled ? "已开启" : "已关闭"));
+  save(); renderRuleMode(); renderBurnUi(); renderChars(); renderSanPanel(); publishNow();
+  flashChip(item.name + (enabled ? "：已开启" : "：已关闭"));
+};
+app.setHouseRuleNote = function (val) {
+  if (!isKpSide()) return;
+  state.houseRules = R.normalizeHouseRules(state.houseRules);
+  state.houseRules.customNote = String(val || "").trim().slice(0, 160);
+  save(); renderHouseRulesPanel(); publishNow();
+};
+app.applyHouseRulePreset = function (preset) {
+  if (!isKpSide()) return;
+  var note = (state.houseRules && state.houseRules.customNote) || "";
+  if (preset === "standard7e") {
+    state.ruleMode = "7e";
+    state.houseRules = R.normalizeHouseRules({ burnSan: false, burnFumble: false, critZeroSan: false, growthOnFail: false, growthFloor1: false, pulpHp: false, luckRecover: false, customNote: note });
+    logShow("📜 已切换为「CoC 7e 原版标准规则」（关闭全部村规）");
+  } else if (preset === "pulp") {
+    state.ruleMode = "house";
+    state.houseRules = R.normalizeHouseRules({ burnSan: true, burnFumble: true, critZeroSan: true, growthOnFail: false, growthFloor1: true, pulpHp: true, luckRecover: true, customNote: note });
+    logShow("❤️ 已切换为「纸浆防暴毙村规」（双倍体力 + 燃运宽松 + 成长保底）");
+  } else {
+    state.ruleMode = "house";
+    state.houseRules = R.normalizeHouseRules({ burnSan: true, burnFumble: false, critZeroSan: true, growthOnFail: false, growthFloor1: true, pulpHp: false, luckRecover: true, customNote: note });
+    logShow("🏮 已切换为「常用中文跑团村规」（1-5/95-100 + 燃运过SC + SC大成免掉 + 成长保底 + 幸运恢复）");
+  }
+  save(); renderAll(); publishNow();
 };
 
 /* ---- Opposed Roll ---- */
@@ -6434,7 +6541,11 @@ app.openGrowthModal = function () {
   var box = $("growthBody"); if (!box) return;
   var g = inv.growth || {};
   var keys = Object.keys(g).filter(function (k) { return g[k] && inv.skills && inv.skills[k] != null; });
-  var h = '<div class="dim" style="margin-bottom:10px">调查员：<b>' + invLabel(inv) + '</b> · 规则：掷 d100，若出目 &gt; 当前技能值（或 &ge;96），技能成长 <b>+1d10</b> 并自动清勾。</div>';
+  var hr = houseRules();
+  var h = '<div class="dim" style="margin-bottom:10px">调查员：<b>' + invLabel(inv) + '</b> · 规则：掷 d100，若出目 &gt; 当前技能值（或 &ge;96），技能成长 <b>+1d10</b> 并自动清勾' + (hr.growthFloor1 ? '；<b>已开启未过保底 +1 村规</b>' : '') + '。</div>';
+  if (hr.luckRecover) {
+    h += '<div class="toolbar" style="margin-bottom:8px"><button class="sm ghost" onclick="app.runLuckRecovery(\'' + inv.id + '\')">🍀 幕间幸运恢复（当前 ' + ((inv.luck && inv.luck.cur) || 0) + '，&gt;当前则 +1d10）</button></div>';
+  }
   if (!keys.length) {
     h += '<div class="empty">当前没有打了成长勾（✓）的技能。<br>技能检定成功时会自动打勾，也可在角色卡技能表左侧手动勾选。</div>';
   } else {
@@ -6449,27 +6560,39 @@ app.openGrowthModal = function () {
   $("growthModal").style.display = "flex";
 };
 app.closeGrowthModal = function () { var m = $("growthModal"); if (m) m.style.display = "none"; };
+app.runLuckRecovery = function (invId) {
+  if (!canAct()) { obBlock(); return; }
+  if (!houseRules().luckRecover) { flashChip("当前本团未开启「幕间开放幸运恢复」村规", true); return; }
+  var inv = findInv(invId); if (!inv) return;
+  var res = R.rollLuckRecovery((inv.luck && inv.luck.cur) || 0);
+  if (res.improved) inv.luck.cur = res.after;
+  logAdd("dice", "🍀 " + invLabel(inv) + " 幕间幸运恢复 掷 " + res.check + "/" + res.before +
+    (res.improved ? (" → 恢复 +" + res.gain + "（" + res.before + " → " + res.after + "）") : " → 未恢复"), null, null, inv.name);
+  save(); renderAll(); publishNow(); app.openGrowthModal();
+  flashChip(res.improved ? ("🍀 幸运恢复 +" + res.gain) : "幸运未恢复");
+};
 app.runGrowthOne = function (invId, skillName) {
   var inv = findInv(invId); if (!inv || inv.skills[skillName] == null) return;
-  var gr = R.rollSkillGrowth(inv.skills[skillName]);
+  var gr = R.rollSkillGrowth(inv.skills[skillName], null, houseRules());
   if (gr.improved) inv.skills[skillName] = gr.after;
   if (inv.growth) delete inv.growth[skillName];
   logAdd("dice", invLabel(inv) + " 幕间成长 " + esc(skillName) + " 掷 " + gr.check + "/" + gr.before +
-    (gr.improved ? (" → 成功！+" + gr.gain + "（" + gr.before + " → " + gr.after + "）") : " → 未成长"), null, null, inv.name);
+    (gr.floorBonus ? (" → 保底 +1（" + gr.before + " → " + gr.after + "）") : (gr.improved ? (" → 成功！+" + gr.gain + "（" + gr.before + " → " + gr.after + "）") : " → 未成长")), null, null, inv.name);
   save(); renderAll(); publishNow(); app.openGrowthModal();
-  flashChip(skillName + (gr.improved ? (" 成长 +" + gr.gain) : " 未成长"));
+  flashChip(skillName + (gr.floorBonus ? " 保底 +1" : (gr.improved ? (" 成长 +" + gr.gain) : " 未成长")));
 };
 app.runGrowthAll = function (invId) {
   var inv = findInv(invId); if (!inv) return;
   var g = inv.growth || {};
   var keys = Object.keys(g).filter(function (k) { return g[k] && inv.skills && inv.skills[k] != null; });
   if (!keys.length) return;
+  var hr = houseRules();
   var lines = [];
   keys.forEach(function (k) {
-    var gr = R.rollSkillGrowth(inv.skills[k]);
+    var gr = R.rollSkillGrowth(inv.skills[k], null, hr);
     if (gr.improved) inv.skills[k] = gr.after;
     delete g[k];
-    lines.push(esc(k) + " " + gr.check + "/" + gr.before + (gr.improved ? (" +" + gr.gain + "→" + gr.after) : " 未成长"));
+    lines.push(esc(k) + " " + gr.check + "/" + gr.before + (gr.floorBonus ? (" 保底+1→" + gr.after) : (gr.improved ? (" +" + gr.gain + "→" + gr.after) : " 未成长")));
   });
   logAdd("dice", "✨ " + invLabel(inv) + " 幕间成长汇总：" + lines.join("；"), null, null, inv.name);
   save(); renderAll(); publishNow(); app.openGrowthModal();
@@ -8722,7 +8845,7 @@ document.addEventListener("click", function () { app.closeAllDd(); });
  "newCampaign", "renameCampaign", "delCampaign", "saveCampaignPw",
  "netConnectKp", "netRoomKpChange", "netObToggle", "netAutoOffToggle", "netShutdownServer", "netPublishNow",
  "bcGo", "bcRecall", "bcAgain", "bcWipe", "bcRoll", "bcSelInv", "bcSelOpt", "bcAllInv", "bcNoInv", "bcNoOpt", "bcSearch", "bcNote",
- "setRuleMode", "rollOpposed", "rollNewInvestigator", "toggleSkillGrowth", "runGrowthOne", "runGrowthAll", "clearAllGrowth",
+ "setRuleMode", "toggleHouseRule", "setHouseRuleNote", "applyHouseRulePreset", "rollOpposed", "rollNewInvestigator", "toggleSkillGrowth", "runGrowthOne", "runGrowthAll", "runLuckRecovery", "clearAllGrowth",
  "addWeapon", "updWeapon", "delWeapon", "resetDailySan", "madRollInt", "madRollTable", "madApplyPhobia",
  "toggleTargetVis", "clearTargetVis", "exportReplayHtml", "exportReplayMd", "restartDesktopServer",
  "audioPlaySfx", "audioStop", "audioAddFiles", "audioPlayTrack",

@@ -87,13 +87,31 @@ test('CoC 7e rules engine fixes Know, Build, Major Wound, firearms DB, 2 bonus/p
   const weakPunch = rules.rollWeaponDamage('1', '-2', 'full', () => 0);
   assert.equal(weakPunch.total, 0);
 
-  // House vs 7e judge
+  // House vs strict3 vs 7e judge
   assert.equal(rules.judge(60, 4, 'house').crit, true);
   assert.equal(rules.judge(60, 4, '7e').crit, false);
+  assert.equal(rules.judge(60, 3, 'strict3').crit, true);
+  assert.equal(rules.judge(60, 4, 'strict3').crit, false);
+  assert.equal(rules.judge(60, 97, 'strict3').fumble, false);
+  assert.equal(rules.judge(60, 98, 'strict3').fumble, true);
   assert.equal(rules.judge(60, 1, '7e').crit, true);
   assert.equal(rules.judge(60, 96, '7e').fumble, false);
   assert.equal(rules.judge(40, 96, '7e').fumble, true);
   assert.equal(rules.judge(60, 100, '7e').fumble, true);
+
+  // House rules: Pulp double HP, growthFloor1, luckRecovery
+  const pulpD = rules.derived({ age: 25, attributes: { str: 50, con: 60, siz: 65, dex: 60, int: 70, pow: 65, edu: 80, luck: 55 } }, { pulpHp: true });
+  assert.equal(pulpD.hpMax, 25);
+  assert.equal(pulpD.majorWound, 12);
+  const gNoFloor = rules.rollSkillGrowth(80, () => 0.1, { growthFloor1: false });
+  assert.equal(gNoFloor.improved, false);
+  const gFloor = rules.rollSkillGrowth(80, () => 0.1, { growthFloor1: true });
+  assert.equal(gFloor.improved, true);
+  assert.equal(gFloor.floorBonus, true);
+  assert.equal(gFloor.after, 81);
+  const lRec = rules.rollLuckRecovery(40, () => 0.7);
+  assert.equal(lRec.improved, true);
+  assert.equal(lRec.after, 48);
 
   // 2 bonus/penalty dice produce 3 tens dice
   const b2 = rules.rollPercentile('bonus2', () => 0.5);

@@ -25,17 +25,50 @@
     return { val: val, unit: u, tens: tens, candidates: candidates, bp: bp || "normal" };
   }
 
+  var DEFAULT_HOUSE_RULES = {
+    burnSan: true,        // 允许燃运改判 SanCheck
+    burnFumble: false,    // 允许燃运强救大失败
+    critZeroSan: true,    // SanCheck 大成功免扣理智
+    growthOnFail: false,  // 技能检定失败也打成长勾
+    growthFloor1: false,  // 幕间成长未过保底 +1
+    pulpHp: false,        // 纸浆双倍体力 HP = floor((CON+SIZ)/5)
+    luckRecover: true,    // 幕间开放幸运恢复检定
+    customNote: ""        // KP 补充村规说明
+  };
+
+  var HOUSE_RULE_ITEMS = [
+    { key: "burnSan", name: "🔥 燃运可改判 SanCheck", desc: "允许消耗幸运把失败的理智检定改为成功（原版 7e 禁止）。" },
+    { key: "burnFumble", name: "🔥 燃运可救大失败", desc: "允许消耗幸运强行把大失败改成常规成功（原版 7e 禁止）。" },
+    { key: "critZeroSan", name: "🛡 SC 大成功免掉理智", desc: "理智检定掷出大成功时强制掉 0 SAN，免扣原本成功时的固定掉值。" },
+    { key: "growthOnFail", name: "📈 检定失败也打成长勾", desc: "常规仅成功打勾；开启后技能检定失败也会自动勾选幕间成长。" },
+    { key: "growthFloor1", name: "🌱 幕间成长未过保底 +1", desc: "幕间成长掷 d100 未大于当前技能值时，仍保底获得 +1 点成长。" },
+    { key: "pulpHp", name: "❤️ 纸浆双倍体力（防暴毙）", desc: "体力上限改为 (CON+SIZ)/5（原版 /10），重伤阈值同步重算。" },
+    { key: "luckRecover", name: "🍀 幕间开放幸运恢复", desc: "幕间成长窗口提供一键「幸运恢复」：掷 d100 > 当前幸运则 +1d10。" }
+  ];
+
+  function normalizeHouseRules(raw) {
+    var src = (raw && typeof raw === "object") ? raw : {};
+    var out = {};
+    for (var i = 0; i < HOUSE_RULE_ITEMS.length; i++) {
+      var k = HOUSE_RULE_ITEMS[i].key;
+      out[k] = src[k] !== undefined ? !!src[k] : !!DEFAULT_HOUSE_RULES[k];
+    }
+    out.customNote = String(src.customNote || "").slice(0, 160);
+    return out;
+  }
+
   /* Rule modes:
-     - "house": 01-05 crit, 95-100 fumble (tool's original simplified house rule)
-     - "7e":    01 crit; skill < 50 => 96-100 fumble, skill >= 50 => 100 fumble */
+     - "house":   01-05 crit, 95-100 fumble (most common simplified house rule)
+     - "strict3": 01-03 crit, 98-100 fumble (common stricter house rule)
+     - "7e":      01 crit; skill < 50 => 96-100 fumble, skill >= 50 => 100 fumble */
   function judge(skill, roll, ruleMode) {
     var s = Math.max(0, Math.round(+skill || 0));
     var r = Math.round(+roll || 0);
-    var mode = (ruleMode === "7e") ? "7e" : "house";
+    var mode = (ruleMode === "7e" || ruleMode === "strict3") ? ruleMode : "house";
     var extreme = Math.floor(s / 5), hard = Math.floor(s / 2);
     var level, label, cls, rank;
-    var isCrit = mode === "7e" ? (r === 1) : (r <= 5);
-    var isFumble = mode === "7e" ? (s < 50 ? r >= 96 : r === 100) : (r >= 95);
+    var isCrit = mode === "7e" ? (r === 1) : (mode === "strict3" ? (r <= 3) : (r <= 5));
+    var isFumble = mode === "7e" ? (s < 50 ? r >= 96 : r === 100) : (mode === "strict3" ? (r >= 98) : (r >= 95));
     if (isCrit) {
       level = "crit"; label = "大成功"; cls = "v-extreme"; rank = 5;
     } else if (isFumble) {
@@ -138,10 +171,11 @@
     return Math.max(1, mov);
   }
 
-  /* Derived attributes (CoC 7e: Know = EDU, Idea = INT, Major Wound >= floor(HP/2)) */
-  function derived(inv) {
+  /* Derived attributes (CoC 7e: Know = EDU, Idea = INT, Major Wound >= floor(HP/2); supports Pulp double HP house rule) */
+  function derived(inv, houseRules) {
     var a = (inv && inv.attributes) || {};
-    var hp = Math.floor(((+a.con || 0) + (+a.siz || 0)) / 10);
+    var hr = houseRules || {};
+    var hp = Math.floor(((+a.con || 0) + (+a.siz || 0)) / (hr.pulpHp ? 5 : 10));
     var mp = Math.floor((+a.pow || 0) / 5);
     var dbb = dbBuild(a.str, a.siz);
     return {
@@ -260,17 +294,37 @@
     };
   }
 
-  /* Skill growth check (CoC 7e): roll d100; if roll > current or roll >= 96, gain +1d10 (capped at 99 unless Mythos) */
-  function rollSkillGrowth(currentVal, rng) {
+  /* Skill growth check (CoC 7e): roll d100; if roll > current or roll >= 96, gain +1d10 (capped at 99).
+     With houseRules.growthFloor1, even a failed growth check grants a +1 floor bonus (capped at 99). */
+  function rollSkillGrowth(currentVal, rng, houseRules) {
     var cur = Math.max(0, Math.round(+currentVal || 0));
     var check = d(100, rng);
     var improved = (check > cur) || (check >= 96);
+    var floorBonus = false;
+    var gain = improved ? d(10, rng) : 0;
+    if (!improved && houseRules && houseRules.growthFloor1 && cur < 99) {
+      improved = true;
+      floorBonus = true;
+      gain = 1;
+    }
+    var next = Math.min(99, cur + gain);
+    return { before: cur, check: check, improved: improved, floorBonus: floorBonus, gain: gain, after: next };
+  }
+
+  /* Interlude luck recovery (7e optional / house rule): roll d100; if roll > current luck, gain +1d10 (capped at 99) */
+  function rollLuckRecovery(currentLuck, rng) {
+    var cur = clamp(Math.round(+currentLuck || 0), 0, 99);
+    var check = d(100, rng);
+    var improved = check > cur;
     var gain = improved ? d(10, rng) : 0;
     var next = Math.min(99, cur + gain);
     return { before: cur, check: check, improved: improved, gain: gain, after: next };
   }
 
   var api = {
+    DEFAULT_HOUSE_RULES: DEFAULT_HOUSE_RULES,
+    HOUSE_RULE_ITEMS: HOUSE_RULE_ITEMS,
+    normalizeHouseRules: normalizeHouseRules,
     clamp: clamp,
     d: d,
     rollPercentile: rollPercentile,
@@ -290,7 +344,8 @@
     PHOBIAS: PHOBIAS,
     MANIAS: MANIAS,
     rollMadness: rollMadness,
-    rollSkillGrowth: rollSkillGrowth
+    rollSkillGrowth: rollSkillGrowth,
+    rollLuckRecovery: rollLuckRecovery
   };
 
   if (typeof module !== "undefined" && module.exports) module.exports = api;

@@ -234,7 +234,8 @@
               </div>
               <div class="rule-bar" id="ruleModeBar" style="margin-top:10px;margin-bottom:0">
                 <span class="dim">判级规则：</span>
-                <span class="chip on" id="ruleHouseBtn" onclick="app.setRuleMode('house')" title="01-05 大成功，95-100 大失败">简化房规 (1-5/95-100)</span>
+                <span class="chip on" id="ruleHouseBtn" onclick="app.setRuleMode('house')" title="01-05 大成功，95-100 大失败">房规 (1-5/95-100)</span>
+                <span class="chip" id="ruleStrict3Btn" onclick="app.setRuleMode('strict3')" title="01-03 大成功，98-100 大失败">房规 (1-3/98-100)</span>
                 <span class="chip" id="rule7eBtn" onclick="app.setRuleMode('7e')" title="01 大成功；技能<50 时 96-100 大失败，>=50 时仅 100 大失败">CoC 7e 标准</span>
                 <span class="dim" id="ruleModeNote"></span>
               </div>
@@ -284,6 +285,11 @@
               <div id="oppOut"></div>
             </div>
           </div>
+        </details>
+
+        <details class="card fold-card" id="houseRulesFold">
+          <summary>🏮 常见村规开关 <span class="tag" id="houseRulesBadge">加载中</span></summary>
+          <div class="fold-body" id="houseRulesBody"></div>
         </details>
 
         <div class="card">
