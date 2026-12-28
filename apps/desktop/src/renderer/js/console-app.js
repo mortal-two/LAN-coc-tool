@@ -6785,7 +6785,7 @@ function renderAudioUi() {
    - Linked directly to state.scenario.locations hierarchy (大地图 ↔ 场景内部图)
    - KP edits variable elements, Fog of War, Spotlight Ping; PL/OB get zero-extension read-only canvas
    ============================================================ */
-var MAP_UI = { locId: null, tool: "select", board: null, selectedPinId: null, parentStack: [] };
+var MAP_UI = { locId: null, tool: "select", board: null, selectedPinId: null, hoverPinId: null, parentStack: [] };
 
 function mapResolveParentLoc(curLoc) {
   if (!curLoc) return null;
@@ -6814,6 +6814,7 @@ function mapEnterSubLoc(targetId) {
   }
   MAP_UI.locId = targetId;
   MAP_UI.selectedPinId = null;
+  MAP_UI.hoverPinId = null;
   renderMapView(true);
 }
 
@@ -6945,6 +6946,118 @@ function handleMapDrillDown(pin, overlay) {
   }
 }
 
+function renderMapPinPopover() {
+  var card = $("mapPinCard");
+  if (!card) return;
+  var curLoc = mapFindLoc(MAP_UI.locId);
+  var map = curLoc && curLoc.map && curLoc.map.imgId ? curLoc.map : null;
+  if (!map || !MAP_UI.board) { card.style.display = "none"; return; }
+  var pins = map.pins || [];
+
+  // Hover previews hovered pin; otherwise clicked pin stays pinned ("常驻")!
+  var pinnedId = MAP_UI.selectedPinId;
+  var activeId = MAP_UI.hoverPinId || pinnedId;
+  var pin = activeId ? pins.filter(function (p) { return p && p.id === activeId; })[0] : null;
+  if (!pin) {
+    card.style.display = "none";
+    card.classList.remove("pinned");
+    return;
+  }
+
+  var isPinned = !!(pinnedId && pin.id === pinnedId);
+  var meta = mapResolvePinMeta(pin);
+  var sc = state.scenario || {};
+  var pProj = isKpSide() ? sc : publicProject();
+  var title = (pin.icon || (pin.kind === "pc" ? "🕵️" : pin.kind === "npc" ? "👤" : pin.kind === "loc" ? "📍" : pin.kind === "clue" ? "🔎" : "📌")) +
+    " " + (meta.text || pin.label || "标记");
+
+  var bodyText = "";
+  var extraBtns = "";
+  if (pin.kind === "pc" && pin.refId) {
+    var inv = findInv(pin.refId);
+    if (inv) {
+      var dv = derived(inv);
+      bodyText = (inv.occupation ? ("职业：" + inv.occupation + "\n") : "") +
+        "体力 HP：" + ((inv.hp && inv.hp.cur) || 0) + "/" + dv.hpMax +
+        " · 理智 SAN：" + ((inv.san && inv.san.cur) || 0) +
+        (inv.status && inv.status.dead ? "\n状态：💀 已死亡" : "");
+    }
+  } else if (pin.kind === "npc" && pin.refId) {
+    var np = findIn(pProj.npcs || [], pin.refId);
+    if (np) {
+      bodyText = (np.role || "（暂无公开简介）");
+      if (isPinned) {
+        extraBtns += '<button class="sm ghost" onclick="app.jmp(\'' + (isKpSide() ? 'scn' : 'exp') + '\',\'n\',\'' + np.id + '\')">查看 NPC ▸</button>';
+      }
+    }
+  } else if (pin.kind === "clue" && pin.refId) {
+    var cl = findIn(pProj.clues || [], pin.refId);
+    if (cl) {
+      bodyText = cl.text || "（暂无正文）";
+      if (isPinned) {
+        extraBtns += '<button class="sm ghost" onclick="app.jmp(\'' + (isKpSide() ? 'scn' : 'exp') + '\',\'c\',\'' + cl.id + '\')">查看线索 ▸</button>';
+      }
+    }
+  } else if (pin.kind === "loc" && pin.refId) {
+    var lc = findIn(pProj.locations || [], pin.refId);
+    if (lc) {
+      var hasSub = !!(lc.map && lc.map.imgId);
+      bodyText = (lc.desc || "（暂无公开描述）") + (hasSub ? "\n🗺 已有内部地图（双击可进入）" : "\n（暂未下发内部地图）");
+      if (isPinned && (hasSub || isKpSide())) {
+        extraBtns += '<button class="sm" onclick="app.mapDrillTo(\'' + lc.id + '\')">🗺 进入内部图 ▸</button>';
+      }
+    }
+  } else if (pin.kind === "prop") {
+    bodyText = pin.status ? ("当前状态：" + pin.status) : "场景物件 / 状态标记";
+    var canFlip = isKpSide() && (pin.icon === "🔒" || pin.icon === "🚪" || pin.icon === "🕯️" || pin.icon === "🌑");
+    if (isPinned && canFlip) {
+      extraBtns += '<button class="sm" onclick="app.mapPinToggleProp(\'' + pin.id + '\')">🔄 切换状态</button>';
+    }
+  }
+
+  if (!isPinned && bodyText.length > 110) bodyText = bodyText.slice(0, 110) + "…";
+
+  var kpNoteHtml = (isKpSide() && pin.kpNote)
+    ? '<div class="map-pin-card-note">🔒 KP 备注：' + esc(pin.kpNote) + '</div>'
+    : '';
+
+  var badges = '';
+  if (pin.status) badges += '<span class="tag">' + esc(pin.status) + '</span>';
+  if (isKpSide() && meta.hidden) badges += '<span class="tag">🔒 仅KP</span>';
+  if (isPinned) badges += '<span class="tag" style="border-color:#f2cf74;color:#ffe699">📌 常驻</span>';
+
+  var footHtml = isPinned
+    ? '<div class="map-pin-card-foot"><div style="display:flex;gap:5px;flex-wrap:wrap">' + extraBtns + '</div><button class="sm ghost" style="padding:2px 7px;min-height:24px" onclick="app.mapFocusPin(null)">关闭 ✕</button></div>'
+    : '<div class="map-pin-card-foot"><span class="map-pin-card-hint">点击常驻此文字框' + (pin.kind === "loc" ? ' · 双击进入内部图' : '') + '</span></div>';
+
+  card.className = "map-pin-card" + (isPinned ? " pinned" : "");
+  card.innerHTML =
+    '<div class="map-pin-card-head"><b>' + esc(title) + '</b>' + badges + '</div>' +
+    (bodyText ? '<div class="map-pin-card-body">' + esc(bodyText) + '</div>' : '') +
+    kpNoteHtml +
+    footHtml;
+  card.style.display = "block";
+  positionMapPinPopover(pin.id);
+}
+
+function positionMapPinPopover(pinId) {
+  var card = $("mapPinCard");
+  if (!card || card.style.display === "none" || !MAP_UI.board) return;
+  var pos = MAP_UI.board.getPinScreenPos(pinId || MAP_UI.hoverPinId || MAP_UI.selectedPinId);
+  if (!pos) { card.style.display = "none"; return; }
+  var cw = card.offsetWidth || 220;
+  var ch = card.offsetHeight || 90;
+  var pad = 10;
+  // Place right beside the pin (prefer right-top, flip left if near right edge)
+  var left = pos.x + 26;
+  if (left + cw > pos.stageW - pad) left = pos.x - cw - 26;
+  left = Math.max(pad, Math.min(pos.stageW - cw - pad, left));
+  var top = pos.y - ch / 2;
+  top = Math.max(pad, Math.min(pos.stageH - ch - pad - 24, top));
+  card.style.left = Math.round(left) + "px";
+  card.style.top = Math.round(top) + "px";
+}
+
 function bindMapBoard() {
   var cv = $("mapCanvas");
   if (!cv || !window.COC_MAP) return;
@@ -6959,17 +7072,26 @@ function bindMapBoard() {
     onSelectPin: function (pin) {
       MAP_UI.selectedPinId = pin ? pin.id : null;
       renderMapInspector();
+      renderMapPinPopover();
+    },
+    onHoverPin: function (pin) {
+      MAP_UI.hoverPinId = pin ? pin.id : null;
+      renderMapPinPopover();
     },
     onPinActivate: function (pin) {
       if (!pin) return;
       MAP_UI.selectedPinId = pin.id;
       renderMapInspector();
+      renderMapPinPopover();
     },
     onPinDblClick: function (pin) {
       handleMapDrillDown(pin, null);
     },
     onCanvasDblClick: function (_nx, _ny, hitOverlay) {
       handleMapDrillDown(null, hitOverlay || null);
+    },
+    onViewChange: function () {
+      positionMapPinPopover();
     },
     onMapMutate: function () {
       save();
@@ -7385,8 +7507,8 @@ function renderMapView(resetFit) {
   var tip = $("mapStageTip");
   if (tip) {
     tip.textContent = isKpSide()
-      ? "滚轮缩放 · 拖空白平移 · 拖标记挪位 · 双击子地点进内部图 · 右键/Shift+点击聚光灯指点"
-      : "滚轮缩放 · 拖动平移 · 单击标记看详情 · 双击地点/地图进入已下发的内部地图";
+      ? "滚轮缩放 · 拖空白平移 · 拖标记挪位 · 悬浮看内容 · 点击常驻文字框 · 双击子地点进内部图 · 右键指点"
+      : "滚轮缩放 · 拖动平移 · 悬浮图标看内容 · 点击常驻文字框 · 双击地点/地图进入已下发的内部地图";
   }
 
   renderMapQuickAdds(curLoc);
@@ -7397,6 +7519,7 @@ function renderMapView(resetFit) {
     MAP_UI.board.setIsKp(isKpSide());
     MAP_UI.board.setMap(hasMap ? curLoc.map : null, !!resetFit);
   }
+  renderMapPinPopover();
 }
 
 app.openLocMap = function (locId) {
@@ -7407,6 +7530,7 @@ app.openLocMap = function (locId) {
 app.mapSelectLoc = function (locId) {
   MAP_UI.locId = locId || null;
   MAP_UI.selectedPinId = null;
+  MAP_UI.hoverPinId = null;
   renderMapView(true);
 };
 app.mapDrillTo = function (locId) {
@@ -7423,6 +7547,7 @@ app.mapGoParent = function () {
   if (idx >= 0) MAP_UI.parentStack = MAP_UI.parentStack.slice(0, idx);
   MAP_UI.locId = parentLoc.id;
   MAP_UI.selectedPinId = null;
+  MAP_UI.hoverPinId = null;
   renderMapView(true);
   flashChip("⬅ 已返回父图「" + (parentLoc.name || "上级地图") + "」");
 };
@@ -7628,8 +7753,10 @@ app.mapAddProp = function (key) {
 };
 app.mapFocusPin = function (pinId) {
   MAP_UI.selectedPinId = pinId || null;
+  if (!pinId) MAP_UI.hoverPinId = null;
   if (MAP_UI.board) MAP_UI.board.selectPin(MAP_UI.selectedPinId);
   renderMapInspector();
+  renderMapPinPopover();
 };
 app.mapPinField = function (pinId, field, val) {
   if (!isKpSide()) return;

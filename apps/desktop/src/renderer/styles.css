@@ -536,6 +536,23 @@ body.tab-map main { max-width: 1560px; }
 .map-stage-tip { position: absolute; left: 10px; bottom: 8px; padding: 3px 10px; border-radius: 999px;
   background: rgba(11, 9, 15, 0.72); border: 1px solid rgba(200, 162, 75, 0.25); color: var(--muted);
   font-size: 11.5px; pointer-events: none; max-width: calc(100% - 20px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.map-pin-card { position: absolute; z-index: 5; min-width: 190px; max-width: 290px;
+  padding: 9px 11px; border-radius: 9px;
+  background: rgba(18, 14, 25, 0.95); border: 1.5px solid rgba(200, 162, 75, 0.78);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 224, 138, 0.14) inset;
+  color: var(--ink); font-size: 12.5px; line-height: 1.55;
+  pointer-events: none; backdrop-filter: blur(4px); }
+.map-pin-card.pinned { pointer-events: auto; border-color: #f2cf74;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.75), 0 0 0 1.5px rgba(242, 207, 116, 0.35) inset; }
+.map-pin-card-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; flex-wrap: wrap; }
+.map-pin-card-head b { color: var(--gold2); font-size: 13px; }
+.map-pin-card-body { white-space: pre-wrap; word-break: break-word; color: #e8e0cf; max-height: 160px; overflow-y: auto; }
+.map-pin-card-note { margin-top: 6px; padding: 4px 7px; border-radius: 6px;
+  background: rgba(168, 118, 240, 0.14); border: 1px dashed rgba(186, 134, 255, 0.5);
+  color: #e6d0ff; font-size: 11.5px; }
+.map-pin-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  margin-top: 7px; padding-top: 6px; border-top: 1px solid rgba(200, 162, 75, 0.22); flex-wrap: wrap; }
+.map-pin-card-hint { font-size: 11px; color: var(--muted); }
 .map-inspector { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg2); }
 .map-pin-list { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .map-pin-pill { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border: 1px solid var(--line);

@@ -336,9 +336,11 @@
       resolvePinMeta: opts.resolvePinMeta || function (p) { return { text: p.label || p.liveName || "", hidden: !!p.hidden, dead: !!p.dead }; },
       getImgData: opts.getImgData || function () { return ""; },
       onSelectPin: opts.onSelectPin || function () {},
+      onHoverPin: opts.onHoverPin || function () {},
       onPinActivate: opts.onPinActivate || function () {},
       onPinDblClick: opts.onPinDblClick || function () {},
       onCanvasDblClick: opts.onCanvasDblClick || function () {},
+      onViewChange: opts.onViewChange || function () {},
       onMapMutate: opts.onMapMutate || function () {},
       onPing: opts.onPing || function () {}
     };
@@ -556,26 +558,19 @@
         ctx.font = "11px sans-serif";
         ctx.fillText("🔒", pt.x + rad - 1, pt.y - rad + 1);
       }
-
-      // 6. Compact caption pill beneath the circle
-      var label = meta.text || p.liveName || p.label || "";
-      if (hasSubMap) label += " ▸";
-      if (p.status) label += " [" + p.status + "]";
-      if (label) {
-        ctx.font = "600 11.5px 'Microsoft YaHei', sans-serif";
-        var lw = ctx.measureText(label).width;
-        var pw = lw + 12, ph = 19;
-        var py = pt.y + rad + 7;
-        roundRectPath(ctx, pt.x - pw / 2, py, pw, ph, 5);
-        ctx.fillStyle = "rgba(11, 9, 15, 0.88)";
+      if (hasSubMap) {
+        ctx.beginPath();
+        ctx.arc(pt.x + rad - 2, pt.y + rad - 2, 7, 0, Math.PI * 2);
+        ctx.fillStyle = "#221a0b";
         ctx.fill();
-        ctx.lineWidth = 1.2;
-        ctx.strokeStyle = selected ? "#ffe48f" : vis.border;
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = "#ffd86b";
         ctx.stroke();
-        ctx.fillStyle = (meta.dead || p.dead) ? "#b7b2c2" : "#f5eedc";
+        ctx.font = "700 9px sans-serif";
+        ctx.fillStyle = "#ffe699";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText(label, pt.x, py + ph / 2 + 0.5);
+        ctx.fillText("▸", pt.x + rad - 1.5, pt.y + rad - 1.5);
       }
       ctx.restore();
     }
@@ -749,6 +744,7 @@
 
       var hasAnim = drawPings(Date.now());
       ctx.restore();
+      state.onViewChange();
       if (hasAnim) scheduleDraw();
     }
 
@@ -836,6 +832,7 @@
         if (hid !== state.hoverPinId) {
           state.hoverPinId = hid;
           canvas.style.cursor = hid ? "pointer" : (state.isKp && state.tool !== "select" ? "crosshair" : "grab");
+          state.onHoverPin(h || null);
           scheduleDraw();
         }
         return;
@@ -978,6 +975,13 @@
 
     canvas.addEventListener("mousedown", onDown);
     canvas.addEventListener("dblclick", onDblClick);
+    canvas.addEventListener("mouseleave", function () {
+      if (state.hoverPinId) {
+        state.hoverPinId = null;
+        state.onHoverPin(null);
+        scheduleDraw();
+      }
+    });
     root.addEventListener("mousemove", onMove);
     root.addEventListener("mouseup", onUp);
     canvas.addEventListener("wheel", onWheel, { passive: false });
@@ -1052,6 +1056,18 @@
       setBrushSize: function (r) { state.brushSize = Math.max(0.02, Math.min(0.2, +r || 0.055)); },
       selectPin: function (id) { state.selectedPinId = id || null; scheduleDraw(); },
       getSelectedPinId: function () { return state.selectedPinId; },
+      getPinScreenPos: function (pinId) {
+        if (!pinId || !state.map || !Array.isArray(state.map.pins)) return null;
+        var pins = state.map.pins;
+        for (var i = 0; i < pins.length; i++) {
+          if (pins[i] && pins[i].id === pinId) {
+            var pt = normToScreen(pins[i].x, pins[i].y);
+            var sz = cssSize();
+            return { x: pt.x, y: pt.y, stageW: sz.w, stageH: sz.h };
+          }
+        }
+        return null;
+      },
       markFogDirty: function () { state.fogDirty = true; scheduleDraw(); },
       fit: fitView,
       zoomIn: function () { zoomBy(1.25); },
