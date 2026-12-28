@@ -6873,6 +6873,52 @@ function mapResolvePinMeta(p) {
   return { text: p.label || p.liveName || "", hidden: false, dead: !!p.dead };
 }
 
+function handleMapDrillDown(pin, overlay) {
+  if (!window.COC_MAP || typeof window.COC_MAP.resolveDrillTarget !== "function") return;
+  var curLoc = mapFindLoc(MAP_UI.locId);
+  var sc = state.scenario || {};
+  var res = window.COC_MAP.resolveDrillTarget({
+    curLoc: curLoc,
+    locations: sc.locations || [],
+    pin: pin || null,
+    overlay: overlay || null,
+    isKp: isKpSide()
+  });
+  if (!res || res.action === "ignore") return;
+  if (res.action === "enter" && res.loc) {
+    MAP_UI.locId = res.loc.id;
+    MAP_UI.selectedPinId = null;
+    renderMapView(true);
+    flashChip("🗺 已进入「" + (res.loc.name || "内部地图") + "」内部地图（点上方路径可返回上一级）");
+    return;
+  }
+  if (res.action === "enter_empty_kp" && res.loc) {
+    MAP_UI.locId = res.loc.id;
+    MAP_UI.selectedPinId = null;
+    renderMapView(true);
+    flashChip("已切换至「" + (res.loc.name || "子地点") + "」（尚未导入内部底图）");
+    return;
+  }
+  if (res.action === "choose" && Array.isArray(res.locs) && res.locs.length) {
+    var names = res.locs.map(function (l) { return "· " + (l.name || "未命名地点"); }).join("\n");
+    ui.tell("当前地图下有多个已下发的内部地图，请双击图上对应地点标记，或点击右上角下拉列表切换进入：\n\n" + names, {
+      title: "选择要进入的内部地图",
+      icon: "🗺"
+    });
+    return;
+  }
+  if (res.action === "no_map") {
+    if (!isKpSide()) {
+      var msg = res.isBlank
+        ? ("「" + res.name + "」暂未下发可进入的内部地图。\n\n守密人尚未下发该地图的下级内部地图；如后续下发，双击对应地点或地图即可进入。")
+        : ("「" + res.name + "」暂未开放内部地图。\n\n守密人尚未下发该地点的内部地图。");
+      ui.tell(msg, { title: "暂无内部地图", icon: "🗺" });
+    } else {
+      flashChip("「" + res.name + "」尚未导入或关联内部地图", true);
+    }
+  }
+}
+
 function bindMapBoard() {
   var cv = $("mapCanvas");
   if (!cv || !window.COC_MAP) return;
@@ -6890,18 +6936,14 @@ function bindMapBoard() {
     },
     onPinActivate: function (pin) {
       if (!pin) return;
-      if (!isKpSide() && pin.kind === "loc" && pin.refId) {
-        var target = mapFindLoc(pin.refId);
-        if (target && target.map && target.map.imgId) {
-          MAP_UI.locId = target.id;
-          MAP_UI.selectedPinId = null;
-          renderMapView(true);
-          flashChip("已进入「" + (target.name || "子地点") + "」地图（点上方路径可返回上一级）");
-          return;
-        }
-      }
       MAP_UI.selectedPinId = pin.id;
       renderMapInspector();
+    },
+    onPinDblClick: function (pin) {
+      handleMapDrillDown(pin, null);
+    },
+    onCanvasDblClick: function (_nx, _ny, hitOverlay) {
+      handleMapDrillDown(null, hitOverlay || null);
     },
     onMapMutate: function () {
       save();
@@ -7171,7 +7213,9 @@ function renderMapInspector() {
       var lc = findIn(pProj.locations || [], sel.refId);
       if (lc) {
         detailHtml = '<div style="margin-top:6px;white-space:pre-wrap">' + esc(lc.desc || "（暂无公开描述）") + '</div>' +
-          (lc.map && lc.map.imgId ? '<div style="margin-top:6px"><button class="sm" onclick="app.mapSelectLoc(\'' + lc.id + '\')">🗺 进入此子地点地图 ▸</button></div>' : '') +
+          (lc.map && lc.map.imgId
+            ? '<div style="margin-top:6px"><button class="sm" onclick="app.mapSelectLoc(\'' + lc.id + '\')">🗺 进入此子地点内部地图 ▸</button> <span class="dim" style="font-size:11px">（也可直接在图上双击进入）</span></div>'
+            : '<div class="dim" style="margin-top:6px;font-size:12px">（守密人暂未下发此地点的内部地图）</div>') +
           '<div style="margin-top:6px"><button class="sm ghost" onclick="app.jmp(\'exp\',\'l\',\'' + lc.id + '\')">在「地点 · 见闻」中查看 ▸</button></div>';
       }
     } else if (sel.kind === "pc" && sel.refId) {
@@ -7295,8 +7339,8 @@ function renderMapView(resetFit) {
   var tip = $("mapStageTip");
   if (tip) {
     tip.textContent = isKpSide()
-      ? "滚轮缩放 · 拖空白平移 · 拖标记挪位 · 右键/Shift+点击聚光灯指点"
-      : "滚轮缩放 · 拖动平移 · 点击标记查看详情或直接进入子地点地图";
+      ? "滚轮缩放 · 拖空白平移 · 拖标记挪位 · 双击子地点进内部图 · 右键/Shift+点击聚光灯指点"
+      : "滚轮缩放 · 拖动平移 · 单击标记看详情 · 双击地点/地图进入已下发的内部地图";
   }
 
   renderMapQuickAdds(curLoc);

@@ -192,6 +192,47 @@ test('map board engine normalizes coordinates, redacts secrets, toggles prop sta
   const s1 = mapBoard.mapSig(redacted);
   redacted.pins[0].x = 0.25;
   assert.notEqual(mapBoard.mapSig(redacted), s1);
+
+  // Double-click drill-down resolution: enters published sub-maps, alerts PL when not published
+  const overworld = { id: 'l_town', parent: null, name: '阿卡姆镇', map: { imgId: 'img_town' } };
+  const churchWithMap = { id: 'l_church', parent: 'l_town', name: '旧教堂', map: { imgId: 'img_church' } };
+  const hospitalNoMap = { id: 'l_hosp', parent: 'l_town', name: '圣玛丽医院', map: null };
+  const plLocs = [overworld, churchWithMap, hospitalNoMap];
+
+  const d1 = mapBoard.resolveDrillTarget({ curLoc: overworld, locations: plLocs, pin: { kind: 'loc', refId: 'l_church', label: '旧教堂' }, isKp: false });
+  assert.equal(d1.action, 'enter');
+  assert.equal(d1.loc.id, 'l_church');
+
+  const d2 = mapBoard.resolveDrillTarget({ curLoc: overworld, locations: plLocs, pin: { kind: 'loc', refId: 'l_hosp', label: '圣玛丽医院' }, isKp: false });
+  assert.equal(d2.action, 'no_map');
+  assert.equal(d2.name, '圣玛丽医院');
+
+  // Unrevealed location does not exist in PL locations -> no_map
+  const d3 = mapBoard.resolveDrillTarget({ curLoc: overworld, locations: plLocs, pin: { kind: 'loc', refId: 'l_secret_unpub', label: '废弃灯塔' }, isKp: false });
+  assert.equal(d3.action, 'no_map');
+  assert.equal(d3.name, '废弃灯塔');
+
+  // Prop landmark matching a published sub-location with map enters it; unmatched prop alerts no_map
+  const d4 = mapBoard.resolveDrillTarget({ curLoc: overworld, locations: plLocs, pin: { kind: 'prop', label: '旧教堂' }, isKp: false });
+  assert.equal(d4.action, 'enter');
+  assert.equal(d4.loc.id, 'l_church');
+
+  const d5 = mapBoard.resolveDrillTarget({ curLoc: overworld, locations: plLocs, pin: { kind: 'prop', label: '无内部图木屋' }, isKp: false });
+  assert.equal(d5.action, 'no_map');
+
+  // Blank canvas double-click: enters single published child map; alerts no_map if none
+  const d6 = mapBoard.resolveDrillTarget({ curLoc: overworld, locations: plLocs, isKp: false });
+  assert.equal(d6.action, 'enter');
+  assert.equal(d6.loc.id, 'l_church');
+
+  const d7 = mapBoard.resolveDrillTarget({ curLoc: churchWithMap, locations: plLocs, isKp: false });
+  assert.equal(d7.action, 'no_map');
+  assert.equal(d7.isBlank, true);
+
+  // KP double-clicking a loc pin without a map still switches to that location for importing
+  const d8 = mapBoard.resolveDrillTarget({ curLoc: overworld, locations: plLocs, pin: { kind: 'loc', refId: 'l_hosp', label: '圣玛丽医院' }, isKp: true });
+  assert.equal(d8.action, 'enter_empty_kp');
+  assert.equal(d8.loc.id, 'l_hosp');
 });
 
 test('embedded server enforces tokens, streams SSE, isolates private views/whispers, serves audio & web client', async () => {

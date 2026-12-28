@@ -217,6 +217,68 @@
     return false;
   }
 
+  function resolveDrillTarget(opts) {
+    opts = opts || {};
+    var curLoc = opts.curLoc || null;
+    var locations = Array.isArray(opts.locations) ? opts.locations : [];
+    var pin = opts.pin || null;
+    var overlay = opts.overlay || null;
+    var isKp = !!opts.isKp;
+    var curId = curLoc ? curLoc.id : null;
+
+    function hasMap(l) { return !!(l && l.map && l.map.imgId); }
+    function findById(id) {
+      if (!id) return null;
+      for (var i = 0; i < locations.length; i++) {
+        if (locations[i] && locations[i].id === id) return locations[i];
+      }
+      return null;
+    }
+    function findByName(rawName) {
+      var nm = String(rawName || "").trim();
+      if (!nm) return null;
+      for (var i = 0; i < locations.length; i++) {
+        var l = locations[i];
+        if (l && l.id !== curId && l.parent === curId && String(l.name || "").trim() === nm) return l;
+      }
+      for (var j = 0; j < locations.length; j++) {
+        var l2 = locations[j];
+        if (l2 && l2.id !== curId && String(l2.name || "").trim() === nm) return l2;
+      }
+      return null;
+    }
+
+    if (pin) {
+      if (pin.kind === "loc") {
+        var locTarget = findById(pin.refId) || findByName(pin.label || pin.liveName);
+        if (locTarget && hasMap(locTarget)) return { action: "enter", loc: locTarget };
+        if (isKp && locTarget) return { action: "enter_empty_kp", loc: locTarget };
+        return { action: "no_map", name: (locTarget && locTarget.name) || pin.label || pin.liveName || "该地点", isBlank: false };
+      }
+      if (pin.kind === "prop") {
+        var propTarget = findByName(pin.label || pin.liveName);
+        if (propTarget && hasMap(propTarget)) return { action: "enter", loc: propTarget };
+        if (isKp && propTarget) return { action: "enter_empty_kp", loc: propTarget };
+        return { action: "no_map", name: pin.label || pin.liveName || "该位置", isBlank: false };
+      }
+      return { action: "ignore" };
+    }
+
+    if (overlay) {
+      var ovTarget = findByName(overlay.name);
+      if (ovTarget && hasMap(ovTarget)) return { action: "enter", loc: ovTarget };
+      if (isKp && ovTarget) return { action: "enter_empty_kp", loc: ovTarget };
+      return { action: "no_map", name: overlay.name || "该区域", isBlank: false };
+    }
+
+    var children = locations.filter(function (l) {
+      return l && curId && l.parent === curId && hasMap(l);
+    });
+    if (children.length === 1) return { action: "enter", loc: children[0] };
+    if (children.length > 1) return { action: "choose", locs: children };
+    return { action: "no_map", name: (curLoc && curLoc.name) || "当前地图", isBlank: true };
+  }
+
   function defaultPinVisual(pin) {
     if (pin.kind === "pc") {
       return { bg: pin.dead ? "#4a4854" : "#1c5b43", border: pin.dead ? "#9a95a8" : "#6fe3b0", icon: pin.dead ? "💀" : (pin.icon || "🕵️") };
@@ -275,6 +337,8 @@
       getImgData: opts.getImgData || function () { return ""; },
       onSelectPin: opts.onSelectPin || function () {},
       onPinActivate: opts.onPinActivate || function () {},
+      onPinDblClick: opts.onPinDblClick || function () {},
+      onCanvasDblClick: opts.onCanvasDblClick || function () {},
       onMapMutate: opts.onMapMutate || function () {},
       onPing: opts.onPing || function () {}
     };
@@ -849,6 +913,40 @@
       zoomBy(factor, pt.x, pt.y);
     }
 
+    function hitOverlay(nx, ny) {
+      if (!state.map || !Array.isArray(state.map.overlays)) return null;
+      var ovs = state.map.overlays;
+      for (var i = ovs.length - 1; i >= 0; i--) {
+        var ov = ovs[i];
+        if (!ov || !ov.imgId) continue;
+        if (!ov.revealed && !state.isKp) continue;
+        if (nx >= ov.x && nx <= ov.x + ov.w && ny >= ov.y && ny <= ov.y + ov.h) return ov;
+      }
+      return null;
+    }
+
+    function triggerDrillAt(sx, sy) {
+      if (!state.map) return;
+      if (state.isKp && state.tool !== "select") return;
+      var hit = hitPin(sx, sy);
+      if (hit) {
+        state.onPinDblClick(hit);
+        return;
+      }
+      var nm = screenToNorm(sx, sy);
+      if (nm.inBounds) {
+        var nx = clamp01(nm.x), ny = clamp01(nm.y);
+        state.onCanvasDblClick(nx, ny, hitOverlay(nx, ny));
+      }
+    }
+
+    function onDblClick(ev) {
+      if (!state.map) return;
+      if (ev.button === 2) return;
+      var pt = pointerPos(ev);
+      triggerDrillAt(pt.x, pt.y);
+    }
+
     function onContextMenu(ev) {
       if (!state.isKp || !state.map) return;
       ev.preventDefault();
@@ -867,6 +965,7 @@
     }
 
     var pinch = null;
+    var lastTouchTap = { ts: 0, x: 0, y: 0 };
 
     function touchPair(ev) {
       var rect = canvas.getBoundingClientRect();
@@ -881,6 +980,7 @@
     }
 
     canvas.addEventListener("mousedown", onDown);
+    canvas.addEventListener("dblclick", onDblClick);
     root.addEventListener("mousemove", onMove);
     root.addEventListener("mouseup", onUp);
     canvas.addEventListener("wheel", onWheel, { passive: false });
@@ -890,12 +990,23 @@
       if (e.touches.length === 2) {
         if (e.cancelable) e.preventDefault();
         state.drag = null;
+        lastTouchTap.ts = 0;
         var p = touchPair(e);
         pinch = { dist: p.dist, cx: p.cx, cy: p.cy, scale: state.scale, tx: state.tx, ty: state.ty };
         return;
       }
       if (e.touches.length === 1) {
         pinch = null;
+        var pt = pointerPos(e);
+        var now = Date.now();
+        if (now - lastTouchTap.ts < 360 && Math.hypot(pt.x - lastTouchTap.x, pt.y - lastTouchTap.y) < 28) {
+          lastTouchTap.ts = 0;
+          state.drag = null;
+          if (e.cancelable) e.preventDefault();
+          triggerDrillAt(pt.x, pt.y);
+          return;
+        }
+        lastTouchTap = { ts: now, x: pt.x, y: pt.y };
         onDown(e);
       }
     }, { passive: false });
@@ -959,6 +1070,7 @@
     redactMap: redactMap,
     mapSig: mapSig,
     togglePropState: togglePropState,
+    resolveDrillTarget: resolveDrillTarget,
     createBoard: createBoard
   };
 
