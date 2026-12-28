@@ -62,6 +62,23 @@
     return null;
   }
 
+  function normalizePinRefs(rawRefs) {
+    if (!Array.isArray(rawRefs) || !rawRefs.length) return [];
+    var out = [], seen = {};
+    for (var i = 0; i < rawRefs.length && out.length < 12; i++) {
+      var r = rawRefs[i];
+      if (!r || typeof r !== "object") continue;
+      var t = /^(c|l|n)$/.test(r.t) ? r.t : "";
+      var id = r.id ? String(r.id).slice(0, 64) : "";
+      if (!t || !id) continue;
+      var k = t + ":" + id;
+      if (seen[k]) continue;
+      seen[k] = 1;
+      out.push({ t: t, id: id });
+    }
+    return out;
+  }
+
   function normalizePin(p) {
     if (!p || typeof p !== "object" || !p.id) return null;
     var kind = /^(pc|npc|loc|clue|prop)$/.test(p.kind) ? p.kind : "prop";
@@ -76,7 +93,8 @@
       color: String(p.color || "").slice(0, 24),
       status: String(p.status || "").slice(0, 24),
       hidden: !!p.hidden,
-      kpNote: String(p.kpNote || "").slice(0, 300)
+      kpNote: String(p.kpNote || "").slice(0, 300),
+      refs: normalizePinRefs(p.refs)
     };
     if (p.secretGroup) out.secretGroup = String(p.secretGroup).slice(0, 60);
     return out;
@@ -165,6 +183,15 @@
           dto.dead = !!invInfo.dead;
         }
       }
+      if (Array.isArray(p.refs) && p.refs.length) {
+        dto.refs = p.refs.filter(function (r) {
+          if (!r || !r.id) return false;
+          if (r.t === "c") return !!pubClueMap[r.id];
+          if (r.t === "l") return !!pubLocMap[r.id];
+          if (r.t === "n") return !!pubNpcMap[r.id];
+          return false;
+        });
+      }
       outPins.push(dto);
     }
 
@@ -193,7 +220,8 @@
     var pins = Array.isArray(raw.pins) ? raw.pins : [];
     var overlays = Array.isArray(raw.overlays) ? raw.overlays : [];
     var ps = pins.map(function (p) {
-      return [p.id, p.kind, p.refId || "", p.x, p.y, p.label || "", p.liveName || "", p.icon || "", p.status || "", p.color || "", p.hidden ? 1 : 0, p.dead ? 1 : 0].join(".");
+      var rs = Array.isArray(p.refs) ? p.refs.map(function (r) { return r.t + r.id; }).join(",") : "";
+      return [p.id, p.kind, p.refId || "", p.x, p.y, p.label || "", p.liveName || "", p.icon || "", p.status || "", p.color || "", p.hidden ? 1 : 0, p.dead ? 1 : 0, rs].join(".");
     }).join(";");
     var os = overlays.map(function (o) {
       return [o.id, o.imgId, o.revealed ? 1 : 0, o.x, o.y, o.w, o.h].join(".");

@@ -550,6 +550,11 @@ body.tab-map main { max-width: 1560px; }
 .map-pin-card-note { margin-top: 6px; padding: 4px 7px; border-radius: 6px;
   background: rgba(168, 118, 240, 0.14); border: 1px dashed rgba(186, 134, 255, 0.5);
   color: #e6d0ff; font-size: 11.5px; }
+.map-pin-card-refs { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.map-pin-ref-chip { display: inline-flex; align-items: center; gap: 3px; padding: 2px 7px; border-radius: 999px;
+  font-size: 11.5px; background: rgba(200, 162, 75, 0.14); border: 1px solid rgba(200, 162, 75, 0.45);
+  color: var(--gold2); cursor: pointer; text-decoration: none; }
+.map-pin-ref-chip:hover { background: rgba(200, 162, 75, 0.28); border-color: #ffe48f; }
 .map-pin-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px;
   margin-top: 7px; padding-top: 6px; border-top: 1px solid rgba(200, 162, 75, 0.22); flex-wrap: wrap; }
 .map-pin-card-hint { font-size: 11px; color: var(--muted); }

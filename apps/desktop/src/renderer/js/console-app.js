@@ -6973,6 +6973,21 @@ function renderMapPinPopover() {
 
   var bodyText = "";
   var extraBtns = "";
+  var collectedRefs = [];
+  var seenRefKey = {};
+  function addRefList(arr) {
+    (arr || []).forEach(function (r) {
+      if (!r || !r.t || !r.id) return;
+      var k = r.t + ":" + r.id;
+      if (seenRefKey[k]) return;
+      var info = refInfo(r, pProj);
+      if (!info || !info.ok) return;
+      seenRefKey[k] = 1;
+      collectedRefs.push({ t: r.t, id: r.id, kind: info.kind, label: info.label });
+    });
+  }
+
+  var jmpCtx = isKpSide() ? "scn" : "exp";
   if (pin.kind === "pc" && pin.refId) {
     var inv = findInv(pin.refId);
     if (inv) {
@@ -6981,21 +6996,26 @@ function renderMapPinPopover() {
         "体力 HP：" + ((inv.hp && inv.hp.cur) || 0) + "/" + dv.hpMax +
         " · 理智 SAN：" + ((inv.san && inv.san.cur) || 0) +
         (inv.status && inv.status.dead ? "\n状态：💀 已死亡" : "");
+      if (isPinned) {
+        extraBtns += '<button class="sm ghost" onclick="app.mapJumpInv(\'' + inv.id + '\')">🕵️ 跳转角色卡 ▸</button>';
+      }
     }
   } else if (pin.kind === "npc" && pin.refId) {
     var np = findIn(pProj.npcs || [], pin.refId);
     if (np) {
       bodyText = (np.role || "（暂无公开简介）");
+      addRefList(np.refs);
       if (isPinned) {
-        extraBtns += '<button class="sm ghost" onclick="app.jmp(\'' + (isKpSide() ? 'scn' : 'exp') + '\',\'n\',\'' + np.id + '\')">查看 NPC ▸</button>';
+        extraBtns += '<button class="sm ghost" onclick="app.jmp(\'' + jmpCtx + '\',\'n\',\'' + np.id + '\')">👤 跳转 NPC ▸</button>';
       }
     }
   } else if (pin.kind === "clue" && pin.refId) {
     var cl = findIn(pProj.clues || [], pin.refId);
     if (cl) {
       bodyText = cl.text || "（暂无正文）";
+      addRefList(cl.refs);
       if (isPinned) {
-        extraBtns += '<button class="sm ghost" onclick="app.jmp(\'' + (isKpSide() ? 'scn' : 'exp') + '\',\'c\',\'' + cl.id + '\')">查看线索 ▸</button>';
+        extraBtns += '<button class="sm ghost" onclick="app.jmp(\'' + jmpCtx + '\',\'c\',\'' + cl.id + '\')">🔎 跳转线索 ▸</button>';
       }
     }
   } else if (pin.kind === "loc" && pin.refId) {
@@ -7003,8 +7023,10 @@ function renderMapPinPopover() {
     if (lc) {
       var hasSub = !!(lc.map && lc.map.imgId);
       bodyText = (lc.desc || "（暂无公开描述）") + (hasSub ? "\n🗺 已有内部地图（双击可进入）" : "\n（暂未下发内部地图）");
-      if (isPinned && (hasSub || isKpSide())) {
-        extraBtns += '<button class="sm" onclick="app.mapDrillTo(\'' + lc.id + '\')">🗺 进入内部图 ▸</button>';
+      addRefList(lc.refs);
+      if (isPinned) {
+        if (hasSub || isKpSide()) extraBtns += '<button class="sm" onclick="app.mapDrillTo(\'' + lc.id + '\')">🗺 进内部图 ▸</button>';
+        extraBtns += '<button class="sm ghost" onclick="app.jmp(\'' + jmpCtx + '\',\'l\',\'' + lc.id + '\')">📍 跳转地点 ▸</button>';
       }
     }
   } else if (pin.kind === "prop") {
@@ -7015,7 +7037,19 @@ function renderMapPinPopover() {
     }
   }
 
+  // Merge custom jump references attached directly to this pin (strictly redacted on PL/OB)
+  addRefList(pin.refs);
+
   if (!isPinned && bodyText.length > 110) bodyText = bodyText.slice(0, 110) + "…";
+
+  var refsHtml = collectedRefs.length
+    ? '<div class="map-pin-card-refs"><span class="dim" style="font-size:11px">🔗 引用：</span>' +
+        collectedRefs.map(function (r) {
+          var lbl = r.kind + "：" + r.label;
+          return '<button type="button" class="map-pin-ref-chip" onclick="app.jmp(\'' + jmpCtx + '\',\'' + r.t + '\',\'' + r.id + '\')" title="点击跳转到' + esc(lbl) + '">' + esc(lbl) + ' ▸</button>';
+        }).join("") +
+      '</div>'
+    : '';
 
   var kpNoteHtml = (isKpSide() && pin.kpNote)
     ? '<div class="map-pin-card-note">🔒 KP 备注：' + esc(pin.kpNote) + '</div>'
@@ -7034,6 +7068,7 @@ function renderMapPinPopover() {
   card.innerHTML =
     '<div class="map-pin-card-head"><b>' + esc(title) + '</b>' + badges + '</div>' +
     (bodyText ? '<div class="map-pin-card-body">' + esc(bodyText) + '</div>' : '') +
+    refsHtml +
     kpNoteHtml +
     footHtml;
   card.style.display = "block";
@@ -7373,9 +7408,19 @@ function renderMapInspector() {
         detailHtml = '<div class="dim" style="margin-top:4px">' + esc(inv.occupation || "") + ' · HP ' + ((inv.hp && inv.hp.cur) || 0) + '/' + dv.hpMax + ' · SAN ' + ((inv.san && inv.san.cur) || 0) + (inv.status && inv.status.dead ? ' · 💀 已死亡' : '') + '</div>';
       }
     }
+    var pinCustomRefsHtml = (Array.isArray(sel.refs) && sel.refs.length)
+      ? '<div class="map-pin-card-refs" style="margin-top:8px"><span class="dim" style="font-size:12px">🔗 跳转引用：</span>' +
+          sel.refs.map(function (r) {
+            var ri = refInfo(r, pProj);
+            if (!ri || !ri.ok) return "";
+            var lbl = ri.kind + "：" + ri.label;
+            return '<button type="button" class="map-pin-ref-chip" onclick="app.jmp(\'exp\',\'' + r.t + '\',\'' + r.id + '\')">' + esc(lbl) + ' ▸</button>';
+          }).join("") +
+        '</div>'
+      : '';
     box.innerHTML = '<div class="row" style="align-items:center"><b>' + esc((sel.icon || "") + " " + (meta.text || sel.label || "标记")) + '</b>' +
       (sel.status ? '<span class="tag">' + esc(sel.status) + '</span>' : '') +
-      '<div class="spacer"></div><button class="sm ghost" onclick="app.mapFocusPin(null)">关闭详情</button></div>' + detailHtml;
+      '<div class="spacer"></div><button class="sm ghost" onclick="app.mapFocusPin(null)">关闭详情</button></div>' + detailHtml + pinCustomRefsHtml;
     bindImgs(box);
     return;
   }
@@ -7427,6 +7472,20 @@ function renderMapInspector() {
       return '<button type="button" class="sm' + (active ? '' : ' ghost') + '" style="padding:2px 6px;min-height:24px;font-size:13px" onclick="app.mapPinField(\'' + sel.id + '\',\'icon\',\'' + ic + '\')">' + ic + '</button>';
     }).join("") +
   '</div>';
+  var pinRefsList = Array.isArray(sel.refs) ? sel.refs : [];
+  var pinRefsHtml = '<div class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap;align-items:center">' +
+    '<span class="dim" style="font-size:12px">🔗 跳转引用（线索 / 地点 / NPC）：</span>' +
+    pinRefsList.map(function (r, idx) {
+      var ri = refInfo(r, state.scenario || {});
+      var lbl = (ri ? (ri.kind + "：" + ri.label) : (r.t + ":" + r.id));
+      return '<span class="refpair"><button type="button" class="map-pin-ref-chip" onclick="app.jmp(\'scn\',\'' + r.t + '\',\'' + r.id + '\')">' + esc(lbl) + ' ▸</button>' +
+        '<button type="button" class="sm ghost" style="padding:1px 6px;min-height:22px" title="移除引用" onclick="app.mapPinDelRef(\'' + sel.id + '\',' + idx + ')">×</button></span>';
+    }).join("") +
+    '<select style="width:auto;min-width:170px;min-height:28px;padding:2px 8px;font-size:12px" onchange="app.mapPinAddRef(\'' + sel.id + '\', this.value); this.value=\'\'">' +
+      pickOptHtml(pubPick(state.scenario || {}, curLoc ? curLoc.id : null), '<option value="">+ 挂接线索 / 地点 / NPC 引用…</option>') +
+    '</select>' +
+  '</div>';
+
   box.innerHTML =
     '<div class="row" style="align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px">' +
       '<b>编辑标记：' + esc(km.text || sel.label || "标记") + '</b>' +
@@ -7443,7 +7502,7 @@ function renderMapInspector() {
       '<div><label>状态徽章（如 上锁/已开/起火）</label><input value="' + esc(sel.status || "") + '" onchange="app.mapPinField(\'' + sel.id + '\',\'status\',this.value)"></div>' +
       '<div style="max-width:96px"><label>图标</label><input value="' + esc(sel.icon || "") + '" onchange="app.mapPinField(\'' + sel.id + '\',\'icon\',this.value)"></div>' +
       '<div style="flex:2"><label>🔒 KP 私有备注（绝不下发给玩家）</label><input value="' + esc(sel.kpNote || "") + '" placeholder="如：门后有陷阱，聆听困难可察觉" onchange="app.mapPinField(\'' + sel.id + '\',\'kpNote\',this.value)"></div>' +
-    '</div>' + iconPaletteHtml;
+    '</div>' + iconPaletteHtml + pinRefsHtml;
 }
 
 function renderMapView(resetFit) {
@@ -7764,6 +7823,37 @@ app.mapPinField = function (pinId, field, val) {
   var pin = (loc.map.pins || []).filter(function (p) { return p.id === pinId; })[0]; if (!pin) return;
   pin[field] = String(val || "").trim();
   save(); renderMapView(); publishNow();
+};
+app.mapPinAddRef = function (pinId, rawVal) {
+  if (!isKpSide() || !rawVal) return;
+  var parts = String(rawVal).split(":");
+  var t = parts[0], id = parts[1];
+  if (!/^(c|l|n)$/.test(t) || !id) return;
+  var loc = mapFindLoc(MAP_UI.locId); if (!loc || !loc.map) return;
+  var pin = (loc.map.pins || []).filter(function (p) { return p.id === pinId; })[0]; if (!pin) return;
+  pin.refs = Array.isArray(pin.refs) ? pin.refs : [];
+  if (!pin.refs.some(function (r) { return r && r.t === t && r.id === id; })) {
+    pin.refs.push({ t: t, id: id });
+  }
+  save(); renderMapView(); publishNow();
+  flashChip("🔗 已为图钉挂接跳转引用");
+};
+app.mapPinDelRef = function (pinId, idx) {
+  if (!isKpSide()) return;
+  var loc = mapFindLoc(MAP_UI.locId); if (!loc || !loc.map) return;
+  var pin = (loc.map.pins || []).filter(function (p) { return p.id === pinId; })[0]; if (!pin || !Array.isArray(pin.refs)) return;
+  pin.refs.splice(idx, 1);
+  save(); renderMapView(); publishNow();
+};
+app.mapJumpInv = function (invId) {
+  if (!invId) return;
+  if (typeof switchTab === "function") switchTab("chars");
+  var el = $("inv_" + invId) || document.querySelector('[data-inv="' + invId + '"]');
+  if (el) {
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    el.style.boxShadow = "0 0 0 2px var(--gold2)";
+    setTimeout(function () { el.style.boxShadow = ""; }, 1200);
+  }
 };
 app.mapToggleOverlay = function (ovId) {
   if (!isKpSide()) return;
@@ -8479,7 +8569,7 @@ document.addEventListener("click", function () { app.closeAllDd(); });
  "audioPlaySfx", "audioStop", "audioAddFiles", "audioPlayTrack",
  "mapCreateFirstLoc", "mapOpenStudio", "mapUploadBase", "mapUseExistingImg", "mapRemoveBase", "mapProjectCurrent",
  "mapToggleFog", "mapSetTool", "mapSetBrush", "mapFogUndo", "mapFogReset", "mapFogRevealAll",
- "mapQuickAdd", "mapAddProp", "mapPinField", "mapPinToggleHide", "mapPinToggleProp", "mapPinDelete", "mapToggleOverlay",
+ "mapQuickAdd", "mapAddProp", "mapPinField", "mapPinAddRef", "mapPinDelRef", "mapPinToggleHide", "mapPinToggleProp", "mapPinDelete", "mapToggleOverlay",
  "rebindOwner", "applyRebindOwner", "migrateCreate", "migrateClaim", "exportPlProfile", "importPlProfile",
  "cloudBindAndSave", "cloudLoad", "cloudUnbind"
 ].forEach(function (k) {
