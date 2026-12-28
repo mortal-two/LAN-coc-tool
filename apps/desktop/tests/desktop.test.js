@@ -383,3 +383,64 @@ test('embedded server enforces tokens, streams SSE, isolates private views/whisp
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('embedded server plugin host mounts valid LAN-coc-tool plugins and lists them on /plugins', async () => {
+  const port = await freePort();
+  const dir = fs.mkdtempSync(path.join(root, 'tests', 'plughost-'));
+  const plugDir = path.join(dir, 'demo-plug');
+  fs.mkdirSync(plugDir, { recursive: true });
+  fs.writeFileSync(path.join(plugDir, 'plugin.json'), JSON.stringify({
+    id: 'demo-plug',
+    name: '测试插件',
+    version: '0.1.0',
+    requiresHost: 'LAN-coc-tool',
+    entry: 'index.mjs'
+  }), 'utf8');
+  fs.writeFileSync(path.join(plugDir, 'index.mjs'), [
+    'export function mountPlugin(hostApi) {',
+    '  if (hostApi.hostId !== "LAN-coc-tool") throw new Error("bad host");',
+    '  hostApi.registerHttpHandler((req, res, { subPath }) => {',
+    '    res.writeHead(200, { "Content-Type": "application/json" });',
+    '    res.end(JSON.stringify({ ok: true, hostId: hostApi.hostId, subPath, rooms: hostApi.getHostRooms() }));',
+    '  });',
+    '}'
+  ].join('\n'), 'utf8');
+
+  const child = spawn(process.execPath, [path.join(root, 'src/server/server.js')], {
+    env: {
+      ...process.env,
+      PORT: String(port),
+      COC_MANAGED: '1',
+      COC_STORE: path.join(dir, 'rooms.json'),
+      COC_LOG: path.join(dir, 'server.log'),
+      COC_EXTRA_PLUGINS: plugDir,
+      COC_PLUGINS_DATA_DIR: path.join(dir, 'pdata')
+    },
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  try {
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('server start timeout')), 5000);
+      child.stdout.on('data', chunk => {
+        if (String(chunk).includes('同步服务器已启动')) { clearTimeout(timer); resolve(); }
+      });
+      child.on('exit', code => { clearTimeout(timer); reject(new Error('server exited ' + code)); });
+    });
+
+    const listRes = await fetch(`http://127.0.0.1:${port}/plugins`).then(r => r.json());
+    assert.equal(listRes.ok, true);
+    assert.equal(listRes.plugins.length, 1);
+    assert.equal(listRes.plugins[0].id, 'demo-plug');
+
+    const plugRes = await fetch(`http://127.0.0.1:${port}/plugins/demo-plug/ping`).then(r => r.json());
+    assert.equal(plugRes.ok, true);
+    assert.equal(plugRes.hostId, 'LAN-coc-tool');
+    assert.equal(plugRes.subPath, '/ping');
+
+    await request(port, '/shutdown', { force: true });
+    await new Promise(resolve => child.once('exit', resolve));
+  } finally {
+    if (child.exitCode === null) child.kill();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

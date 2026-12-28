@@ -5,6 +5,7 @@ const path = require('path');
 const os = require('os');
 const { spawn } = require('child_process');
 const { findUninstaller, uninstallArguments } = require('./uninstall');
+const { readManifest, discoverPluginDirs } = require('../server/plugin-host');
 
 const ROOT = __dirname;
 const RENDERER = path.join(ROOT, '..', 'renderer');
@@ -30,6 +31,44 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: t
 
 function dataDir() {
   return path.join(app.getPath('userData'), 'server');
+}
+
+function pluginsDir() {
+  return path.join(app.getPath('userData'), 'plugins');
+}
+
+function pluginsConfigFile() {
+  return path.join(app.getPath('userData'), 'plugins.json');
+}
+
+function pluginsDataDir() {
+  return path.join(app.getPath('userData'), 'plugins-data');
+}
+
+function readPluginsConfig() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(pluginsConfigFile(), 'utf8'));
+    return { paths: Array.isArray(raw && raw.paths) ? raw.paths.filter(p => typeof p === 'string') : [] };
+  } catch (_) {
+    return { paths: [] };
+  }
+}
+
+function savePluginsConfig(cfg) {
+  fs.mkdirSync(app.getPath('userData'), { recursive: true });
+  fs.writeFileSync(pluginsConfigFile(), JSON.stringify({ paths: cfg.paths || [] }, null, 2), 'utf8');
+}
+
+function listInstalledPlugins() {
+  const dirs = discoverPluginDirs({ pluginsDir: pluginsDir(), pluginsConfigFile: pluginsConfigFile() });
+  const out = [];
+  for (const d of dirs) {
+    try {
+      const m = readManifest(d);
+      if (m) out.push(m);
+    } catch (_) {}
+  }
+  return out;
 }
 
 function allowedModulesFile() {
@@ -135,11 +174,15 @@ async function startServer(customPort) {
       env: {
         ...process.env,
         PORT: String(serverPort),
+        COC_HOST_VERSION: app.getVersion(),
         COC_MANAGED: '1',
         COC_WEB_ROOT: RENDERER_UNPACKED,
         COC_STORE: path.join(dataDir(), 'coc_rooms.json'),
         COC_PROFILES: path.join(dataDir(), 'coc_profiles.json'),
-        COC_LOG: path.join(dataDir(), 'server.log')
+        COC_LOG: path.join(dataDir(), 'server.log'),
+        COC_PLUGINS_DIR: pluginsDir(),
+        COC_PLUGINS_CONFIG: pluginsConfigFile(),
+        COC_PLUGINS_DATA_DIR: pluginsDataDir()
       },
       stdio: 'pipe'
     });
@@ -379,6 +422,67 @@ function registerIpc() {
     const dir = mediaBucketDir(roleSeg, bucketSeg);
     try { await fs.promises.rm(dir, { recursive: true, force: true }); } catch (_) {}
     return { ok: true };
+  });
+
+  ipcMain.handle('desktop:plugins-list', () => ({
+    ok: true,
+    plugins: listInstalledPlugins()
+  }));
+
+  ipcMain.handle('desktop:plugins-add', async () => {
+    const res = await dialog.showOpenDialog(win, {
+      title: '选择跑团助手插件目录（需包含 plugin.json）',
+      properties: ['openDirectory']
+    });
+    if (res.canceled || !res.filePaths[0]) return { ok: false, cancelled: true };
+    const dir = path.resolve(res.filePaths[0]);
+    let manifest;
+    try {
+      manifest = readManifest(dir);
+    } catch (e) {
+      return { ok: false, error: '插件清单 plugin.json 解析失败：' + e.message };
+    }
+    if (!manifest) {
+      return { ok: false, error: '该目录不是有效的跑团助手插件（缺少 plugin.json 或 requiresHost 不是 LAN-coc-tool）' };
+    }
+    const cfg = readPluginsConfig();
+    if (!cfg.paths.includes(dir)) cfg.paths.push(dir);
+    savePluginsConfig(cfg);
+    if (server) {
+      await stopServer();
+      await startServer(serverPort);
+    }
+    return { ok: true, plugin: manifest, plugins: listInstalledPlugins() };
+  });
+
+  ipcMain.handle('desktop:plugins-remove', async (_event, pluginId) => {
+    const id = String(pluginId || '').trim();
+    const cfg = readPluginsConfig();
+    cfg.paths = cfg.paths.filter(p => {
+      try {
+        const m = readManifest(p);
+        return !m || m.id !== id;
+      } catch (_) { return true; }
+    });
+    savePluginsConfig(cfg);
+    if (server) {
+      await stopServer();
+      await startServer(serverPort);
+    }
+    return { ok: true, plugins: listInstalledPlugins() };
+  });
+
+  ipcMain.handle('desktop:plugins-open', async (_event, pluginId) => {
+    const id = String(pluginId || '').trim();
+    const found = listInstalledPlugins().find(p => p.id === id);
+    if (!found) return { ok: false, error: '未找到已安装的插件：' + id };
+    if (!server) {
+      const started = await startServer(serverPort);
+      if (!started.ok) return { ok: false, error: started.error || '宿主同步服务器未能启动' };
+    }
+    const url = `http://127.0.0.1:${serverPort}${found.mountPath}/`;
+    await shell.openExternal(url);
+    return { ok: true, url };
   });
 
   ipcMain.handle('desktop:open-help', async () => {

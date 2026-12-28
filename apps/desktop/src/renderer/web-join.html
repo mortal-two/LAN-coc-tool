@@ -109,6 +109,11 @@ details summary{cursor:pointer;color:var(--gold2);font-size:14px;font-weight:600
       </div>
     </details>
   </section>
+
+  <section class="card" id="pluginsCard" style="display:none">
+    <div style="font-size:14px;font-weight:600;color:var(--gold2);margin-bottom:8px">🧩 KP 已开启的扩展插件</div>
+    <div id="pluginsEntries" style="display:flex;flex-direction:column;gap:8px"></div>
+  </section>
 </main>
 <script>
 (function () {
@@ -250,7 +255,28 @@ details summary{cursor:pointer;color:var(--gold2);font-size:14px;font-weight:600
     location.href = "/console.html?role=" + encodeURIComponent(role) + (room ? ("&room=" + encodeURIComponent(room)) : "");
   };
 
+  function loadPlugins() {
+    fetch("/plugins").then(function (r) { return r.json(); }).then(function (d) {
+      var list = (d && d.plugins) || [];
+      var card = document.getElementById("pluginsCard");
+      var box = document.getElementById("pluginsEntries");
+      if (!list.length || !card || !box) return;
+      card.style.display = "";
+      box.innerHTML = "";
+      list.forEach(function (p) {
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "role-btn";
+        btn.style.width = "100%";
+        btn.innerHTML = "<b>" + String(p.name || p.id).replace(/</g, "&lt;") + " →</b><span>" + String(p.description || "").replace(/</g, "&lt;") + "</span>";
+        btn.onclick = function () { location.href = p.url || (p.mountPath + "/"); };
+        box.appendChild(btn);
+      });
+    }).catch(function () {});
+  }
+
   loadRooms();
+  loadPlugins();
 })();
 </script>
 </body>

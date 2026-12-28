@@ -13,6 +13,7 @@
   <a href="#lan-guide"><b>📡 局域网与手机进房</b></a> ·
   <a href="#features"><b>📋 完整功能清单</b></a> ·
   <a href="#faq"><b>❓ 常见问题 FAQ</b></a> ·
+  <a href="#plugins"><b>🧩 插件系统与扩展</b></a> ·
   <a href="https://github.com/mortal-two/COC-MAP"><b>🎨 配套 COC-MAP</b></a>
 </p>
 
@@ -29,6 +30,7 @@
   - [1. 三端身份与隔离](#feat-roles) · [2. 掷骰与 7e 规则](#feat-dice) · [3. 调查员卡与成长](#feat-chars) · [4. 理智与疯狂](#feat-san) · [5. 战斗先攻](#feat-combat)
   - [6. 剧本与密语](#feat-scenario) · [7. 大地图与制图工坊](#feat-map) · [8. 时钟/原文/笔记](#feat-tools) · [9. 音效/BGM](#feat-audio) · [10. 联机/云备份/战报](#feat-sync)
 - [🎨 配套地图扩展 · COC-MAP](#coc-map)
+- [🧩 插件系统与 AI 主持扩展 · COC-FORGE](#plugins)
 - [💾 数据存放、隐私边界与使用限制](#data-privacy)
 - [🛠 项目结构、二次开发与许可证](#dev)
 
@@ -237,6 +239,28 @@ KP 在「日志 · 存档」页顶栏直接点击 **「导出 HTML 战报」**�
 
 ---
 
+<a id="plugins"></a>
+## 🧩 通用插件系统与 AI 主持扩展（COC-FORGE）
+
+跑团助手内置了零依赖的 **通用插件宿主（`plugin-host.js`）**，支持直接加载声明了 `"requiresHost": "LAN-coc-tool"` 的外部扩展插件，并与宿主共享同一套局域网环境、端口与数据目录：
+
+### 如何在跑团助手中加载插件
+1. 在桌面端启动页底部点击 **「🧩 插件管理」** → 点击 **「+ 加载本地插件目录」**，选择包含 `plugin.json` 的插件文件夹；
+2. 点击插件右侧的 **「打开插件 →」**，跑团助手会自动通过内置 `7788` 同步服务器将其挂载到 `http://IP:7788/plugins/<插件ID>/`；
+3. **零额外端口 & 手机直连**：插件直接复用跑团助手的 `7788` 端口与 Radmin/局域网地址；队友用手机或电脑浏览器打开 `http://KP_IP:7788` 的快捷进房页时，也会自动看到 KP 当前已开启的扩展插件入口。
+
+### 配套 AI 主持与桌游造物台插件 · `COC-FORGE`
+- **严格依赖宿主**：`COC-FORGE` 是本工具的专属插件（不可独立运行），挂载后直接读取跑团助手当前已开播房间，支持**一键同步在场调查员卡与公开线索**进入桌面。
+- **双入口模式 + 局中房主热交接**：
+  - **🎭 真人主持桌（可选点名 AI 副驾）**：人类 KP 掌管全局视角；AI 副驾默认关闭、绝不自动弹窗、不越权替 KP 判规则，点名时提供 `🔍 搜团本`、`✨ 写一段`、`🃏 造张卡` 三个极简辅助入口，全部经 KP 审核修改后放行；
+  - **🤖 全自动 AI DM 局（防剧透纯玩家）**：全员（含房主）严格保持纯玩家视角，房主保留无剧透运维（递暗条 / 一键撤销 / 推进回合），并可在局中随时**热交接**切换「真人主持 ↔ 全自动 AI DM」。
+- **KP Agent 主从编排 + 独立知识库与记忆库**：由 KP Agent 按需创建与调度隔离上下文的 **AI 队友 / 关键 NPC 子 Agent**；每个 Agent 拥有独立的静态知识库（离线中文/英文检索，隔离导演机密）与独立动态记忆库（在场过滤，随桌面「撤销」同步回滚）。
+- **极简模型接入**：一键选择 DeepSeek / Gemini / OpenAI / 通义千问 / 本地 Ollama / 自定义并测通；未填 API Key 时自带离线演示模式可直接体验全流程。
+
+<p align="right"><a href="#toc">↑ 返回目录</a></p>
+
+---
+
 <a id="data-privacy"></a>
 ## 💾 数据存放、隐私边界与使用限制
 
@@ -244,7 +268,7 @@ KP 在「日志 · 存档」页顶栏直接点击 **「导出 HTML 战报」**�
 1. 桌面版用户数据位于：
    - **Windows**：`%APPDATA%\跑团助手\`（可在启动页点击 **「打开数据目录」** 直达）
    - **macOS**：`~/Library/Application Support/跑团助手/`
-2. 团本核心 JSON 状态与快照保存在应用内 `localStorage`；桌面版的**团本图片与笔记贴图落盘在 `media/` 目录**（浏览器端采用 IndexedDB 扩容缓存），已授权团本原文路径清单保存在 `allowed-modules.json`；KP 服务器房间数据保存在 `server/coc_rooms.json`，玩家云端防丢备份保存在 `server/coc_profiles.json`（个人口令仅存加盐哈希），日志为 `server/server.log`。
+2. 团本核心 JSON 状态与快照保存在应用内 `localStorage`；桌面版的**团本图片与笔记贴图落盘在 `media/` 目录**（浏览器端采用 IndexedDB 扩容缓存），已授权团本原文路径清单保存在 `allowed-modules.json`，已注册插件目录列表保存在 `plugins.json`、插件专属数据存放在 `plugins-data/`；KP 服务器房间数据保存在 `server/coc_rooms.json`，玩家云端防丢备份保存在 `server/coc_profiles.json`（个人口令仅存加盐哈希），日志为 `server/server.log`。
 3. 音频流与图片中转事件仅保存在服务器内存中，不写入 `coc_rooms.json`。
 4. 模组原文只记录本地文件路径，正文不写入团本存档、联机快照或导出文件。
 5. 重要团本建议定期使用「导出当前团本」做异地备份。
@@ -271,7 +295,7 @@ KP 在「日志 · 存档」页顶栏直接点击 **「导出 HTML 战报」**�
 │   ├── resources/                     # Windows 图标（ICO）与随包说明
 │   ├── src/main/                      # Electron 主进程、IPC、媒体落盘、服务托管
 │   ├── src/preload/                   # 受限 contextBridge 预加载桥
-│   ├── src/server/server.js           # 零依赖同步服务器（SSE / Token / 音频流 / 云存档 / 本机制图工坊与 Web 托管）
+│   ├── src/server/                    # 零依赖同步服务器（server.js）与通用插件宿主（plugin-host.js）
 │   ├── src/renderer/
 │   │   ├── launcher.html / .js        # 桌面启动页
 │   │   ├── web-join.html              # 手机/平板浏览器免安装快捷进房页

@@ -9,12 +9,18 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { createPluginHost } = require('./plugin-host');
 
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 7788;
+const HOST_VERSION = process.env.COC_HOST_VERSION || '1.2.0';
 const STORE_FILE = process.env.COC_STORE || path.join(__dirname, 'coc_rooms.json');
 const PROFILES_FILE = process.env.COC_PROFILES || path.join(path.dirname(STORE_FILE), 'coc_profiles.json');
 const LOG_FILE = process.env.COC_LOG || path.join(__dirname, 'server.log');
 const WEB_ROOT = process.env.COC_WEB_ROOT || path.join(__dirname, '..', 'renderer');
+const PLUGINS_DIR = process.env.COC_PLUGINS_DIR || '';
+const PLUGINS_CONFIG = process.env.COC_PLUGINS_CONFIG || '';
+const PLUGINS_DATA_DIR = process.env.COC_PLUGINS_DATA_DIR || path.join(path.dirname(STORE_FILE), 'plugins-data');
+const EXTRA_PLUGINS = (process.env.COC_EXTRA_PLUGINS || '').split(path.delimiter).filter(Boolean);
 const MANAGED = process.env.COC_MANAGED === '1';
 const MAX_EVENTS = 2000;
 const IMG_EVENTS = 40;
@@ -341,6 +347,7 @@ const server = http.createServer(function (req, res) {
   const u = new URL(req.url, 'http://localhost');
 
   if (req.method === 'OPTIONS') return send(res, 200, { ok: true });
+  if (pluginHost && pluginHost.handleHttp(req, res, u)) return;
 
   if (u.pathname === '/rooms') {
     const list = Object.keys(db.rooms).map(function (n) {
@@ -760,6 +767,29 @@ const server = http.createServer(function (req, res) {
   send(res, 404, { ok: false, error: 'not found' });
 });
 
+const pluginHost = createPluginHost({
+  httpServer: server,
+  getPort: () => {
+    const a = server.address();
+    return (a && typeof a === 'object' && a.port) ? a.port : PORT;
+  },
+  hostVersion: HOST_VERSION,
+  pluginsDir: PLUGINS_DIR,
+  pluginsConfigFile: PLUGINS_CONFIG,
+  pluginsDataDir: PLUGINS_DATA_DIR,
+  extraDirs: EXTRA_PLUGINS,
+  getHostRooms: () => Object.keys(db.rooms).map(n => ({
+    room: n,
+    players: Object.keys(db.rooms[n].roster || {}).length,
+    hasPassword: !!db.rooms[n].password
+  })),
+  getHostRoomSnapshot: roomName => {
+    const r = db.rooms[roomName];
+    return r ? r.snapshot : null;
+  },
+  log
+});
+
 if (require.main === module) {
   server.on('error', function (err) {
     if (err.code === 'EADDRINUSE') log('启动失败：端口 ' + PORT + ' 已被其他程序占用。可在桌面端「联机」页换一个端口重启，或关闭占用端口的程序。');
@@ -768,14 +798,17 @@ if (require.main === module) {
     process.exit(1);
   });
   ['SIGINT', 'SIGTERM'].forEach(function (sig) {
-    process.on(sig, function () { log('收到 ' + sig + '，正在停服…'); flush(); process.exit(0); });
+    process.on(sig, function () { log('收到 ' + sig + '，正在停服…'); pluginHost.disposeAll().catch(() => {}); flush(); process.exit(0); });
   });
-  server.listen(PORT, '0.0.0.0', function () {
-    log('同步服务器已启动，端口 ' + PORT + (MANAGED ? '（桌面托管）' : '') + '；存档=' + STORE_FILE);
+  pluginHost.loadAll().catch(err => log('[plugin-host] 加载异常：' + err.message)).finally(function () {
+    server.listen(PORT, '0.0.0.0', function () {
+      log('同步服务器已启动，端口 ' + PORT + (MANAGED ? '（桌面托管）' : '') + '；存档=' + STORE_FILE);
+    });
   });
   process.on('message', function (message) {
     if (message && message.type === 'shutdown') {
       log('桌面应用退出，正在停服…');
+      pluginHost.disposeAll().catch(() => {});
       flush();
       process.exit(0);
     }
