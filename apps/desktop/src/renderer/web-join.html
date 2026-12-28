@@ -257,7 +257,9 @@ details summary{cursor:pointer;color:var(--gold2);font-size:14px;font-weight:600
 
   function loadPlugins() {
     fetch("/plugins").then(function (r) { return r.json(); }).then(function (d) {
-      var list = (d && d.plugins) || [];
+      var list = ((d && d.plugins) || []).filter(function (p) {
+        return !Array.isArray(p.roles) || p.roles.indexOf("pl") >= 0 || p.roles.indexOf("ob") >= 0;
+      });
       var card = document.getElementById("pluginsCard");
       var box = document.getElementById("pluginsEntries");
       if (!list.length || !card || !box) return;
