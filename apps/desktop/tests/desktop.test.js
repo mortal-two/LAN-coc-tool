@@ -607,15 +607,22 @@ test('embedded server enforces tokens, streams SSE, isolates private views/whisp
     assert.equal(pushEv.payload.replacePins, true);
     assert.equal(plSeesPush.json.events.some(e => e.type === 'map_push'), false);
 
-    // Whisper chat event filtered per recipient
+    // Whisper chat & targeted whisper audio events filtered per recipient
     await request(port, '/event', {
       room: '测试团', from: 'kp1', to: 'pl1', token: created.json.token, type: 'chat',
       payload: { id: 'w1', from: 'kp1', to: 'pl1', text: '私聊内容' }
     });
+    await request(port, '/event', {
+      room: '测试团', from: 'kp1', to: 'pl1', token: created.json.token, type: 'audio',
+      payload: { act: 'builtin', id: 'whisper', auto: true }
+    });
     const chatPl1 = await request(port, `/poll?room=${encodeURIComponent('测试团')}&since=${snap.json.seq}&token=${pl1Join.json.token}&id=pl1&role=pl`);
     const chatPl2 = await request(port, `/poll?room=${encodeURIComponent('测试团')}&since=${snap.json.seq}&token=${pl2Join.json.token}&id=pl2&role=pl`);
-    assert.equal(chatPl1.json.events.length, 1);
+    const chatOb = await request(port, `/poll?room=${encodeURIComponent('测试团')}&since=${snap.json.seq}&token=${obJoin.json.token}&id=ob1&role=ob`);
+    assert.equal(chatPl1.json.events.length, 2);
+    assert.equal(chatPl1.json.events.some(e => e.type === 'audio' && e.payload.id === 'whisper'), true);
     assert.equal(chatPl2.json.events.length, 0);
+    assert.equal(chatOb.json.events.length, 0);
 
     // Device migration code (create -> claim normalized -> invalid code rejected)
     const sampleBundle = {
@@ -743,4 +750,49 @@ test('embedded server plugin host mounts valid LAN-coc-tool plugins and lists th
     if (child.exitCode === null) child.kill();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('soundboard manages optional auto-SFX rules, PL log classification, and 1-to-1 per-track loop flags', () => {
+  const audio = require(path.join(root, 'src', 'renderer', 'js', 'soundboard.js'));
+
+  const def = audio.normalizeAutoSfx(null);
+  assert.equal(def.enabled, false);
+  assert.equal(def.rules.dice, true);
+  assert.equal(def.rules.san, true);
+  assert.equal(def.rules.heartbeat, true);
+  assert.equal(def.rules.thunder, true);
+  assert.equal(def.rules.whisper, true);
+  assert.equal(def.rules.bell, true);
+
+  const custom = audio.normalizeAutoSfx({ enabled: true, rules: { dice: false, bell: false } });
+  assert.equal(custom.enabled, true);
+  assert.equal(custom.rules.dice, false);
+  assert.equal(custom.rules.bell, false);
+  assert.equal(custom.rules.thunder, true);
+
+  // PL log classification for KP auto-SFX (never triggers on dark/private rolls)
+  assert.equal(audio.resolveAutoSfxForLog({ kind: 'dice', text: '侦查 掷 45/60 成功' }), 'dice');
+  assert.equal(audio.resolveAutoSfxForLog({ kind: 'dice', text: '侦查 掷 99/60 大失败' }), 'thunder');
+  assert.equal(audio.resolveAutoSfxForLog({ kind: 'dice', text: '🔒 [暗骰] 掷 1d100 = 99 大失败', priv: 1 }), null);
+  assert.equal(audio.resolveAutoSfxForLog({ kind: 'dice', text: '🔒 [暗骰] 掷 1d100 = 50', to: '__kp' }), null);
+  assert.equal(audio.resolveAutoSfxForLog({ kind: 'san', text: '艾伦 SAN 检定 80/60 → 失败，扣 6，SAN 60 → 54' }), 'san');
+  assert.equal(audio.resolveAutoSfxForLog({ kind: 'san', text: '艾伦 SAN 检定 20/60 → 成功，扣 1，SAN 60 → 59' }), null);
+  assert.equal(audio.resolveAutoSfxForLog({ kind: 'san', text: '艾伦 即时疯狂 [1d10=3] 恐惧症' }), 'san');
+  assert.equal(audio.resolveAutoSfxForLog({ kind: 'note', text: '普通对话' }), null);
+
+  // 1-to-1 per-track loop toggle: toggling track A never alters track B
+  audio.tracks = [
+    { id: 't1', name: '雨夜爵士.mp3', loop: false },
+    { id: 't2', name: '警报声.wav', loop: false }
+  ];
+  audio.setTrackLoop('t1', true);
+  assert.equal(audio.tracks[0].loop, true);
+  assert.equal(audio.tracks[1].loop, false);
+  audio.setTrackLoop('t2', true);
+  audio.setTrackLoop('t1', false);
+  assert.equal(audio.tracks[0].loop, false);
+  assert.equal(audio.tracks[1].loop, true);
+  audio.removeTrack('t1');
+  assert.deepEqual(audio.tracks.map(t => t.id), ['t2']);
+  audio.tracks = [];
 });

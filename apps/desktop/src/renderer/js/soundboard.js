@@ -29,6 +29,42 @@
     { id: "drone_rain", label: "🌧 深夜雨声（循环）", kind: "ambient" }
   ];
 
+  var AUTO_SFX_RULES = [
+    { key: "dice", sfx: "dice", label: "🎲 掷骰 / 检定 / 伤害", desc: "公开检定、对抗、伤害与玩家骰点（KP 暗骰不外放）" },
+    { key: "san", sfx: "san", label: "🧠 掉 SAN(≥5) / 疯狂", desc: "单次掉 SAN≥5、理智归 0、疯狂症状或标记疯狂" },
+    { key: "heartbeat", sfx: "heartbeat", label: "💓 开战 / 广播 / 重伤", desc: "战斗开始、检定/群体 SC 广播或调查员遭受重伤" },
+    { key: "thunder", sfx: "thunder", label: "⚡ 大失败 / 调查员死亡", desc: "公开检定掷出大失败，或标记调查员死亡" },
+    { key: "whisper", sfx: "whisper", label: "👁 密语 / 定向机密线索", desc: "发密语或定向私密线索（仅 KP 与该收件玩家可听见）" },
+    { key: "bell", sfx: "bell", label: "🔔 公开线索·地点·NPC / 聚光灯", desc: "公开条目、触发公开公式或发送地图聚光灯指点" }
+  ];
+
+  function normalizeAutoSfx(raw) {
+    var src = raw && typeof raw === "object" ? raw : {};
+    var srcRules = src.rules && typeof src.rules === "object" ? src.rules : {};
+    var rules = {};
+    AUTO_SFX_RULES.forEach(function (r) {
+      rules[r.key] = srcRules[r.key] === undefined ? true : !!srcRules[r.key];
+    });
+    return { enabled: !!src.enabled, rules: rules };
+  }
+
+  function resolveAutoSfxForLog(entry) {
+    if (!entry || typeof entry !== "object") return null;
+    if (entry.priv || entry.to === "__kp") return null;
+    var text = String(entry.text || "");
+    if (entry.kind === "san") {
+      if (/疯狂|归\s*0/.test(text)) return "san";
+      var m = text.match(/扣\s*(\d+)/);
+      if (m && parseInt(m[1], 10) >= 5) return "san";
+      return null;
+    }
+    if (entry.kind === "dice") {
+      if (/大失败/.test(text)) return "thunder";
+      return "dice";
+    }
+    return null;
+  }
+
   function ensureCtx() {
     var AC = root.AudioContext || root.webkitAudioContext;
     if (!AC) return null;
@@ -204,7 +240,7 @@
   function playUrl(id, name, url, loop) {
     stopBgm();
     var a = new Audio(url);
-    a.loop = loop !== false;
+    a.loop = !!loop;
     a.volume = muted ? 0 : bgmVol;
     bgmAudio = a;
     currentBgm = { id: id, name: name || "自定义音轨", playing: true, loop: a.loop };
@@ -213,6 +249,41 @@
     };
     a.play().catch(function () {});
     notify();
+  }
+
+  function setTrackLoop(id, loop) {
+    var next = !!loop;
+    var found = null;
+    for (var i = 0; i < tracks.length; i++) {
+      if (tracks[i] && tracks[i].id === id) {
+        tracks[i].loop = next;
+        found = tracks[i];
+        break;
+      }
+    }
+    if (currentBgm.playing && currentBgm.id === id) {
+      currentBgm.loop = next;
+      if (bgmAudio) bgmAudio.loop = next;
+    }
+    notify();
+    return found;
+  }
+
+  function setCurrentLoop(id, loop) {
+    if (!currentBgm.playing || (id && currentBgm.id !== id)) return false;
+    var next = !!loop;
+    currentBgm.loop = next;
+    if (bgmAudio) bgmAudio.loop = next;
+    notify();
+    return true;
+  }
+
+  function removeTrack(id) {
+    var wasPlaying = currentBgm.playing && currentBgm.id === id;
+    tracks = tracks.filter(function (t) { return !t || t.id !== id; });
+    if (wasPlaying) stopBgm();
+    else notify();
+    return wasPlaying;
   }
 
   function setMute(m) {
@@ -238,6 +309,9 @@
 
   var api = {
     BUILTIN_SFX: BUILTIN_SFX,
+    AUTO_SFX_RULES: AUTO_SFX_RULES,
+    normalizeAutoSfx: normalizeAutoSfx,
+    resolveAutoSfxForLog: resolveAutoSfxForLog,
     get tracks() { return tracks; },
     set tracks(v) { tracks = v || []; notify(); },
     get currentBgm() { return currentBgm; },
@@ -247,6 +321,9 @@
     playBuiltin: playBuiltin,
     playUrl: playUrl,
     stopBgm: stopBgm,
+    setTrackLoop: setTrackLoop,
+    setCurrentLoop: setCurrentLoop,
+    removeTrack: removeTrack,
     setMute: setMute,
     setVolume: setVolume
   };

@@ -633,7 +633,7 @@ function rollCheck(o) {
       flashChip("已为「" + o.skillKey + "」打上成长勾 ✓" + (j.rank < 2 ? "（失败成长村规）" : ""));
     }
   }
-  if (window.COC_AUDIO && !window.COC_AUDIO.muted) window.COC_AUDIO.playBuiltin("dice");
+  if (!o.priv) triggerAutoSfx(j.level === "fumble" ? "thunder" : "dice");
   /* 还没公开的 NPC：记录里只留「未知NPC」，真名不进日志正文、不进导出，玩家也就猜不到是谁在掷 */
   if (o.npc && !npcIsPublic(o.npc)) flashChip("「" + npcPlain(o.npc) + "」还没公开：这条记录与导出日志里都只写「未知NPC」", true);
   var sanCtx = null;
@@ -651,7 +651,7 @@ function rollCheck(o) {
     if (o.inv.san.cur <= 0) logShow(invLabel(o.inv) + " 理智归 0，陷入永久疯狂！");
     else if (sDeduct >= 5) logShow(invLabel(o.inv) + " 单次掉 SAN " + sDeduct + "（≥5），触发临时疯狂判定！可在「SAN·状态」点疯狂助手掷症状。");
     if (daily.indef && o.inv.san.cur > 0) logShow(invLabel(o.inv) + " 单日累计掉 SAN " + daily.dayLoss + "（≥ 今日初始 1/5 即 " + daily.threshold + "），触发不定性疯狂！");
-    if (window.COC_AUDIO && !window.COC_AUDIO.muted && sDeduct >= 5) window.COC_AUDIO.playBuiltin("san");
+    if (o.inv.san.cur <= 0 || sDeduct >= 5 || daily.indef) triggerAutoSfx("san");
     sanCtx = { before: sBefore, after: o.inv.san.cur, deduct: sDeduct, pass: sPass, succ: sLoss.succ, fail: sLoss.fail, succExpr: sSuccExpr, failExpr: sFailExpr, succDetail: sLoss.succDetail, failDetail: sLoss.failDetail };
     renderSanPanel(); renderChars(); fillSkillSelect();
   }
@@ -849,6 +849,7 @@ app.rollDmg = function(expr,name,dbMode){
   $("cxResult").textContent = res.total;
   $("cxExpr").value = expr; $("cxBreak").textContent = res.detail + dbAdd;
   logAdd("dice", (inv?invLabel(inv):"—") + " 对 " + esc(tgt.name) + " 造成 " + esc(name) + " 伤害：" + expr + dbAdd + " = " + res.total);
+  triggerAutoSfx("dice");
   var canEdit = (MODE === "kp") || !state.running || !!(tgt.inv && tgt.inv.owner === NET.id);
   function finish(){ if(sel) sel.value = ""; save(); renderPool(); renderCombat(); renderDmgTargets(true); publishNow(); }
   /* 打的是先攻表里的人：不再弹窗确认，掷完直接从他的血条上扣（护甲先减），调查员的血仍写回卡上 */
@@ -864,7 +865,7 @@ app.rollDmg = function(expr,name,dbMode){
     var hpBefore = tgt.inv.hp.cur;
     var mw = derived(tgt.inv).majorWound;
     tgt.inv.hp.cur = clamp(hpBefore - res.total, 0, 999);
-    if(res.total >= mw && tgt.inv.hp.cur > 0){ tgt.inv.status.seriousWound = true; logShow(esc(tgt.name)+" 遭受重伤（单次伤害 " + res.total + " ≥ 体力上限一半 " + mw + "）"); }
+    if(res.total >= mw && tgt.inv.hp.cur > 0){ tgt.inv.status.seriousWound = true; logShow(esc(tgt.name)+" 遭受重伤（单次伤害 " + res.total + " ≥ 体力上限一半 " + mw + "）"); triggerAutoSfx("heartbeat"); }
     logAdd("dice", esc(tgt.name) + " HP " + hpBefore + " → " + tgt.inv.hp.cur + "（−" + res.total + "）");
     renderSanPanel(); renderChars();
     finish();
@@ -909,7 +910,8 @@ app.rollSan = function(){
   if(daily.indef && inv.san.cur > 0){
     logShow(invLabel(inv)+" 单日累计掉 SAN "+daily.dayLoss+"（≥ 今日初始 1/5 即 "+daily.threshold+"），触发不定性疯狂！");
   }
-  if(window.COC_AUDIO && !window.COC_AUDIO.muted && deduct >= 5) window.COC_AUDIO.playBuiltin("san");
+  if(inv.san.cur <= 0 || deduct >= 5 || daily.indef) triggerAutoSfx("san");
+  else triggerAutoSfx(j.level === "fumble" ? "thunder" : "dice");
   save(); renderSanPanel(); fillInvestigatorSelects(); fillSkillSelect(); renderPool(); publishNow();
 };
 app.manualSan = function(){
@@ -930,6 +932,7 @@ app.manualSan = function(){
       var daily = trackDailySanLoss(inv, dloss, before);
       if(dloss >= 5) logShow(invLabel(inv)+" 单次掉 SAN "+dloss+"（≥5），触发临时疯狂判定！");
       if(daily.indef && inv.san.cur > 0) logShow(invLabel(inv)+" 单日累计掉 SAN "+daily.dayLoss+"（≥ "+daily.threshold+"），触发不定性疯狂！");
+      if(dloss >= 5 || inv.san.cur <= 0 || daily.indef) triggerAutoSfx("san");
     }
     save(); renderSanPanel(); renderPool(); fillSkillSelect(); publishNow();
   });
@@ -1484,9 +1487,14 @@ app.setStatus = function(key,val){
   if(key === "dead"){ if(!kpOnly("标记调查员死亡")) { renderSanPanel(); return; } }
   else if(!curEditable(inv)){ flashChip(curLockTip(), true); renderSanPanel(); return; }
   inv.status[key]=val;
-  if(key === "dead")
+  if(key === "dead") {
     logAdd("op", esc(inv.name) + (val ? " 死亡（之后的记录里名字都带「（已死亡）」）" : " 复活（名字后面的「（已死亡）」取消）"));
-  else logAdd("op", invLabel(inv)+" "+(STATUS_NAME[key]||key)+" "+(val?"标记为「是」":"取消标记"));
+    if (val) triggerAutoSfx("thunder");
+  } else {
+    logAdd("op", invLabel(inv)+" "+(STATUS_NAME[key]||key)+" "+(val?"标记为「是」":"取消标记"));
+    if (val && (key === "tempInsane" || key === "indInsane")) triggerAutoSfx("san");
+    if (val && key === "seriousWound") triggerAutoSfx("heartbeat");
+  }
   save(); renderSanPanel(); renderChars(); renderPool(); fillInvestigatorSelects(); renderDmgTargets(true); publishNow();
 };
 app.setMeta = function(field, val){
@@ -2045,6 +2053,7 @@ function revealLocCore(id, opts) {
   var withTxt = "";
   if (who.length) withTxt = " · 这里出现了：" + who.map(function (n) { return "「" + esc(n.name || "无名 NPC") + npcHtag(n) + "」"; }).join("、");
   logShow("展示了你们可以前往的地点：" + esc(l.name || "（无名）") + imgNote(l) + withTxt);
+  triggerAutoSfx("bell");
   if (!opts.silent) { save(); renderLocations(); renderPool(); publishNow(); }
   return true;
 }
@@ -2056,6 +2065,7 @@ function revealClueCore(id, opts) {
   c.visibleTo = [];
   c.pubAt = Date.now();
   logShow("展示了线索《" + esc(c.title || "（无名）") + "》" + imgNote(c));
+  triggerAutoSfx("bell");
   if (!opts.silent) { save(); renderClues(); renderPool(); publishNow(); }
   return true;
 }
@@ -2071,6 +2081,7 @@ function publishNpcAtCore(nid, lid, opts) {
   if (!a.visible) {
     a.visible = true;
     logShow(npcSeenNote(n, true, [l.name]));
+    triggerAutoSfx("bell");
   }
   if (!opts.silent) { save(); renderLocations(); renderNpcs(); renderPool(); publishNow(); }
   return "「" + (n.name || "无名 NPC") + npcHrole(n) + "」已在「" + (l.name || "无名地点") + "」公开露面";
@@ -3872,7 +3883,7 @@ function runCmd(cmd) {
     if (!rr.detail) return "没看懂这个骰子表达式：「" + expr + "」，可写 3d6+2、d100、5";
     var who = cmdSubjects().inv;
     logAdd("dice", "掷 " + esc(expr) + " = " + rr.total + "  (" + esc(rr.detail) + ")", null, null, who && who.name);
-    if (window.COC_AUDIO && !window.COC_AUDIO.muted) window.COC_AUDIO.playBuiltin("dice");
+    triggerAutoSfx("dice");
     save(); renderPool(); publishNow();
     return null;
   }
@@ -3894,6 +3905,7 @@ function runCmd(cmd) {
       " [1d10=" + mad.roll + "] " + mad.name + "（持续 " + mad.duration + " " + mad.durationUnit + "）：" + mad.desc +
       (mad.extra ? " " + mad.extra : "");
     logAdd("san", mtxt, null, null, mwho && mwho.name);
+    triggerAutoSfx("san");
     save(); renderPool(); publishNow();
     return null;
   }
@@ -3903,6 +3915,7 @@ function runCmd(cmd) {
     var ctxt = "🎲 7e 随机车卡：力量" + a.str + " 体质" + a.con + " 体型" + a.siz + " 敏捷" + a.dex + " 外貌" + a.app +
       " 智力" + a.int + " 意志" + a.pow + " 教育" + a.edu + " 幸运" + a.luck + "（不含运 " + gen.sumNoLuck + " / 含运 " + gen.sumWithLuck + "）";
     logAdd("dice", ctxt);
+    triggerAutoSfx("dice");
     save(); renderPool(); publishNow();
     return null;
   }
@@ -4001,7 +4014,7 @@ app.sendTalk = function () {
   var pre = (whTo ? '<span class="whisper-tag">🔒 密语 → ' + esc(whLabel) + '</span>' : '') +
     (npc && npc.name ? ('<span class="spkn">' + esc(npcPlain(npc)) + "：</span>") : "");
   var entry = logAdd("note", pre + esc(hasText ? text.trim() : ""), NLREFS.slice(), NLIMGS.slice());
-  if (whTo) { entry.to = whTo; entry.toName = whLabel; }
+  if (whTo) { entry.to = whTo; entry.toName = whLabel; if (asKp) triggerAutoSfx("whisper", { to: whTo }); }
   var sentImgs = NLIMGS.map(function (m) { return m.id; });
   NLREFS = []; NLIMGS = []; if (ta) ta.value = "";
   save(); renderAll();
@@ -4143,7 +4156,7 @@ function cuDamage(u, raw){
     var b = +inv.hp.cur || 0;
     var mw = derived(inv).majorWound;
     inv.hp.cur = clamp(b - d, 0, 999);
-    if (d >= mw && inv.hp.cur > 0 && !inv.status.seriousWound) { inv.status.seriousWound = true; logShow(esc(inv.name) + " 遭受重伤（单次伤害 " + d + " ≥ 体力上限一半 " + mw + "）"); }
+    if (d >= mw && inv.hp.cur > 0 && !inv.status.seriousWound) { inv.status.seriousWound = true; logShow(esc(inv.name) + " 遭受重伤（单次伤害 " + d + " ≥ 体力上限一半 " + mw + "）"); triggerAutoSfx("heartbeat"); }
     u.down = inv.hp.cur <= 0;
     return { before: b, after: inv.hp.cur, d: d, armor: armor, down: u.down, who: "inv" };
   }
@@ -4276,6 +4289,7 @@ app.cbStart = function () {
   if (!c.units.length) { flashChip("名单是空的：先勾 NPC 或等玩家加入战斗", true); return; }
   cuSort(); c.on = true; c.round = 1; c.units.forEach(function (u) { u.done = false; });
   logShow("🛠 战斗开始（第 1 轮）：先攻按敏捷 " + c.units.map(function (u) { return cuNameOf(u); }).join(" → "));
+  triggerAutoSfx("heartbeat");
   cbChanged("战斗开始：先攻 " + c.units.map(function (u) { return cuNameOf(u) + "(" + (+u.dex || 0) + ")"; }).join(" → "));
 };
 app.cbNext = function () {
@@ -5678,7 +5692,7 @@ function upsertInvs(list, opts) {
   }
   return changed;
 }
-function mergeLogById(list) {
+function mergeLogById(list, onAdded) {
   var changed = false;
   /* KP 的 log 是「最新在前」，逐条 unshift 会把同批收到的多条翻转成旧在上；倒序喂进来才保持新在前 */
   (list || []).slice().reverse().forEach(function (e) {
@@ -5686,7 +5700,11 @@ function mergeLogById(list) {
     if (NET.seenLog[e.id]) return;
     NET.seenLog[e.id] = 1;
     var exists = state.log.some(function (x) { return x.id === e.id; });
-    if (!exists) { state.log.unshift(e); changed = true; }
+    if (!exists) {
+      state.log.unshift(e);
+      changed = true;
+      if (typeof onAdded === "function") onAdded(e);
+    }
   });
   if (state.log.length > 5000) state.log.length = 5000;
   return changed;
@@ -5930,6 +5948,7 @@ function bcStart(opts, targets, note, sanCfg) {
     ? ("🧠 守密人发起了群体 SanCheck 广播（成功扣 " + sanSucc + " / 失败扣 " + sanFail + "）")
     : ("📢 守密人发起了检定广播：" + os.map(function (o) { return o.name; }).join("、") + (hasSan ? ("（SC " + sanSucc + "/" + sanFail + "）") : ""));
   logShow(titleTxt + " · " + ts.length + " 名调查员（" + ts.map(function (id) { return bcWho(b, id); }).join("、") + "）");
+  triggerAutoSfx("heartbeat");
   save(); publishNow();
   return b;
 }
@@ -6313,7 +6332,7 @@ app.chatSend = function () {
   var evBody = { room: NET.room, from: NET.id, type: "chat", payload: payload };
   if (whTo) evBody.to = whTo;
   netPost("/event", evBody)
-    .then(function (r) { if (r && r.ok) { pushChat(payload); ta.value = ""; renderChat(); } else { flashChip("聊天没发出去", true); } })
+    .then(function (r) { if (r && r.ok) { pushChat(payload); ta.value = ""; renderChat(); if (isKpSide() && whTo) triggerAutoSfx("whisper", { to: whTo }); } else { flashChip("聊天没发出去", true); } })
     .catch(function () { flashChip("聊天发送失败", true); });
 };
 function bindChat() {
@@ -6340,7 +6359,11 @@ function handleEvent(e) {
     if (NET.role !== "kp") return;
     var p = e.payload || {};
     var a = upsertInvs(p.inv || [], {mode: "kp_receiving_pl"});
-    var b = mergeLogById(p.log || []);
+    var b = mergeLogById(p.log || [], function (added) {
+      var rk = (window.COC_AUDIO && typeof window.COC_AUDIO.resolveAutoSfxForLog === "function")
+        ? window.COC_AUDIO.resolveAutoSfxForLog(added) : null;
+      if (rk) triggerAutoSfx(rk);
+    });
     var c = prunePlInvs(e.from, p.inv || []);
     if (b && curTab() !== "dice") bumpUnread("talk", 1);
     if (a || b || c) { save(); renderAll(); renderNetPublic(); }
@@ -7031,7 +7054,7 @@ app.rollOpposed = function () {
   var summary = "⚔ 对抗检定：" + esc(nameA) + " " + rA.val + "/" + valA + "（" + jA.label + "） vs " +
     esc(nameB) + " " + rB.val + "/" + valB + "（" + jB.label + "） → " + esc(cmp.text);
   logAdd("dice", summary);
-  if (window.COC_AUDIO && !window.COC_AUDIO.muted) window.COC_AUDIO.playBuiltin("dice");
+  triggerAutoSfx((jA.level === "fumble" || jB.level === "fumble") ? "thunder" : "dice");
   var out = $("oppOut");
   if (out) out.innerHTML = '<div class="opp-res"><div><b>' + esc(nameA) + '</b>：' + rA.val + '/' + valA + ' · ' + jA.label +
     '</div><div><b>' + esc(nameB) + '</b>：' + rB.val + '/' + valB + ' · ' + jB.label +
@@ -7200,6 +7223,7 @@ app.madRollInt = function () {
     tag: ""
   };
   logAdd("san", invLabel(inv) + " 疯狂智力检定 " + r.val + "/" + intVal + "（" + j.label + "）→ " + (pass ? "触发临时疯狂！" : "幸免于临时疯狂"));
+  triggerAutoSfx(pass ? "san" : "dice");
   save(); renderPool(); publishNow(); app.openMadnessModal();
 };
 app.madRollTable = function (kind) {
@@ -7209,6 +7233,7 @@ app.madRollTable = function (kind) {
   var body = m.desc + (m.extra ? " " + m.extra : "");
   LAST_MADNESS = { title: head, body: body, tag: m.name + (m.extra ? "（" + m.extra + "）" : "") };
   logAdd("san", (inv ? invLabel(inv) + " " : "") + head + "：" + body);
+  triggerAutoSfx("san");
   save(); renderPool(); publishNow(); app.openMadnessModal();
 };
 app.madApplyPhobia = function () {
@@ -7216,6 +7241,7 @@ app.madApplyPhobia = function () {
   if (!inv || !LAST_MADNESS || !LAST_MADNESS.tag) return;
   inv.phobias = (inv.phobias ? inv.phobias + "\n" : "") + LAST_MADNESS.tag;
   inv.status.tempInsane = true;
+  triggerAutoSfx("san");
   save(); renderChars(); renderSanPanel(); publishNow();
   flashChip("已写入恐惧症/疯狂后遗症并标记临时疯狂");
 };
@@ -7232,6 +7258,7 @@ app.toggleTargetVis = function (kind, itemId, ownerId) {
     item.visibleTo.push(ownerId);
     item.revealed = false;
     item.pubAt = Date.now();
+    triggerAutoSfx("whisper", { to: ownerId });
   }
   save();
   if (kind === "clue") renderClues(); else renderLocations();
@@ -7251,6 +7278,7 @@ app.clearTargetVis = function (kind, itemId) {
   publishNow();
   flashChip("已切换为全员公开");
   if (!wasRev) {
+    triggerAutoSfx("bell");
     var t = kind === "clue" ? "c" : "l";
     kpPromptCascadeForRevealed([{ t: t, id: itemId, ctxLocId: t === "l" ? itemId : null }], {
       sourceLabel: (t === "c" ? "线索：" : "地点：") + (item.name || item.title || "当前条目"),
@@ -7495,8 +7523,38 @@ app.restartDesktopServer = function () {
 
 /* ---- Soundboard & BGM Sync Panel ---- */
 var AUDIO_UI_KEY = ls("audio_ui_v1");
+var AUDIO_AUTO_KEY = ls("audio_auto_v1");
 var AUDIO_UI = { float: false, x: 0, y: 0, w: 0, h: 0, dw: 0, defW: 360, defH: 460 };
+var AUDIO_AUTO = { enabled: false, rules: { dice: true, san: true, heartbeat: true, thunder: true, whisper: true, bell: true } };
+var AUDIO_AUTO_LAST = {};
+
+function loadAudioAuto() {
+  var raw = null;
+  try { raw = JSON.parse(localStorage.getItem(AUDIO_AUTO_KEY) || "null"); } catch (e) {}
+  AUDIO_AUTO = (window.COC_AUDIO && typeof window.COC_AUDIO.normalizeAutoSfx === "function")
+    ? window.COC_AUDIO.normalizeAutoSfx(raw)
+    : { enabled: !!(raw && raw.enabled), rules: (raw && raw.rules) || AUDIO_AUTO.rules };
+}
+function saveAudioAuto() {
+  try { localStorage.setItem(AUDIO_AUTO_KEY, JSON.stringify(AUDIO_AUTO)); } catch (e) {}
+}
+function triggerAutoSfx(ruleKey, opts) {
+  if (!isKpSide() || !window.COC_AUDIO) return false;
+  if (!AUDIO_AUTO || !AUDIO_AUTO.enabled) return false;
+  if (!AUDIO_AUTO.rules || !AUDIO_AUTO.rules[ruleKey]) return false;
+  var rule = (window.COC_AUDIO.AUTO_SFX_RULES || []).filter(function (r) { return r.key === ruleKey; })[0];
+  var sfxId = (rule && rule.sfx) || ruleKey;
+  var now = Date.now();
+  var cdKey = sfxId + ":" + ((opts && opts.to) || "*");
+  if (now - (AUDIO_AUTO_LAST[cdKey] || 0) < 650) return false;
+  AUDIO_AUTO_LAST[cdKey] = now;
+  window.COC_AUDIO.playBuiltin(sfxId);
+  sendAudioEvent({ act: "builtin", id: sfxId, auto: true }, opts && opts.to);
+  return true;
+}
+
 function bindAudio() {
+  loadAudioAuto();
   bindPanel("audioDrawer", AUDIO_UI, function () { return true; }, AUDIO_UI_KEY, audioFloatApply);
   if (window.COC_AUDIO) window.COC_AUDIO.onChange(renderAudioUi);
   renderAudioUi();
@@ -7529,17 +7587,41 @@ app.audioSetVol = function (v) {
   if (!window.COC_AUDIO) return;
   window.COC_AUDIO.setVolume((+v || 0) / 100);
 };
-function sendAudioEvent(payload) {
+app.audioToggleAuto = function (val) {
+  if (!isKpSide()) return;
+  AUDIO_AUTO.enabled = (typeof val === "boolean") ? val : !AUDIO_AUTO.enabled;
+  saveAudioAuto();
+  renderAudioUi();
+  flashChip(AUDIO_AUTO.enabled ? "⚡ 已开启行为自动触发音效（全房同步）" : "已关闭行为自动触发音效");
+};
+app.audioToggleAutoRule = function (key, val) {
+  if (!isKpSide() || !key) return;
+  AUDIO_AUTO.rules = AUDIO_AUTO.rules || {};
+  AUDIO_AUTO.rules[key] = (typeof val === "boolean") ? val : !AUDIO_AUTO.rules[key];
+  saveAudioAuto();
+  renderAudioUi();
+};
+app.audioAutoAll = function (on) {
+  if (!isKpSide()) return;
+  AUDIO_AUTO.rules = AUDIO_AUTO.rules || {};
+  (window.COC_AUDIO && window.COC_AUDIO.AUTO_SFX_RULES || []).forEach(function (r) { AUDIO_AUTO.rules[r.key] = !!on; });
+  saveAudioAuto();
+  renderAudioUi();
+};
+function sendAudioEvent(payload, to) {
   if (!NET.online || NET.role !== "kp") return;
-  netPost("/event", { room: NET.room, from: NET.id, type: "audio", payload: payload }).catch(function () {});
+  var body = { room: NET.room, from: NET.id, type: "audio", payload: payload };
+  if (to) body.to = String(to);
+  netPost("/event", body).catch(function () {});
 }
 function handleAudioEvent(p) {
   if (!window.COC_AUDIO || !p) return;
   if (p.act === "stop") { window.COC_AUDIO.stopBgm(); return; }
+  if (p.act === "loop" && p.id) { window.COC_AUDIO.setCurrentLoop(p.id, !!p.loop); return; }
   if (p.act === "builtin" && p.id) { window.COC_AUDIO.playBuiltin(p.id); return; }
   if (p.act === "track" && p.id && NET.base) {
     var url = netApi("/audio/" + encodeURIComponent(p.id) + "?token=" + encodeURIComponent(NET.token || "") + "&id=" + encodeURIComponent(NET.id || "") + "&role=" + encodeURIComponent(NET.role || ""));
-    window.COC_AUDIO.playUrl(p.id, p.name || "BGM", url, p.loop !== false);
+    window.COC_AUDIO.playUrl(p.id, p.name || "BGM", url, p.loop === true);
   }
 }
 app.audioPlaySfx = function (id) {
@@ -7559,18 +7641,36 @@ app.audioAddFiles = function () {
     if (!list || !list.length) return;
     var cur = window.COC_AUDIO.tracks.slice();
     list.forEach(function (f) {
-      cur.push({ id: "au_" + uid(), name: f.name, mime: f.mime, size: f.size, data: f.data, uploaded: false });
+      cur.push({ id: "au_" + uid(), name: f.name, mime: f.mime, size: f.size, data: f.data, uploaded: false, loop: false });
     });
     window.COC_AUDIO.tracks = cur;
-    flashChip("已添加 " + list.length + " 首本地音轨");
+    flashChip("已添加 " + list.length + " 首本地音轨（每首可单独设循环）");
   }).catch(function (e) { flashChip("读取音频失败：" + e.message, true); });
+};
+app.audioToggleTrackLoop = function (id) {
+  if (!isKpSide() || !window.COC_AUDIO) return;
+  var tr = window.COC_AUDIO.tracks.filter(function (x) { return x.id === id; })[0]; if (!tr) return;
+  var next = !tr.loop;
+  window.COC_AUDIO.setTrackLoop(id, next);
+  if (window.COC_AUDIO.currentBgm.playing && window.COC_AUDIO.currentBgm.id === id) {
+    sendAudioEvent({ act: "loop", id: id, loop: next });
+  }
+  flashChip("「" + tr.name + "」" + (next ? "已开启单曲循环 🔁" : "已关闭循环（播完即停）"));
+};
+app.audioRemoveTrack = function (id) {
+  if (!isKpSide() || !window.COC_AUDIO) return;
+  var wasPlaying = window.COC_AUDIO.removeTrack(id);
+  if (wasPlaying) sendAudioEvent({ act: "stop" });
 };
 app.audioPlayTrack = function (id) {
   if (!isKpSide() || !window.COC_AUDIO) return;
-  var tr = window.COC_AUDIO.tracks.filter(function (x) { return x.id === id; })[0]; if (!tr) return;
+  var au = window.COC_AUDIO;
+  if (au.currentBgm.playing && au.currentBgm.id === id) { app.audioStop(); return; }
+  var tr = au.tracks.filter(function (x) { return x.id === id; })[0]; if (!tr) return;
+  var loop = !!tr.loop;
   var playLocal = function () {
     var url = "data:" + tr.mime + ";base64," + tr.data;
-    window.COC_AUDIO.playUrl(tr.id, tr.name, url, true);
+    au.playUrl(tr.id, tr.name, url, loop);
   };
   if (NET.online && NET.role === "kp") {
     var upload = tr.uploaded
@@ -7580,9 +7680,9 @@ app.audioPlayTrack = function (id) {
       if (r && r.ok) {
         tr.uploaded = true;
         var streamUrl = netApi("/audio/" + encodeURIComponent(tr.id) + "?token=" + encodeURIComponent(NET.token || "") + "&id=" + encodeURIComponent(NET.id || "") + "&role=kp");
-        window.COC_AUDIO.playUrl(tr.id, tr.name, streamUrl, true);
-        sendAudioEvent({ act: "track", id: tr.id, name: tr.name, loop: true });
-        flashChip("正在全房同步播放：" + tr.name);
+        au.playUrl(tr.id, tr.name, streamUrl, loop);
+        sendAudioEvent({ act: "track", id: tr.id, name: tr.name, loop: loop });
+        flashChip("正在全房同步播放：" + tr.name + (loop ? "（单曲循环）" : "（单次）"));
       } else playLocal();
     }).catch(playLocal);
   } else {
@@ -7592,32 +7692,60 @@ app.audioPlayTrack = function (id) {
 function renderAudioUi() {
   var au = window.COC_AUDIO; if (!au) return;
   var st = $("audioState"), btn = $("audioMuteBtn"), ln = $("audioLauncher"), body = $("audioBody");
-  if (st) st.textContent = au.currentBgm.playing ? ("▶ " + au.currentBgm.name) : "待机";
+  var bgmTag = au.currentBgm.playing ? ("▶ " + au.currentBgm.name + (au.currentBgm.loop ? " · 循环" : " · 单次")) : "待机";
+  if (st) st.textContent = bgmTag;
   if (btn) btn.textContent = au.muted ? "🔇 已静音" : "🔊 声音开启";
   if (ln) {
     ln.classList.toggle("playing", !!au.currentBgm.playing);
-    ln.textContent = au.currentBgm.playing ? "🎵 播放中" : "🎵 音效";
+    ln.textContent = au.currentBgm.playing ? "🎵 播放中" : (isKpSide() && AUDIO_AUTO.enabled ? "🎵 音效·自动" : "🎵 音效");
   }
   if (!body) return;
   if (!isKpSide()) {
     body.innerHTML =
-      '<div class="dim" style="line-height:1.7">当前状态：<b>' + (au.currentBgm.playing ? ("正在播放《" + esc(au.currentBgm.name) + "》") : "暂无背景音") + '</b><br>' +
-      'KP 播放氛围音效或 BGM 时，你这边会自动同步；你可以随时在上方独立调节本机音量或静音，不影响其他人。</div>' +
+      '<div class="dim" style="line-height:1.7">当前状态：<b>' + (au.currentBgm.playing ? ("正在播放《" + esc(au.currentBgm.name) + "》" + (au.currentBgm.loop ? "（循环）" : "（单次）")) : "暂无背景音") + '</b><br>' +
+      'KP 播放氛围音效、开启行为自动音效或播放 BGM 时，你这边会自动同步；你可以随时在上方独立调节本机音量或静音，不影响其他人。</div>' +
       (au.currentBgm.playing ? '<div style="margin-top:10px"><button class="sm ghost" onclick="window.COC_AUDIO.stopBgm()">仅在本机停止当前 BGM</button></div>' : '');
     return;
   }
+  var rules = au.AUTO_SFX_RULES || [];
+  var enabledCnt = rules.filter(function (r) { return AUDIO_AUTO.rules && AUDIO_AUTO.rules[r.key]; }).length;
+  var autoRows = AUDIO_AUTO.enabled ? ('<div class="auto-sfx-list">' + rules.map(function (r) {
+    var on = !!(AUDIO_AUTO.rules && AUDIO_AUTO.rules[r.key]);
+    return '<div class="auto-sfx-row">' +
+      '<label><input type="checkbox"' + (on ? ' checked' : '') + ' onchange="app.audioToggleAutoRule(\'' + r.key + '\', this.checked)">' +
+        '<span><b>' + esc(r.label) + '</b><span class="as-desc">' + esc(r.desc) + '</span></span></label>' +
+      '<button class="sm ghost" onclick="window.COC_AUDIO.playBuiltin(\'' + r.sfx + '\')" title="仅本机试听（不同步全房）">试听</button>' +
+    '</div>';
+  }).join("") +
+  '<div class="toolbar" style="margin-top:6px"><span class="dim" style="font-size:11px">已启 ' + enabledCnt + '/' + rules.length + ' 项 · 自动同步给 PL/OB</span><div class="spacer"></div>' +
+    '<button class="sm ghost" onclick="app.audioAutoAll(true)">全选</button>' +
+    '<button class="sm ghost" onclick="app.audioAutoAll(false)">全不选</button></div></div>')
+    : '<div class="dim" style="margin-top:5px;font-size:11.5px">默认关闭。开启后，掷骰、掉 SAN、开战、大失败、密语、公开线索等行为将按勾选自动播放并全房同步。</div>';
+  var autoHtml =
+    '<div class="auto-sfx-box' + (AUDIO_AUTO.enabled ? ' on' : '') + '">' +
+      '<div class="toolbar" style="margin:0"><b style="font-size:12.5px;color:var(--gold2)">⚡ 行为自动触发音效</b><div class="spacer"></div>' +
+      '<button class="sm' + (AUDIO_AUTO.enabled ? '' : ' ghost') + '" onclick="app.audioToggleAuto()">' + (AUDIO_AUTO.enabled ? '✓ 自动播放：开' : '自动播放：关') + '</button></div>' +
+      autoRows +
+    '</div>';
   var sfxHtml = au.BUILTIN_SFX.map(function (s) {
     return '<button class="sm ghost" onclick="app.audioPlaySfx(\'' + s.id + '\')">' + s.label + "</button>";
   }).join("");
   var trHtml = au.tracks.length ? au.tracks.map(function (t) {
-    return '<div class="track-row"><span class="nm" title="' + esc(t.name) + '">' + esc(t.name) + '</span>' +
-      '<button class="sm" onclick="app.audioPlayTrack(\'' + t.id + '\')">▶ 播放</button></div>';
-  }).join("") : '<div class="dim">还没有导入本地音频。点下方按钮选 MP3 / WAV / OGG，联机时自动通过局域网同步给 PL / OB。</div>';
+    var playing = !!(au.currentBgm.playing && au.currentBgm.id === t.id);
+    var loopOn = !!t.loop;
+    return '<div class="track-row' + (playing ? ' playing' : '') + '">' +
+      '<span class="nm" title="' + esc(t.name) + '">' + (playing ? '▶ ' : '') + esc(t.name) + '</span>' +
+      '<button class="sm' + (playing ? '' : ' ghost') + '" onclick="app.audioPlayTrack(\'' + t.id + '\')">' + (playing ? '■ 停止' : '▶ 播放') + '</button>' +
+      '<button class="sm ghost' + (loopOn ? ' loop-on' : '') + '" onclick="app.audioToggleTrackLoop(\'' + t.id + '\')" title="' + (loopOn ? '单曲循环：已开启（仅对本首生效，点击切回单次）' : '单曲循环：已关闭（播完即停，点击仅对本首开启循环）') + '">🔁 ' + (loopOn ? '循环中' : '循环') + '</button>' +
+      '<button class="sm danger ghost" onclick="app.audioRemoveTrack(\'' + t.id + '\')" title="从列表移除此音轨">×</button>' +
+    '</div>';
+  }).join("") : '<div class="dim">还没有导入本地音频。点下方按钮选 MP3 / WAV / OGG，每首可单独设置是否循环，联机时自动同步给 PL / OB。</div>';
   body.innerHTML =
-    '<div class="toolbar" style="margin-bottom:8px"><span class="dim">内置合成音效（全房同步）</span><div class="spacer"></div>' +
+    autoHtml +
+    '<div class="toolbar" style="margin-bottom:8px"><span class="dim">内置合成音效（手动点播 · 全房同步）</span><div class="spacer"></div>' +
     '<button class="sm danger ghost" onclick="app.audioStop()">■ 停止全部循环</button></div>' +
     '<div class="sfx-grid">' + sfxHtml + '</div>' +
-    '<div class="toolbar" style="margin-bottom:8px"><span class="dim">本地 BGM / 音效</span><div class="spacer"></div>' +
+    '<div class="toolbar" style="margin-bottom:8px"><span class="dim">本地 BGM / 音效（单首独立循环）</span><div class="spacer"></div>' +
     '<button class="sm" onclick="app.audioAddFiles()">+ 导入音频</button></div>' +
     trHtml;
 }
@@ -7766,7 +7894,7 @@ var __COC_RT = {
   netId: netId, netPost: netPost, kpSig: kpSig, plSig: plSig, publishSnapshot: publishSnapshot, whoSign: whoSign,
   ensureCur: ensureCur, adoptMyInv: adoptMyInv, campKey: campKey, findCampBySlug: findCampBySlug, defaultState: defaultState, uniqueSlug: uniqueSlug,
   ensureNet: ensureNet, writeCampaignIndex: writeCampaignIndex, setCur: setCur, ensureCampaignState: ensureCampaignState,
-  bumpUnread: bumpUnread, clearUnread: clearUnread,
+  bumpUnread: bumpUnread, clearUnread: clearUnread, triggerAutoSfx: triggerAutoSfx,
   download: download, stamp: stamp, vtLabel: vtLabel, isSpeech: isSpeech, modWhen: modWhen
 };
 Object.defineProperties(__COC_RT, {
@@ -7817,7 +7945,7 @@ function applyObGuard() {
  "setRuleMode", "toggleHouseRule", "setHouseRuleNote", "applyHouseRulePreset", "rollOpposed", "rollNewInvestigator", "toggleSkillGrowth", "runGrowthOne", "runGrowthAll", "runLuckRecovery", "clearAllGrowth",
  "addWeapon", "updWeapon", "delWeapon", "resetDailySan", "madRollInt", "madRollTable", "madApplyPhobia",
  "toggleTargetVis", "clearTargetVis", "exportReplayHtml", "exportReplayMd", "restartDesktopServer", "startPublicTunnel", "stopPublicTunnel",
- "audioPlaySfx", "audioStop", "audioAddFiles", "audioPlayTrack",
+ "audioPlaySfx", "audioStop", "audioAddFiles", "audioPlayTrack", "audioToggleAuto", "audioToggleAutoRule", "audioAutoAll", "audioToggleTrackLoop", "audioRemoveTrack",
  "mapCreateFirstLoc", "mapOpenStudio", "mapUploadBase", "mapUseExistingImg", "mapRemoveBase", "mapProjectCurrent",
  "mapToggleFog", "mapSetTool", "mapSetBrush", "mapFogUndo", "mapFogReset", "mapFogRevealAll",
  "mapQuickAdd", "mapAddProp", "mapPinField", "mapPinAddRef", "mapPinToggleRef", "mapPinDelRef", "mapPlPinAddRef", "mapPlPinDelRef", "mapPinToggleHide", "mapPinToggleProp", "mapPinDelete", "mapToggleOverlay", "mapTogglePlDoodle", "mapSetDoodleColor", "mapClearDoodles",

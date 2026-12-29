@@ -495,7 +495,7 @@
 #audioLauncher{background:rgba(28,21,34,.92);color:var(--gold2);border:1px solid var(--gold);cursor:pointer}
 #audioLauncher:hover{background:var(--panel2)}
 #audioLauncher.playing{border-color:var(--ok);color:#9fce95}
-#audioDrawer{position:fixed;right:16px;top:calc(var(--hdrH,63px) + var(--tabsH,52px) + 12px);bottom:16px;width:360px;max-width:calc(100vw - 32px);min-width:280px;
+#audioDrawer{position:fixed;right:16px;top:calc(var(--hdrH,63px) + var(--tabsH,52px) + 12px);bottom:16px;width:385px;max-width:calc(100vw - 32px);min-width:290px;
   background:var(--panel);border:1px solid var(--gold);border-radius:12px;z-index:30;display:none;flex-direction:column;box-shadow:0 16px 46px rgba(0,0,0,.55);overflow:hidden}
 #audioDrawer.open{display:flex}
 #audioDrawer.float{left:40px;top:110px;right:auto;bottom:auto;width:380px;height:460px;min-width:300px;min-height:240px;resize:both}
@@ -503,7 +503,18 @@
 .sfx-grid{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-bottom:12px}
 .sfx-grid button{min-height:34px;font-size:12.5px;padding:6px 8px}
 .track-row{display:flex;align-items:center;gap:6px;padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:var(--bg2);margin-bottom:6px;font-size:12.5px}
+.track-row.playing{border-color:var(--ok);background:rgba(122,184,112,.09)}
 .track-row .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
+.track-row button{flex:0 0 auto;min-height:28px;padding:3px 8px;font-size:12px}
+.track-row button.loop-on{border-color:var(--gold);color:var(--gold2);background:rgba(200,162,75,.18)}
+.auto-sfx-box{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--bg2);margin-bottom:12px}
+.auto-sfx-box.on{border-color:var(--gold);background:rgba(200,162,75,.07)}
+.auto-sfx-list{display:flex;flex-direction:column;gap:5px;margin-top:8px}
+.auto-sfx-row{display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:6px;background:rgba(0,0,0,.16);font-size:12px}
+.auto-sfx-row label{flex:1;min-width:0;display:flex;align-items:flex-start;gap:6px;margin:0;cursor:pointer;line-height:1.35}
+.auto-sfx-row input[type=checkbox]{margin-top:2px;flex:0 0 auto;accent-color:var(--gold)}
+.auto-sfx-row .as-desc{display:block;font-size:11px;color:var(--muted)}
+.auto-sfx-row button{flex:0 0 auto;min-height:24px;padding:2px 6px;font-size:11px}
 
 /* Madness & Growth helper boxes */
 .mad-box{border:1px solid var(--accent);border-radius:8px;padding:10px 12px;background:rgba(122,90,160,.1);margin-top:10px}

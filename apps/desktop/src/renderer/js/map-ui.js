@@ -477,7 +477,7 @@ function bindMapBoard() {
           payload: { locId: MAP_UI.locId, locName: loc ? (loc.name || "") : "", x: nx, y: ny, ts: Date.now() }
         }).catch(function () {});
       }
-      if (window.COC_AUDIO) window.COC_AUDIO.playBuiltin("bell");
+      if (rt.triggerAutoSfx) rt.triggerAutoSfx("bell");
       flashChip("🎯 已向全房发送聚光灯定位");
     },
     onDoodle: function (stroke) {
@@ -500,7 +500,6 @@ function bindMapBoard() {
 
 function handleMapPingEvent(p) {
   if (!p || !p.locId) return;
-  if (window.COC_AUDIO) window.COC_AUDIO.playBuiltin("bell");
   var loc = mapFindLoc(p.locId);
   var nm = (loc && loc.name) || p.locName || "地图";
   if (curTab() === "map" && MAP_UI.locId === p.locId && MAP_UI.board) {
