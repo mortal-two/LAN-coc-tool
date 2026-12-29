@@ -315,7 +315,35 @@ const WEB_MIME = {
 
 function isLocalReq(req) {
   const ip = (req && req.socket && req.socket.remoteAddress) || '';
-  return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+  if (ip !== '127.0.0.1' && ip !== '::1' && ip !== '::ffff:127.0.0.1') return false;
+  const h = (req && req.headers) || {};
+  // Block traffic arriving through public reverse tunnels (SSH / Cloudflare / reverse proxy)
+  if (h['x-forwarded-for'] || h['forwarded'] || h['cf-connecting-ip'] || h['x-real-ip'] || h['x-forwarded-host']) return false;
+  const host = String(h.host || '').trim().toLowerCase();
+  if (host && !/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host)) return false;
+  return true;
+}
+
+const rateBuckets = new Map();
+function clientIpKey(req) {
+  const h = (req && req.headers) || {};
+  const xff = String(h['cf-connecting-ip'] || h['x-real-ip'] || h['x-forwarded-for'] || '').split(',')[0].trim();
+  return xff || ((req && req.socket && req.socket.remoteAddress) || 'unknown');
+}
+function checkRateLimit(req, bucket, limitPerMin) {
+  const now = Date.now();
+  const key = bucket + '|' + clientIpKey(req);
+  let arr = rateBuckets.get(key);
+  if (!arr) { arr = []; rateBuckets.set(key, arr); }
+  while (arr.length && now - arr[0] > 60000) arr.shift();
+  if (arr.length >= limitPerMin) return false;
+  arr.push(now);
+  if (rateBuckets.size > 2000) {
+    for (const [k, v] of rateBuckets.entries()) {
+      if (!v.length || now - v[v.length - 1] > 120000) rateBuckets.delete(k);
+    }
+  }
+  return true;
 }
 
 function serveWebAsset(res, pathname) {
@@ -494,8 +522,7 @@ const server = http.createServer(function (req, res) {
 
   /* Local-only bridge for external COC-MAP editor to list KP's current locations */
   if (req.method === 'GET' && u.pathname === '/map-bridge/locations') {
-    const ip = req.socket.remoteAddress || '';
-    if (ip !== '127.0.0.1' && ip !== '::1' && ip !== '::ffff:127.0.0.1') {
+    if (!isLocalReq(req)) {
       return send(res, 403, { ok: false, error: 'map-bridge is local only' });
     }
     const name = u.searchParams.get('room') || Object.keys(db.rooms)[0] || 'main';
@@ -529,8 +556,7 @@ const server = http.createServer(function (req, res) {
 
   /* Local-only bridge for external COC-MAP editor to push a finished base map PNG straight into KP's room */
   if (req.method === 'POST' && u.pathname === '/map-push') {
-    const ip = req.socket.remoteAddress || '';
-    if (ip !== '127.0.0.1' && ip !== '::1' && ip !== '::ffff:127.0.0.1') {
+    if (!isLocalReq(req)) {
       return send(res, 403, { ok: false, error: 'map-push is local only' });
     }
     return readBody(req, 12e6).then(function (b) {
@@ -599,6 +625,9 @@ const server = http.createServer(function (req, res) {
   }
 
   if (req.method === 'POST' && u.pathname === '/migrate/claim') {
+    if (!checkRateLimit(req, 'migrate', 15)) {
+      return send(res, 429, { ok: false, error: 'too many attempts, please wait a minute' });
+    }
     return readBody(req).then(function (b) {
       pruneMigrations();
       const code = String((b && b.code) || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -652,6 +681,9 @@ const server = http.createServer(function (req, res) {
   }
 
   if (req.method === 'POST' && u.pathname === '/profile/load') {
+    if (!checkRateLimit(req, 'profile_load', 15)) {
+      return send(res, 429, { ok: false, error: 'too many attempts, please wait a minute' });
+    }
     return readBody(req).then(function (b) {
       const key = normalizeAccountKey(b && b.account);
       const pin = String((b && b.pin) || '').trim();
@@ -666,6 +698,9 @@ const server = http.createServer(function (req, res) {
   }
 
   if (req.method === 'POST' && u.pathname === '/profile/delete') {
+    if (!checkRateLimit(req, 'profile_del', 10)) {
+      return send(res, 429, { ok: false, error: 'too many attempts, please wait a minute' });
+    }
     return readBody(req).then(function (b) {
       const key = normalizeAccountKey(b && b.account);
       const pin = String((b && b.pin) || '').trim();
@@ -728,8 +763,7 @@ const server = http.createServer(function (req, res) {
   }
 
   if (req.method === 'POST' && u.pathname === '/shutdown') {
-    const ip = req.socket.remoteAddress || '';
-    if (ip !== '127.0.0.1' && ip !== '::1' && ip !== '::ffff:127.0.0.1') {
+    if (!isLocalReq(req)) {
       return send(res, 403, { ok: false, error: 'shutdown is local only' });
     }
     return readBody(req).then(function (b) {
@@ -787,11 +821,21 @@ const pluginHost = createPluginHost({
     const r = db.rooms[roomName];
     return r ? r.snapshot : null;
   },
+  isLocalReq,
   log
 });
 
 if (require.main === module) {
+  let fellBackToIpv4 = false;
   server.on('error', function (err) {
+    if (!fellBackToIpv4 && (err.code === 'EAFNOSUPPORT' || err.code === 'EADDRNOTAVAIL' || err.code === 'EINVAL')) {
+      fellBackToIpv4 = true;
+      log('系统未启用 IPv6 双栈，自动回退仅 IPv4 监听 0.0.0.0:' + PORT);
+      server.listen(PORT, '0.0.0.0', function () {
+        log('同步服务器已启动，端口 ' + PORT + (MANAGED ? '（桌面托管）' : '') + '；存档=' + STORE_FILE);
+      });
+      return;
+    }
     if (err.code === 'EADDRINUSE') log('启动失败：端口 ' + PORT + ' 已被其他程序占用。可在桌面端「联机」页换一个端口重启，或关闭占用端口的程序。');
     else if (err.code === 'EACCES') log('启动失败：没有权限监听端口 ' + PORT + '（1024 以下端口需要管理员权限）。');
     else log('启动失败：' + (err.message || err));
@@ -801,8 +845,8 @@ if (require.main === module) {
     process.on(sig, function () { log('收到 ' + sig + '，正在停服…'); pluginHost.disposeAll().catch(() => {}); flush(); process.exit(0); });
   });
   pluginHost.loadAll().catch(err => log('[plugin-host] 加载异常：' + err.message)).finally(function () {
-    server.listen(PORT, '0.0.0.0', function () {
-      log('同步服务器已启动，端口 ' + PORT + (MANAGED ? '（桌面托管）' : '') + '；存档=' + STORE_FILE);
+    server.listen({ port: PORT, host: '::', ipv6Only: false }, function () {
+      log('同步服务器已启动（IPv4/IPv6 双栈），端口 ' + PORT + (MANAGED ? '（桌面托管）' : '') + '；存档=' + STORE_FILE);
     });
   });
   process.on('message', function (message) {

@@ -4434,7 +4434,12 @@ function init(){
     var autoRow = $("srvAutoOffRow"); if (autoRow) autoRow.style.display = "none";
     var legHint = $("srvLegacyHint"); if (legHint) legHint.textContent = "桌面版内置同步服务器由应用自动托管，关闭应用时自动保存并退出；如端口被占用，可在上方直接更换端口重启。";
     var portWrap = $("desktopPortWrap"); if (portWrap) portWrap.style.display = "inline-flex";
-    if (MODE === "kp") app.refreshDesktopNetInfo();
+    if (MODE === "kp") {
+      app.refreshDesktopNetInfo();
+      if (typeof window.cocDesktop.onTunnel === "function") {
+        window.cocDesktop.onTunnel(function (st) { renderTunnelUi(st); });
+      }
+    }
   }
   var srvCb = $("netAutoOffKp"); if (srvCb) srvCb.checked = srvAutoOff();
   app.srvProbe(); setInterval(app.srvProbe, 8000);
@@ -6701,6 +6706,9 @@ app.netConnectPl = function () {
       if (v) applySnap(v);
       NET.lastPlSig = plSig(); publishPl(); updateRoster(r.roster); netStartLoop();
       setNetStatus(roleTag(NET.role) + " 已加入：" + NET.room, true);
+      if (!ob && window.__COC_RT && window.__COC_RT.cloud && typeof window.__COC_RT.cloud.ensureDefaultCloudOn === "function") {
+        window.__COC_RT.cloud.ensureDefaultCloudOn();
+      }
     })
     .catch(function (e) { NET.connFail = true; setNetStatus("连不上服务器：" + e.message, false); ui.tell("连不上服务器，请向 KP 确认地址、端口 7788 与 Radmin 网络。\n" + e.message); });
 };
@@ -7328,6 +7336,11 @@ app.refreshDesktopNetInfo = function () {
     var baseKp = $("netBaseKp");
     if (baseKp && info.port) baseKp.value = "http://localhost:" + info.port;
     var box = $("netLanBox"), list = $("netLanList");
+    var tBox = $("netTunnelBox");
+    if (tBox && window.cocDesktop && typeof window.cocDesktop.tunnelStart === "function") {
+      tBox.style.display = "";
+      if (info.tunnel) renderTunnelUi(info.tunnel);
+    }
     if (!box || !list) return;
     var addrs = info.addresses || [];
     if (!addrs.length) { box.style.display = "none"; return; }
@@ -7338,7 +7351,97 @@ app.refreshDesktopNetInfo = function () {
         '<span class="kind">' + esc(a.kind) + '</span><span class="mono">' + esc(a.url) + '</span> 📋</span>' +
         '<button type="button" class="sm ghost" style="min-height:28px" onclick="app.showLanQr(\'' + esc(a.url) + '\',\'' + esc(a.kind) + '\')" title="本地离线生成二维码，手机扫码直接免安装进房">📱 二维码</button>' +
       '</span>';
-    }).join("") + '<div class="dim" style="width:100%;margin-top:2px">📱 手机 / 平板 / 电脑浏览器无需安装客户端：同一局域网（或手机用 Tailscale / ZeroTier）下直接扫码或访问上方地址，即可选择 PL / OB 进房！</div>';
+    }).join("") + '<div class="dim" style="width:100%;margin-top:2px">📱 同一局域网 / Radmin / Tailscale / IPv6 下均可直连；如需异地手机零软件进房，也可同时开启下方「🌐 公网临时 HTTPS 链接」。</div>';
+  }).catch(function () {});
+};
+function renderTunnelUi(st) {
+  st = st || {};
+  var statusEl = $("netTunnelStatus"), rowEl = $("netTunnelUrlRow"), startBtn = $("netTunnelStartBtn"), stopBtn = $("netTunnelStopBtn");
+  if (!statusEl) return;
+  if (st.running && st.url) {
+    var pLabel = st.provider === "pinggy" ? "Pinggy" : (st.provider === "cloudflare" ? "Cloudflare" : "localhost.run");
+    statusEl.textContent = "🟢 公网临时 HTTPS 已开启（" + pLabel + "）· 局域网地址继续同时可用！微信扫码若遇提示页，点右上角用系统浏览器打开。";
+    statusEl.style.color = "var(--ok)";
+    if (startBtn) { startBtn.disabled = false; startBtn.textContent = "🔄 重新生成公网链接"; }
+    if (stopBtn) stopBtn.style.display = "";
+    if (rowEl) {
+      rowEl.style.display = "";
+      rowEl.innerHTML = '<div class="row tight" style="align-items:center;gap:6px;flex-wrap:wrap">' +
+        '<span class="net-ip-chip" onclick="app.copyLanUrl(\'' + esc(st.url) + '\')" title="点击复制公网 HTTPS 进房链接">' +
+          '<span class="kind">公网 HTTPS</span><span class="mono">' + esc(st.url) + '</span> 📋</span>' +
+        '<button type="button" class="sm" onclick="app.showLanQr(\'' + esc(st.url) + '\',\'公网 HTTPS\')" title="生成公网扫码二维码，手机微信/相机扫码直进">📱 扫码进房</button>' +
+      '</div>';
+    }
+  } else {
+    if (startBtn) { startBtn.disabled = false; startBtn.textContent = "🌐 开启公网链接"; }
+    if (stopBtn) stopBtn.style.display = "none";
+    if (rowEl) { rowEl.style.display = "none"; rowEl.innerHTML = ""; }
+    if (st.error) {
+      statusEl.textContent = "⚠ " + st.error;
+      statusEl.style.color = "#e9a99f";
+    } else {
+      statusEl.textContent = "未开启（默认仅局域网可用；开启后局域网地址继续同时生效，外网仅允许玩家进房、禁止访问制图工坊与关服接口）";
+      statusEl.style.color = "";
+    }
+  }
+}
+app.startPublicTunnel = function () {
+  if (MODE !== "kp") return;
+  if (!window.cocDesktop || typeof window.cocDesktop.tunnelStart !== "function") {
+    ui.tell("请在桌面版守密人端使用一键公网链接功能。");
+    return;
+  }
+  var provider = ($("netTunnelProvider") && $("netTunnelProvider").value) || "localhostrun";
+  var doStart = function () {
+    var startBtn = $("netTunnelStartBtn"), statusEl = $("netTunnelStatus");
+    if (startBtn) { startBtn.disabled = true; startBtn.textContent = "⏳ 正在建立隧道…"; }
+    if (statusEl) { statusEl.textContent = "正在通过加密隧道生成公网 HTTPS 地址（约 3~10 秒）…"; statusEl.style.color = "var(--gold2)"; }
+    window.cocDesktop.tunnelStart(provider).then(function (res) {
+      if (res && res.ok && res.url) {
+        renderTunnelUi(res);
+        flashChip("🌐 公网临时 HTTPS 链接已就绪（局域网地址继续同时可用）");
+      } else {
+        renderTunnelUi({ running: false, error: (res && res.error) || "开启公网隧道失败" });
+        flashChip((res && res.error) || "开启公网隧道失败", true);
+      }
+    }).catch(function (err) {
+      renderTunnelUi({ running: false, error: (err && err.message) || String(err) });
+    });
+  };
+  var curPw = ($("netPwKp") && $("netPwKp").value || "").trim();
+  if (!curPw) {
+    ui.choose("当前房间还没有设置密码。\n开启公网链接后，拿到网址的人都能访问此房间，建议先设置房间密码再开启：", {
+      title: "公网房间安全提醒",
+      icon: "🔒",
+      tip: "选「自动生成 6 位密码并开启」会立即填入密码并同步更新当前房间密码；如果已经开播过房间，记得把密码告诉队友。",
+      choices: [
+        { label: "取消", value: null, cls: "ghost" },
+        { label: "不设密码直接开启", value: "nopw", cls: "ghost" },
+        { label: "🔒 自动生成 6 位密码并开启", value: "genpw", cls: "", primary: true }
+      ]
+    }).then(function (choice) {
+      if (!choice) return;
+      if (choice === "genpw") {
+        var pw = String(Math.floor(100000 + Math.random() * 900000));
+        if ($("netPwKp")) $("netPwKp").value = pw;
+        if ($("campPw")) $("campPw").value = pw;
+        if (CUR) { ensureNet(CUR); CUR.net.password = pw; writeCampaignIndex(); }
+        if (NET.online && NET.role === "kp") {
+          app.netConnectKp();
+        }
+        flashChip("🔒 已自动生成房间密码：" + pw);
+      }
+      doStart();
+    });
+    return;
+  }
+  doStart();
+};
+app.stopPublicTunnel = function () {
+  if (MODE !== "kp" || !window.cocDesktop || typeof window.cocDesktop.tunnelStop !== "function") return;
+  window.cocDesktop.tunnelStop().then(function (res) {
+    renderTunnelUi(res || { running: false });
+    flashChip("已关闭公网隧道（局域网地址继续正常工作）");
   }).catch(function () {});
 };
 app.showLanQr = function (url, kind) {
@@ -7713,13 +7816,13 @@ function applyObGuard() {
  "bcGo", "bcRecall", "bcAgain", "bcWipe", "bcRoll", "bcSelInv", "bcSelOpt", "bcAllInv", "bcNoInv", "bcNoOpt", "bcSearch", "bcNote", "bcQuickSan", "bcSanSucc", "bcSanFail", "bcSanPreset",
  "setRuleMode", "toggleHouseRule", "setHouseRuleNote", "applyHouseRulePreset", "rollOpposed", "rollNewInvestigator", "toggleSkillGrowth", "runGrowthOne", "runGrowthAll", "runLuckRecovery", "clearAllGrowth",
  "addWeapon", "updWeapon", "delWeapon", "resetDailySan", "madRollInt", "madRollTable", "madApplyPhobia",
- "toggleTargetVis", "clearTargetVis", "exportReplayHtml", "exportReplayMd", "restartDesktopServer",
+ "toggleTargetVis", "clearTargetVis", "exportReplayHtml", "exportReplayMd", "restartDesktopServer", "startPublicTunnel", "stopPublicTunnel",
  "audioPlaySfx", "audioStop", "audioAddFiles", "audioPlayTrack",
  "mapCreateFirstLoc", "mapOpenStudio", "mapUploadBase", "mapUseExistingImg", "mapRemoveBase", "mapProjectCurrent",
  "mapToggleFog", "mapSetTool", "mapSetBrush", "mapFogUndo", "mapFogReset", "mapFogRevealAll",
  "mapQuickAdd", "mapAddProp", "mapPinField", "mapPinAddRef", "mapPinToggleRef", "mapPinDelRef", "mapPlPinAddRef", "mapPlPinDelRef", "mapPinToggleHide", "mapPinToggleProp", "mapPinDelete", "mapToggleOverlay", "mapTogglePlDoodle", "mapSetDoodleColor", "mapClearDoodles",
  "rebindOwner", "applyRebindOwner", "migrateCreate", "migrateClaim", "exportPlProfile", "importPlProfile",
- "cloudBindAndSave", "cloudLoad", "cloudUnbind"
+ "cloudBindAndSave", "cloudLoad", "cloudCopyCred", "cloudUnbind"
 ].forEach(function (k) {
   var raw = app[k];
   if (typeof raw === "function") app[k] = function () { if (!canAct()) { obBlock(); return; } return raw.apply(app, arguments); };

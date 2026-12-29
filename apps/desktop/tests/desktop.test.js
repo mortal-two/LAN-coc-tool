@@ -657,6 +657,18 @@ test('embedded server enforces tokens, streams SSE, isolates private views/whisp
     assert.equal(auGet.status, 200);
     assert.equal(await auGet.text(), 'FAKEAUDIO');
 
+    // Tunnel / reverse-proxy hardening: forwarded requests arriving via localhost MUST be blocked from local-only endpoints
+    const proxiedShutdown = await request(port, '/shutdown', { force: true }, { 'X-Forwarded-For': '203.0.113.5' });
+    assert.equal(proxiedShutdown.status, 403);
+    const proxiedBridge = await request(port, '/map-bridge/locations', undefined, { 'X-Forwarded-For': '203.0.113.5' });
+    assert.equal(proxiedBridge.status, 403);
+    const proxiedStudio = await fetch(`http://127.0.0.1:${port}/map-studio/`, { headers: { 'X-Forwarded-For': '203.0.113.5' } });
+    assert.equal(proxiedStudio.status, 403);
+    // While normal player endpoints (/rooms) STILL work seamlessly through a public tunnel!
+    const proxiedRooms = await request(port, '/rooms', undefined, { 'X-Forwarded-For': '203.0.113.5' });
+    assert.equal(proxiedRooms.status, 200);
+    assert.equal(proxiedRooms.json.ok, true);
+
     // Shutdown & persistence check (map_push must NOT bloat rooms.json; profiles.json persists with hashed PIN)
     assert.equal((await request(port, '/shutdown', { force: true })).json.ok, true);
     await new Promise(resolve => child.once('exit', resolve));

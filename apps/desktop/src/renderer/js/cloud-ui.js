@@ -18,7 +18,7 @@
       download = rt.download, stamp = rt.stamp, modWhen = rt.modWhen;
 
 var LS_CLOUD_CRED = ls("cloud_cred_v1");
-var CLOUD = { account: "", pin: "", enabled: false, timer: null, syncing: false, lastSyncAt: 0, lastErr: "" };
+var CLOUD = { account: "", pin: "", enabled: false, explicitOff: false, timer: null, syncing: false, lastSyncAt: 0, lastErr: "" };
 var LAST_MIGRATE_CODE = "";
 
 function ownerDisplayName(ownerId) {
@@ -364,7 +364,9 @@ app.importPlProfile = function (ev) {
 
 /* ---- Browser Durability Guard + KP-hosted Player Cloud Vault ---- */
 function cloudSaveCred() {
-  var payload = CLOUD.enabled ? JSON.stringify({ account: CLOUD.account, pin: CLOUD.pin, lastSyncAt: CLOUD.lastSyncAt }) : "";
+  var payload = (CLOUD.enabled || CLOUD.explicitOff)
+    ? JSON.stringify({ account: CLOUD.account, pin: CLOUD.pin, enabled: !!CLOUD.enabled, explicitOff: !!CLOUD.explicitOff, lastSyncAt: CLOUD.lastSyncAt })
+    : "";
   try {
     if (payload) localStorage.setItem(LS_CLOUD_CRED, payload);
     else localStorage.removeItem(LS_CLOUD_CRED);
@@ -383,35 +385,63 @@ function cloudInit() {
   if (raw) {
     try {
       var o = JSON.parse(raw);
-      if (o && o.account && o.pin) {
-        CLOUD.account = String(o.account);
-        CLOUD.pin = String(o.pin);
-        CLOUD.enabled = true;
-        CLOUD.lastSyncAt = +o.lastSyncAt || 0;
+      if (o && typeof o === "object") {
+        CLOUD.explicitOff = !!o.explicitOff;
+        if (o.account && o.pin) {
+          CLOUD.account = String(o.account);
+          CLOUD.pin = String(o.pin);
+          CLOUD.enabled = (o.enabled !== false) && !CLOUD.explicitOff;
+          CLOUD.lastSyncAt = +o.lastSyncAt || 0;
+        }
       }
     } catch (e) {}
   }
   renderCloudUi();
 }
 
+function ensureDefaultCloudOn() {
+  if (rt.MODE !== "pl") return;
+  if (CLOUD.explicitOff) return;
+  if (CLOUD.enabled && CLOUD.account && CLOUD.pin) {
+    scheduleCloudBackup();
+    return;
+  }
+  if (!plApiBase()) return;
+  var mine = (typeof rt.myInv === "function") ? rt.myInv() : null;
+  var rawAcc = (CLOUD.account || (mine && mine.name) || ($("netNamePl") && $("netNamePl").value.trim()) || rt.NET.name || "").trim();
+  if (!rawAcc) rawAcc = "玩家-" + String(rt.NET.id || netId() || "pl").slice(-4);
+  CLOUD.account = rawAcc.slice(0, 40);
+  if (!CLOUD.pin || CLOUD.pin.length < 4) {
+    CLOUD.pin = String(Math.floor(100000 + Math.random() * 900000));
+  }
+  CLOUD.enabled = true;
+  CLOUD.explicitOff = false;
+  cloudSaveCred();
+  renderCloudUi();
+  pushCloudBackup(true);
+}
+
 function renderCloudUi() {
-  var accIn = $("cloudAccIn"), pinIn = $("cloudPinIn"), st = $("cloudStatus"), unbind = $("cloudUnbindBtn"), foldTag = $("plSyncFoldTag");
+  var accIn = $("cloudAccIn"), pinIn = $("cloudPinIn"), st = $("cloudStatus"), unbind = $("cloudUnbindBtn"), copyBtn = $("cloudCopyCredBtn"), foldTag = $("plSyncFoldTag");
   if (accIn && CLOUD.account && !accIn.value) accIn.value = CLOUD.account;
   if (pinIn && CLOUD.pin && !pinIn.value) pinIn.value = CLOUD.pin;
   if (unbind) unbind.style.display = CLOUD.enabled ? "" : "none";
+  if (copyBtn) copyBtn.style.display = (CLOUD.account && CLOUD.pin) ? "" : "none";
   if (foldTag) {
     foldTag.textContent = CLOUD.enabled
-      ? ("☁ 自动备份已开启（" + CLOUD.account + "）")
-      : (!rt.STORAGE_OK ? "⚠ 存储受限 · 强烈建议开启云备份" : "点开迁移 / 开启云备份");
+      ? ("☁ 默认已开启（" + CLOUD.account + " · 口令 " + CLOUD.pin + "）")
+      : (CLOUD.explicitOff ? "已手动暂停云备份" : (!rt.STORAGE_OK ? "⚠ 存储受限 · 联机自动开启云备份" : "联机后默认开启云备份"));
   }
   if (!st) return;
   if (!CLOUD.enabled) {
-    st.textContent = "未开启云端自动备份（推荐手机/平板及浏览器玩家开启，彻底防止 IP 变化或 Safari 清缓存丢档）";
+    st.textContent = CLOUD.explicitOff
+      ? "你已手动暂停本机自动云备份；随时可点上方「☁ 保存/立即备份」重新开启。"
+      : "进房连接 KP 服务器后会自动开启云端防丢备份（数据存在 KP 电脑硬盘，换链接/清缓存 1 秒找回）。";
     st.style.color = "";
     return;
   }
   if (CLOUD.syncing) {
-    st.textContent = "☁ 正在同步到 KP 服务器（存档名：" + CLOUD.account + "）…";
+    st.textContent = "☁ 正在同步到 KP 服务器（存档名：" + CLOUD.account + " · 找回口令：" + CLOUD.pin + "）…";
     st.style.color = "var(--gold2)";
     return;
   }
@@ -420,7 +450,7 @@ function renderCloudUi() {
     st.style.color = "#e9a99f";
     return;
   }
-  st.textContent = "☁ 已开启自动备份（存档名：" + CLOUD.account + "）· " + (CLOUD.lastSyncAt ? ("上次备份：" + modWhen(CLOUD.lastSyncAt)) : "等待首次同步");
+  st.textContent = "☁ 自动云备份已开启（存档名：" + CLOUD.account + " · 找回口令：" + CLOUD.pin + "）· " + (CLOUD.lastSyncAt ? ("上次备份：" + modWhen(CLOUD.lastSyncAt)) : "等待首次同步");
   st.style.color = "var(--ok)";
 }
 
@@ -498,9 +528,20 @@ app.cloudBindAndSave = function () {
   if (!acc) { ui.tell("请先填写云存档名（例如你的昵称或角色名）。"); return; }
   if (pin.length < 4) { ui.tell("请设置至少 4 位个人口令。"); return; }
   if (!plApiBase()) { ui.tell("请先填写 KP 服务器地址。"); return; }
-  CLOUD.account = acc; CLOUD.pin = pin; CLOUD.enabled = true;
+  CLOUD.account = acc; CLOUD.pin = pin; CLOUD.enabled = true; CLOUD.explicitOff = false;
   cloudSaveCred();
   pushCloudBackup(false);
+};
+
+app.cloudCopyCred = function () {
+  if (!CLOUD.account || !CLOUD.pin) return;
+  var txt = "跑团助手云存档名：" + CLOUD.account + "\n找回口令：" + CLOUD.pin;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(txt).then(function () { flashChip("📋 已复制云存档名与找回口令"); })
+      .catch(function () { ui.tell(txt, { title: "我的云存档信息", icon: "☁" }); });
+  } else {
+    ui.tell(txt, { title: "我的云存档信息", icon: "☁" });
+  }
 };
 
 app.cloudLoad = function () {
@@ -537,6 +578,7 @@ app.cloudLoad = function () {
 app.cloudUnbind = function () {
   if (rt.MODE !== "pl") return;
   CLOUD.enabled = false;
+  CLOUD.explicitOff = true;
   if (CLOUD.timer) { clearTimeout(CLOUD.timer); CLOUD.timer = null; }
   cloudSaveCred();
   renderCloudUi();
@@ -547,6 +589,7 @@ app.cloudUnbind = function () {
     ownerDisplayName: ownerDisplayName,
     plWasRebound: plWasRebound,
     cloudInit: cloudInit,
+    ensureDefaultCloudOn: ensureDefaultCloudOn,
     renderCloudUi: renderCloudUi,
     initBrowserStorageGuard: initBrowserStorageGuard,
     scheduleCloudBackup: scheduleCloudBackup,
@@ -554,10 +597,19 @@ app.cloudUnbind = function () {
     buildPlProfileBundle: buildPlProfileBundle,
     applyPlProfileBundle: applyPlProfileBundle,
     applyPendingCloud: function (pendingCloud) {
-      if (!pendingCloud || !pendingCloud.account || !pendingCloud.pin) return;
-      CLOUD.account = pendingCloud.account;
-      CLOUD.pin = pendingCloud.pin;
-      CLOUD.enabled = true;
+      if (!pendingCloud) return;
+      if (pendingCloud.explicitOff) {
+        CLOUD.enabled = false;
+        CLOUD.explicitOff = true;
+        cloudSaveCred();
+        renderCloudUi();
+        return;
+      }
+      if (!pendingCloud.account && !pendingCloud.pin) return;
+      if (pendingCloud.account) CLOUD.account = String(pendingCloud.account).slice(0, 40);
+      if (pendingCloud.pin && String(pendingCloud.pin).length >= 4) CLOUD.pin = String(pendingCloud.pin).slice(0, 64);
+      CLOUD.enabled = !!(CLOUD.account && CLOUD.pin);
+      CLOUD.explicitOff = false;
       CLOUD.lastSyncAt = Date.now();
       cloudSaveCred();
       renderCloudUi();

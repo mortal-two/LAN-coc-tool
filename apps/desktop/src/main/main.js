@@ -24,6 +24,8 @@ let role = 'kp';
 let server = null;
 let serverStarting = null;
 let stopping = false;
+let tunnelProc = null;
+let tunnelState = { running: false, provider: '', url: '', startedAt: 0, error: '' };
 
 app.setName('跑团助手');
 if (process.platform === 'win32') app.setAppUserModelId('com.mortaltwo.coc-assistant');
@@ -129,23 +131,165 @@ function mediaBucketDir(roleSeg, bucketSeg) {
 function listNetworkAddresses(port) {
   const nets = os.networkInterfaces() || {};
   const list = [];
+  let ipv6Added = 0;
   Object.keys(nets).forEach(name => {
     (nets[name] || []).forEach(info => {
-      if (!info || info.family !== 'IPv4' || info.internal) return;
-      const ip = info.address;
-      let kind = '局域网';
-      let rank = 2;
-      if (/^26\./.test(ip) || /radmin/i.test(name)) { kind = 'Radmin VPN'; rank = 0; }
-      else if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip) || /tailscale/i.test(name)) { kind = 'Tailscale'; rank = 0; }
-      else if (/zerotier/i.test(name)) { kind = 'ZeroTier'; rank = 0; }
-      else if (/^192\.168\./.test(ip)) { kind = '局域网 (Wi-Fi/有线)'; rank = 1; }
-      else if (/^10\./.test(ip)) { kind = '内网 (10.x)'; rank = 1; }
-      else if (/^172\.(1[6-9]|2\d|3[01])\./.test(ip)) { kind = '内网 (172.x)'; rank = 2; }
-      list.push({ ip, iface: name, kind, rank, url: `http://${ip}:${port}` });
+      if (!info || info.internal) return;
+      if (info.family === 'IPv4') {
+        const ip = info.address;
+        let kind = '局域网';
+        let rank = 2;
+        if (/^26\./.test(ip) || /radmin/i.test(name)) { kind = 'Radmin VPN'; rank = 0; }
+        else if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip) || /tailscale/i.test(name)) { kind = 'Tailscale'; rank = 0; }
+        else if (/zerotier/i.test(name)) { kind = 'ZeroTier'; rank = 0; }
+        else if (/^192\.168\./.test(ip)) { kind = '局域网 (Wi-Fi/有线)'; rank = 1; }
+        else if (/^10\./.test(ip)) { kind = '内网 (10.x)'; rank = 1; }
+        else if (/^172\.(1[6-9]|2\d|3[01])\./.test(ip)) { kind = '内网 (172.x)'; rank = 2; }
+        list.push({ ip, iface: name, kind, rank, family: 'IPv4', url: `http://${ip}:${port}` });
+      } else if (info.family === 'IPv6') {
+        const ip = String(info.address || '').split('%')[0];
+        // Global unicast IPv6 (2000::/3), exclude link-local fe80:: and private fc/fd
+        if (/^[23][0-9a-f]{3}:/i.test(ip) && ipv6Added < 2) {
+          ipv6Added += 1;
+          list.push({ ip, iface: name, kind: '公网 IPv6', rank: 3, family: 'IPv6', url: `http://[${ip}]:${port}` });
+        }
+      }
     });
   });
   list.sort((a, b) => a.rank - b.rank || a.ip.localeCompare(b.ip));
   return list;
+}
+
+function sendTunnelState() {
+  if (win && !win.isDestroyed()) {
+    win.webContents.send('desktop:tunnel', { ...tunnelState });
+  }
+}
+
+function stopTunnel() {
+  if (tunnelProc) {
+    const p = tunnelProc;
+    tunnelProc = null;
+    try { p.kill(); } catch (_) {}
+  }
+  if (tunnelState.running || tunnelState.url) {
+    tunnelState = { running: false, provider: '', url: '', startedAt: 0, error: '' };
+    sendTunnelState();
+  }
+  return { ok: true, ...tunnelState };
+}
+
+function startTunnel(provider) {
+  const mode = (provider === 'pinggy' || provider === 'cloudflare') ? provider : 'localhostrun';
+  stopTunnel();
+  if (!server) {
+    return Promise.resolve({ ok: false, error: '内置同步服务器尚未运行，请稍后再试' });
+  }
+  const nullFile = process.platform === 'win32' ? 'NUL' : '/dev/null';
+  let cmd = 'ssh';
+  let args = [];
+  let urlRe = /https:\/\/[a-z0-9.-]+\.(?:lhr\.life|localhost\.run)/i;
+  if (mode === 'localhostrun') {
+    cmd = 'ssh';
+    args = [
+      '-o', 'StrictHostKeyChecking=no',
+      '-o', 'UserKnownHostsFile=' + nullFile,
+      '-o', 'ServerAliveInterval=30',
+      '-o', 'ExitOnForwardFailure=yes',
+      '-o', 'ConnectTimeout=12',
+      '-R', `80:127.0.0.1:${serverPort}`,
+      'nokey@localhost.run'
+    ];
+    urlRe = /https:\/\/[a-z0-9.-]+\.(?:lhr\.life|localhost\.run)/i;
+  } else if (mode === 'pinggy') {
+    cmd = 'ssh';
+    args = [
+      '-p', '443',
+      '-o', 'StrictHostKeyChecking=no',
+      '-o', 'UserKnownHostsFile=' + nullFile,
+      '-o', 'ServerAliveInterval=30',
+      '-o', 'ExitOnForwardFailure=yes',
+      '-o', 'ConnectTimeout=12',
+      '-R', `0:127.0.0.1:${serverPort}`,
+      'a.pinggy.io'
+    ];
+    urlRe = /https:\/\/[a-z0-9.-]+\.pinggy\.link/i;
+  } else {
+    cmd = 'cloudflared';
+    args = ['tunnel', '--url', `http://127.0.0.1:${serverPort}`, '--no-autoupdate'];
+    urlRe = /https:\/\/[a-z0-9.-]+\.trycloudflare\.com/i;
+  }
+
+  return new Promise(resolve => {
+    let settled = false;
+    let buf = '';
+    let child;
+    try {
+      child = spawn(cmd, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (err) {
+      const msg = mode === 'cloudflare'
+        ? '本机未安装 cloudflared（可切换为免安装的 localhost.run / Pinggy）'
+        : ('无法启动系统 ssh：' + (err.message || err));
+      tunnelState = { running: false, provider: mode, url: '', startedAt: 0, error: msg };
+      sendTunnelState();
+      resolve({ ok: false, error: msg });
+      return;
+    }
+
+    tunnelProc = child;
+    const finish = res => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(res);
+    };
+
+    const timer = setTimeout(() => {
+      if (tunnelProc === child) stopTunnel();
+      const msg = '连接公网隧道超时（可能是当前网络限制海外连接，可换另一条隧道线路或继续使用局域网）';
+      tunnelState = { running: false, provider: mode, url: '', startedAt: 0, error: msg };
+      sendTunnelState();
+      finish({ ok: false, error: msg });
+    }, 20000);
+
+    const onChunk = chunk => {
+      const txt = String(chunk || '');
+      buf = (buf + txt).slice(-8000);
+      const m = urlRe.exec(buf);
+      if (m && !settled) {
+        tunnelState = { running: true, provider: mode, url: m[0], startedAt: Date.now(), error: '' };
+        sendTunnelState();
+        finish({ ok: true, ...tunnelState });
+      }
+    };
+    child.stdout.on('data', onChunk);
+    child.stderr.on('data', onChunk);
+    child.on('error', err => {
+      if (tunnelProc === child) tunnelProc = null;
+      const notFound = err && err.code === 'ENOENT';
+      const msg = notFound
+        ? (mode === 'cloudflare'
+          ? '本机未检测到 cloudflared，请切换「localhost.run」或「Pinggy」（使用系统自带 ssh，免安装）'
+          : '系统未检测到自带 ssh 命令，请在 Windows「可选功能」中开启 OpenSSH 客户端')
+        : ('隧道启动失败：' + (err.message || err));
+      tunnelState = { running: false, provider: mode, url: '', startedAt: 0, error: msg };
+      sendTunnelState();
+      finish({ ok: false, error: msg });
+    });
+    child.on('exit', code => {
+      const wasRunning = tunnelState.running && tunnelProc === child;
+      if (tunnelProc === child) tunnelProc = null;
+      if (!settled) {
+        const msg = '公网隧道提前退出（code ' + code + '），可能是当前网络受限或服务繁忙，可切换另一线路重试';
+        tunnelState = { running: false, provider: mode, url: '', startedAt: 0, error: msg };
+        sendTunnelState();
+        finish({ ok: false, error: msg });
+      } else if (wasRunning) {
+        tunnelState = { running: false, provider: mode, url: '', startedAt: 0, error: '公网隧道已断开（免费隧道限时或网络波动），点击「开启公网链接」可立即重新生成' };
+        sendTunnelState();
+      }
+    });
+  });
 }
 
 function stopServer() {
@@ -309,17 +453,23 @@ function registerIpc() {
   ipcMain.handle('desktop:net-info', () => ({
     port: serverPort,
     running: !!server,
-    addresses: listNetworkAddresses(serverPort)
+    addresses: listNetworkAddresses(serverPort),
+    tunnel: { ...tunnelState }
   }));
+
+  ipcMain.handle('desktop:tunnel-start', async (_event, provider) => startTunnel(provider));
+  ipcMain.handle('desktop:tunnel-stop', () => stopTunnel());
+  ipcMain.handle('desktop:tunnel-status', () => ({ ...tunnelState }));
 
   ipcMain.handle('desktop:restart-server', async (_event, nextPort) => {
     const p = parseInt(nextPort, 10);
     if (!Number.isInteger(p) || p < 1024 || p > 65535) {
       return { ok: false, error: '端口需在 1024 ~ 65535 之间' };
     }
+    stopTunnel();
     await stopServer();
     const res = await startServer(p);
-    return { ...res, port: serverPort, addresses: listNetworkAddresses(serverPort) };
+    return { ...res, port: serverPort, addresses: listNetworkAddresses(serverPort), tunnel: { ...tunnelState } };
   });
 
   ipcMain.handle('desktop:open-data-dir', async () => {
@@ -565,6 +715,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
   app.on('activate', () => { if (!win) createWindow(); });
   app.on('before-quit', event => {
+    stopTunnel();
     if (!server || stopping) return;
     event.preventDefault();
     stopping = true;

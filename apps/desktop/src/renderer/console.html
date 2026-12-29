@@ -632,8 +632,22 @@
         </div>
         <div class="hint" id="srvTip">内置同步服务器运行中。</div>
         <div id="netLanBox" style="display:none;margin:8px 0">
-          <label>本机局域网 / Radmin 地址（点一下直接复制发给队友）</label>
+          <label>本机局域网 / Radmin / IPv6 地址（点一下复制或生成二维码）</label>
           <div class="net-ip-list" id="netLanList"></div>
+        </div>
+        <div id="netTunnelBox" class="subpanel" style="display:none;margin:8px 0;padding:10px 12px">
+          <div style="font-size:13px;font-weight:600;color:var(--gold2)">🌐 公网临时 HTTPS 链接（可选 · 手机/异地免 VPN，与局域网同时可用）</div>
+          <div class="row tight" style="margin-top:6px;align-items:center;gap:6px;flex-wrap:wrap">
+            <select id="netTunnelProvider" style="width:auto;min-width:210px;min-height:30px;padding:3px 8px;font-size:12.5px">
+              <option value="localhostrun">localhost.run（系统自带 SSH · 免装）</option>
+              <option value="pinggy">Pinggy（系统自带 SSH · 60分限时）</option>
+              <option value="cloudflare">Cloudflare Tunnel（需本机 cloudflared）</option>
+            </select>
+            <button type="button" class="sm" id="netTunnelStartBtn" onclick="app.startPublicTunnel()">🌐 开启公网链接</button>
+            <button type="button" class="sm danger ghost" id="netTunnelStopBtn" style="display:none" onclick="app.stopPublicTunnel()">■ 关闭隧道</button>
+          </div>
+          <div id="netTunnelStatus" class="dim" style="margin-top:6px;font-size:12px">未开启（默认仅局域网可用；开启后局域网地址继续同时生效，外网仅允许玩家进房、禁止访问制图工坊与关服接口）</div>
+          <div id="netTunnelUrlRow" style="display:none;margin-top:6px"></div>
         </div>
         <div class="row" style="margin-top:8px">
           <div><label>团本房间名</label><input id="netRoomKp" onchange="app.netRoomKpChange()" placeholder="默认用当前团本名"></div>
@@ -719,11 +733,12 @@
               <div><label>个人口令（≥4 位）</label><input id="cloudPinIn" type="password" placeholder="4~64 位" maxlength="64"></div>
             </div>
             <div class="toolbar" style="margin-top:10px;margin-bottom:0">
-              <button class="sm" onclick="app.cloudBindAndSave()">☁ 开启并备份</button>
+              <button class="sm" onclick="app.cloudBindAndSave()">☁ 保存/立即备份</button>
               <button class="sm ghost" onclick="app.cloudLoad()">📥 从云端找回</button>
-              <button class="sm ghost" id="cloudUnbindBtn" style="display:none" onclick="app.cloudUnbind()">暂停本机自动备份</button>
+              <button class="sm ghost" id="cloudCopyCredBtn" style="display:none" onclick="app.cloudCopyCred()">📋 复制存档名与口令</button>
+              <button class="sm ghost" id="cloudUnbindBtn" style="display:none" onclick="app.cloudUnbind()">暂停自动备份</button>
             </div>
-            <div id="cloudStatus" class="dim" style="margin-top:6px;font-size:12px">未开启云端自动备份</div>
+            <div id="cloudStatus" class="dim" style="margin-top:6px;font-size:12px">进房后将自动开启云端防丢备份</div>
           </div>
         </div>
       </div>

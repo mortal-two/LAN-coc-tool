@@ -79,8 +79,9 @@ function discoverPluginDirs({ pluginsDir, pluginsConfigFile, extraDirs = [] }) {
   return dirs;
 }
 
-function createPluginHost({ httpServer, getPort, hostVersion = '1.2.0', pluginsDir, pluginsConfigFile, pluginsDataDir, extraDirs = [], getHostRooms, getHostRoomSnapshot, log = console.log }) {
+function createPluginHost({ httpServer, getPort, hostVersion = '1.2.0', pluginsDir, pluginsConfigFile, pluginsDataDir, extraDirs = [], getHostRooms, getHostRoomSnapshot, isLocalReq, log = console.log }) {
   const mounted = new Map(); // id -> { manifest, httpHandler, wsHandler, dispose }
+  const isKpOnlyPlugin = manifest => Array.isArray(manifest && manifest.roles) && manifest.roles.length > 0 && manifest.roles.every(r => r === 'kp');
 
   async function mountDirectory(dir) {
     let manifest;
@@ -184,6 +185,12 @@ function createPluginHost({ httpServer, getPort, hostVersion = '1.2.0', pluginsD
     const entry = mounted.get(id);
     if (!entry || !entry.httpHandler) return false;
 
+    if (isKpOnlyPlugin(entry.manifest) && typeof isLocalReq === 'function' && !isLocalReq(req)) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: false, error: 'KP-only plugin is local only' }));
+      return true;
+    }
+
     if (!subPath) {
       res.writeHead(302, { Location: `/plugins/${id}/` });
       res.end();
@@ -212,6 +219,11 @@ function createPluginHost({ httpServer, getPort, hostVersion = '1.2.0', pluginsD
       const entry = mounted.get(m[1]);
       if (!entry || !entry.wsHandler) {
         socket.write('HTTP/1.1 404 Plugin WebSocket Not Found\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      if (isKpOnlyPlugin(entry.manifest) && typeof isLocalReq === 'function' && !isLocalReq(req)) {
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
         socket.destroy();
         return;
       }

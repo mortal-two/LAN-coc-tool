@@ -71,11 +71,22 @@ details summary{cursor:pointer;color:var(--gold2);font-size:14px;font-weight:600
     <label>你的显示名（建议填调查员名）</label>
     <input id="nameIn" placeholder="如：艾伦·韦克菲尔德">
 
+    <div id="autoCloudBox" style="margin-top:12px;padding:10px 12px;border-radius:10px;border:1px solid rgba(200,162,75,.45);background:rgba(200,162,75,.07)">
+      <label style="margin:0;display:flex;align-items:center;gap:8px;cursor:pointer;color:var(--gold2);font-size:13px">
+        <input type="checkbox" id="autoCloudSw" checked style="width:18px;height:18px;min-height:18px;margin:0;accent-color:var(--gold)">
+        <span><b>☁ 自动开启云端防丢备份（默认开启）</b></span>
+      </label>
+      <div id="autoCloudPinWrap" style="margin-top:8px">
+        <input id="autoCloudPin" type="text" maxlength="32" placeholder="可选：自设 4 位以上找回口令（留空将自动生成 6 位口令）" style="min-height:36px;font-size:13px">
+        <div class="hint" style="margin-top:4px">角色卡与笔记会自动备份到 KP 服务器硬盘；哪怕公网临时链接到期换新或 Safari 清缓存，输存档名 + 口令 1 秒找回。</div>
+      </div>
+    </div>
+
     <div id="restoreBadge" class="restore-badge"></div>
 
     <button type="button" class="pri" id="btnEnter">进入房间 ▸</button>
     <div class="status" id="status"></div>
-    <div class="hint">若 KP 换了局域网 IP/端口，或 Safari 清理了网站数据，使用下方「云存档」或「迁移码」即可 1 秒找回原有身份、角色卡与笔记；进房后也推荐在「联机」页开启「☁ 云存档自动备份」。</div>
+    <div class="hint">支持同一 Wi-Fi / 局域网 / IPv6 与 KP 开启的公网临时 HTTPS 链接直连。若需从旧设备或换链接后找回进度，可展开下方「迁移码 / 云存档口令继承」。</div>
   </section>
 
   <section class="card" id="restoreCard">
@@ -153,8 +164,17 @@ details summary{cursor:pointer;color:var(--gold2);font-size:14px;font-weight:600
       role = btn.getAttribute("data-role") || "pl";
       document.querySelectorAll("[data-role]").forEach(function (b) { b.classList.toggle("on", b === btn); });
       restoreCard.style.display = role === "pl" ? "" : "none";
+      var acb = document.getElementById("autoCloudBox");
+      if (acb) acb.style.display = role === "pl" ? "" : "none";
     };
   });
+  var autoCloudSw = document.getElementById("autoCloudSw");
+  if (autoCloudSw) {
+    autoCloudSw.onchange = function () {
+      var w = document.getElementById("autoCloudPinWrap");
+      if (w) w.style.display = autoCloudSw.checked ? "" : "none";
+    };
+  }
 
   document.getElementById("tabCode").onclick = function () {
     this.classList.add("on");
@@ -250,7 +270,17 @@ details summary{cursor:pointer;color:var(--gold2);font-size:14px;font-weight:600
     try {
       sessionStorage.setItem("coc_web_join", JSON.stringify({ room: room, pw: pw, name: name, base: location.origin, auto: !!room }));
       if (pendingProfile) sessionStorage.setItem("coc_pending_profile", JSON.stringify(pendingProfile));
-      if (pendingCloud) sessionStorage.setItem("coc_pending_cloud", JSON.stringify(pendingCloud));
+      if (pendingCloud) {
+        sessionStorage.setItem("coc_pending_cloud", JSON.stringify(pendingCloud));
+      } else if (role === "pl") {
+        var sw = document.getElementById("autoCloudSw");
+        var pinVal = (document.getElementById("autoCloudPin") && document.getElementById("autoCloudPin").value || "").trim();
+        if (sw && !sw.checked) {
+          sessionStorage.setItem("coc_pending_cloud", JSON.stringify({ explicitOff: true }));
+        } else if (pinVal.length >= 4) {
+          sessionStorage.setItem("coc_pending_cloud", JSON.stringify({ account: name || "", pin: pinVal }));
+        }
+      }
     } catch (e) {}
     location.href = "/console.html?role=" + encodeURIComponent(role) + (room ? ("&room=" + encodeURIComponent(room)) : "");
   };

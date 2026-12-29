@@ -16,6 +16,14 @@ contextBridge.exposeInMainWorld('cocDesktop', {
   pluginsOpen: id => ipcRenderer.invoke('desktop:plugins-open', id),
   openDataDir: () => ipcRenderer.invoke('desktop:open-data-dir'),
   netInfo: () => ipcRenderer.invoke('desktop:net-info'),
+  tunnelStart: provider => ipcRenderer.invoke('desktop:tunnel-start', provider),
+  tunnelStop: () => ipcRenderer.invoke('desktop:tunnel-stop'),
+  tunnelStatus: () => ipcRenderer.invoke('desktop:tunnel-status'),
+  onTunnel: callback => {
+    const handler = (_event, state) => callback(state);
+    ipcRenderer.on('desktop:tunnel', handler);
+    return () => ipcRenderer.removeListener('desktop:tunnel', handler);
+  },
   restartServer: port => ipcRenderer.invoke('desktop:restart-server', port),
   mediaSave: (role, bucket, id, dataUrl) => ipcRenderer.invoke('desktop:media-save', role, bucket, id, dataUrl),
   mediaLoad: (role, bucket, id) => ipcRenderer.invoke('desktop:media-load', role, bucket, id),
