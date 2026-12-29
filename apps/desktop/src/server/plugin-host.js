@@ -79,7 +79,7 @@ function discoverPluginDirs({ pluginsDir, pluginsConfigFile, extraDirs = [] }) {
   return dirs;
 }
 
-function createPluginHost({ httpServer, getPort, hostVersion = '1.2.0', pluginsDir, pluginsConfigFile, pluginsDataDir, extraDirs = [], getHostRooms, getHostRoomSnapshot, isLocalReq, log = console.log }) {
+function createPluginHost({ httpServer, getPort, hostVersion = '1.3.0', pluginsDir, pluginsConfigFile, pluginsDataDir, extraDirs = [], getHostRooms, getHostRoomSnapshot, isLocalReq, log = console.log }) {
   const mounted = new Map(); // id -> { manifest, httpHandler, wsHandler, dispose }
   const isKpOnlyPlugin = manifest => Array.isArray(manifest && manifest.roles) && manifest.roles.length > 0 && manifest.roles.every(r => r === 'kp');
 
