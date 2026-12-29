@@ -135,7 +135,7 @@ function dbBuild(str,siz){ return R.dbBuild(str, siz); }
 var state = defaultState();
 
 function defaultState(){
-  return { active:null, myInvId:"", investigators:[], scenario:{title:"",scenes:[],locations:[],clues:[],npcs:[]}, log:[], running:false, ruleMode:"house", houseRules:R.normalizeHouseRules(null), clock:{on:false, t:18*60}, combat:{on:false, round:0, units:[], seq:0}, bcast:null };
+  return { active:null, myInvId:"", investigators:[], scenario:{title:"",scenes:[],locations:[],clues:[],npcs:[],pubFormulas:[]}, log:[], running:false, ruleMode:"house", houseRules:R.normalizeHouseRules(null), clock:{on:false, t:18*60}, combat:{on:false, round:0, units:[], seq:0}, bcast:null };
 }
 /* ---------- 团内时钟（虚拟时间）：默认关闭，KP 自己开 ----------
    state.clock = { on: 有没有启用, t: 从第 1 天 00:00 起的分钟数 }，第几天由 t 现推，不另存。
@@ -1891,7 +1891,322 @@ app.recalcSan = function(){
    SCENARIO
    ============================================================ */
 app.setMod = function(field){ state.scenario.title=$("scTitle").value; save(); flashChip("已保存"); logShow("剧本标题："+esc($("scTitle").value)); };
-function renderScenario(){ $("scTitle").value = state.scenario.title||""; renderLocations(); renderClues(); renderNpcs(); }
+function renderScenario(){ $("scTitle").value = state.scenario.title||""; renderPubFormulas(); renderLocations(); renderClues(); renderNpcs(); }
+
+/* ============================================================
+   KP 公开公式（一键成组精确公开 + 预设内部关联，绝不额外公开公式外内容）
+   ============================================================ */
+var PF_UI = { open: false };
+function pfEnsure() {
+  state.scenario = state.scenario || {};
+  if (!Array.isArray(state.scenario.pubFormulas)) state.scenario.pubFormulas = [];
+  return state.scenario.pubFormulas;
+}
+function pfFind(fid) {
+  return pfEnsure().filter(function (f) { return f && f.id === fid; })[0] || null;
+}
+function pfItemInfo(it) {
+  if (!it || !it.id) return { ok: false, kind: "条目", icon: "•", name: "（已删除）", isPub: false };
+  var sc = state.scenario || {};
+  if (it.t === "l") {
+    var l = findIn(sc.locations || [], it.id);
+    return { ok: !!l, kind: "地点", icon: "📍", name: (l && l.name) || "（已删除地点）", isPub: !!(l && l.revealed) };
+  }
+  if (it.t === "c") {
+    var c = findIn(sc.clues || [], it.id);
+    return { ok: !!c, kind: "线索", icon: "🔎", name: (c && c.title) || "（已删除线索）", isPub: !!(c && c.revealed) };
+  }
+  if (it.t === "n") {
+    var n = findIn(sc.npcs || [], it.id);
+    var st = kpRefTargetStatus("n", it.id);
+    return { ok: !!n, kind: "NPC", icon: "👤", name: n ? ((n.name || "无名 NPC") + npcHtag(n)) : "（已删除 NPC）", isPub: !!(n && st.isPub) };
+  }
+  return { ok: false, kind: "条目", icon: "•", name: "（已删除）", isPub: false };
+}
+function pfPlanFor(f) {
+  if (window.COC_MAP && typeof window.COC_MAP.planPubFormula === "function") {
+    return window.COC_MAP.planPubFormula(state.scenario || {}, f);
+  }
+  return { locsToReveal: [], cluesToReveal: [], npcsToReveal: [], skippedNpcs: [], alreadyPublicCount: 0 };
+}
+function pfEligibleLocsForFormula(f) {
+  var sc = state.scenario || {};
+  var inFormula = {};
+  (f.items || []).forEach(function (it) { if (it && it.t === "l" && it.id) inFormula[it.id] = true; });
+  return (sc.locations || []).filter(function (l) { return l && (l.revealed || inFormula[l.id]); }).map(function (l) {
+    return { id: l.id, name: l.name || "无名地点", tag: l.revealed ? "已公开" : "本公式内" };
+  });
+}
+function renderPubFormulas() {
+  var card = $("pubFormulaCard");
+  if (!card) return;
+  if (!isKpSide()) { card.style.display = "none"; return; }
+  card.style.display = "";
+  var list = pfEnsure();
+  var qbar = $("pfQuickBar");
+  var wrap = $("pfEditorWrap");
+  var btn = $("pfToggleEditBtn");
+  if (btn) btn.textContent = PF_UI.open ? "收起编辑" : ("展开编辑" + (list.length ? " (" + list.length + ")" : ""));
+  if (wrap) wrap.style.display = PF_UI.open ? "" : "none";
+
+  if (qbar) {
+    if (!list.length) {
+      qbar.innerHTML = '<span class="dim" style="font-size:12px">还没有公开公式。点击右上角「+ 新建公式」，把常用的一组地点/线索/NPC 和它们之间的跳转关系打包，跑团时点一次即可全部精确公开（绝不额外公开公式外条目）。</span>';
+    } else {
+      qbar.innerHTML = '<span class="dim" style="font-size:12px">一键执行：</span>' + list.map(function (f) {
+        var plan = pfPlanFor(f);
+        var pending = plan.locsToReveal.length + plan.cluesToReveal.length + plan.npcsToReveal.length;
+        var total = (f.items || []).length;
+        var linksN = (f.links || []).length;
+        var allDone = total > 0 && pending === 0 && !plan.skippedNpcs.length;
+        var stat = total === 0
+          ? "空公式"
+          : allDone
+            ? ("✓ 已全公开" + (linksN ? " · " + linksN + "关联" : ""))
+            : ("待公开 " + pending + "/" + total + (linksN ? " · " + linksN + "关联" : ""));
+        var tip = (f.note ? ("备注：" + f.note + "\n") : "") + "点击立即按此公式公开其中未公开项并建立公式内关联（不额外公开其他条目）";
+        return '<button type="button" class="pf-run-btn' + (allDone ? " done" : "") + '" title="' + esc(tip) + '" onclick="app.pfRun(\'' + f.id + '\')">' +
+          (allDone ? "✓ " : "⚡ ") + esc(f.name || "未命名公式") + ' <span style="opacity:.8;font-size:11px">(' + esc(stat) + ')</span></button>';
+      }).join("");
+    }
+  }
+
+  var host = $("pfList");
+  if (!host || !PF_UI.open) return;
+  if (!list.length) {
+    host.innerHTML = '<div class="empty">暂无公开公式，点击上方「+ 新建公式」开始配置。</div>';
+    return;
+  }
+  var pick = pickProj(null);
+  host.innerHTML = list.map(function (f) {
+    var items = Array.isArray(f.items) ? f.items : [];
+    var links = Array.isArray(f.links) ? f.links : [];
+    var plan = pfPlanFor(f);
+    var pending = plan.locsToReveal.length + plan.cluesToReveal.length + plan.npcsToReveal.length;
+    var eligibleLocs = pfEligibleLocsForFormula(f);
+    var isOpen = f.open !== false;
+
+    var itemsHtml = items.length ? items.map(function (it, idx) {
+      var info = pfItemInfo(it);
+      var npcLocSel = "";
+      if (it.t === "n" && info.ok) {
+        npcLocSel = '<select title="指定此 NPC 露面地点（仅可选已公开或本公式内地点，绝不额外公开其他地点）" onchange="app.pfSetNpcLoc(\'' + f.id + '\',' + idx + ',this.value)">' +
+          '<option value="">露面地点：自动</option>' +
+          eligibleLocs.map(function (el) {
+            return '<option value="' + el.id + '"' + (it.locId === el.id ? " selected" : "") + '>' + esc(el.name) + ' (' + el.tag + ')</option>';
+          }).join("") +
+        '</select>';
+      }
+      return '<span class="pf-item-chip ' + (info.isPub ? "pub" : "unpub") + '">' +
+        '<span>' + info.icon + ' ' + esc(info.kind + "：" + info.name) + '</span>' +
+        '<span class="dim" style="font-size:11px">' + (info.ok ? (info.isPub ? "已公开" : "未公开") : "已删除") + '</span>' +
+        npcLocSel +
+        '<button type="button" class="sm ghost" style="padding:0 5px;min-height:20px" title="从公式移除" onclick="app.pfDelItem(\'' + f.id + '\',' + idx + ')">×</button>' +
+      '</span>';
+    }).join("") : '<span class="dim" style="font-size:12px">还没有添加条目，请在下方选择要打包公开的地点 / 线索 / NPC。</span>';
+
+    var formulaOptHtml = items.map(function (it) {
+      var info = pfItemInfo(it);
+      if (!info.ok) return "";
+      return '<option value="' + it.t + ':' + it.id + '">' + info.icon + ' ' + esc(info.kind + "：" + info.name) + '</option>';
+    }).join("");
+
+    var linksHtml = links.length ? links.map(function (lk, idx) {
+      var fi = pfItemInfo({ t: lk.fromT, id: lk.fromId });
+      var ti = pfItemInfo({ t: lk.toT, id: lk.toId });
+      var isPriv = lk.pub === false;
+      var arrow = lk.bidir ? " ⇄ " : " → ";
+      return '<span class="pf-link-chip' + (isPriv ? " priv" : "") + '">' +
+        '<span>' + (isPriv ? "🔒 " : "👁 ") + esc(fi.name) + arrow + esc(ti.name) + '</span>' +
+        '<button type="button" class="sm ghost" style="padding:0 5px;min-height:20px" title="切换单向 / 双向关联" onclick="app.pfToggleLinkBidir(\'' + f.id + '\',' + idx + ')">' + (lk.bidir ? "⇄" : "→") + '</button>' +
+        '<button type="button" class="sm ghost" style="padding:0 5px;min-height:20px" title="' + (isPriv ? "改为公开给 PL" : "改为仅 KP 可见") + '" onclick="app.pfToggleLinkPub(\'' + f.id + '\',' + idx + ')">' + (isPriv ? "👁" : "🔒") + '</button>' +
+        '<button type="button" class="sm ghost" style="padding:0 5px;min-height:20px" title="移除关联" onclick="app.pfDelLink(\'' + f.id + '\',' + idx + ')">×</button>' +
+      '</span>';
+    }).join("") : '<span class="dim" style="font-size:12px">（未设置公式内关联；可按需添加条目之间的跳转引用）</span>';
+
+    var linkAdderHtml = items.length >= 2
+      ? '<div class="pf-link-add">' +
+          '<select id="pf_from_' + f.id + '"><option value="">— 起点条目 —</option>' + formulaOptHtml + '</select>' +
+          '<select id="pf_dir_' + f.id + '" style="min-width:92px"><option value="one">→ 单向</option><option value="both">⇄ 双向</option></select>' +
+          '<select id="pf_to_' + f.id + '"><option value="">— 终点条目 —</option>' + formulaOptHtml + '</select>' +
+          '<select id="pf_pub_' + f.id + '" style="min-width:110px"><option value="1">👁 公开给PL</option><option value="0">🔒 仅KP可见</option></select>' +
+          '<button type="button" class="sm ghost" onclick="app.pfAddLink(\'' + f.id + '\')">+ 添加关联</button>' +
+        '</div>'
+      : '<div class="dim" style="font-size:11.5px;margin-top:6px">公式内至少加入 2 个条目后，即可设置它们之间的跳转关联性。</div>';
+
+    var skipWarn = plan.skippedNpcs.length
+      ? '<div class="dim" style="font-size:11.5px;color:#f3c37b;margin-top:6px">⚠ 提示：' + plan.skippedNpcs.map(function (x) { return "NPC「" + esc(x.name) + "」"; }).join("、") + ' 当前没有已公开或在本公式内的出场地点；为避免额外公开公式外地点，执行时会跳过它，请把对应地点也加入本公式。</div>'
+      : '';
+
+    return '<div class="pf-card" id="pfcard_' + f.id + '">' +
+      '<div class="row" style="align-items:center;gap:6px;flex-wrap:wrap">' +
+        '<input class="row-name" style="flex:1.4;min-width:160px;min-height:30px;padding:4px 8px" value="' + esc(f.name || "") + '" placeholder="公式名称，如：书房暗格发现" onchange="app.pfField(\'' + f.id + '\',\'name\',this.value)">' +
+        '<input style="flex:1.6;min-width:160px;min-height:30px;padding:4px 8px" value="' + esc(f.note || "") + '" placeholder="备注/触发时机（仅KP看，如：侦查成功时）" onchange="app.pfField(\'' + f.id + '\',\'note\',this.value)">' +
+        '<button type="button" class="sm" onclick="app.pfRun(\'' + f.id + '\')">⚡ 一键公开' + (pending ? ' (' + pending + ')' : '') + '</button>' +
+        '<button type="button" class="sm ghost" onclick="app.pfToggleOpen(\'' + f.id + '\')">' + (isOpen ? "收起" : "展开") + '</button>' +
+        '<button type="button" class="sm danger ghost" onclick="app.pfDel(\'' + f.id + '\')">删</button>' +
+      '</div>' +
+      (isOpen ? (
+        '<div class="pf-sec">' +
+          '<div class="dim" style="font-size:12px">1. 公式包含的条目（执行时仅公开其中未公开项，绝不额外公开公式外条目）：</div>' +
+          '<div class="pf-chip-row">' + itemsHtml + '</div>' +
+          '<div class="row" style="margin-top:7px;align-items:center">' +
+            '<select style="max-width:340px;min-height:28px;padding:2px 8px;font-size:12px" onchange="app.pfAddItem(\'' + f.id + '\',this.value);this.value=\'\'">' +
+              pickOptHtml(pick, '<option value="">+ 添加 地点 / 线索 / NPC 到本公式…</option>') +
+            '</select>' +
+          '</div>' + skipWarn +
+        '</div>' +
+        '<div class="pf-sec">' +
+          '<div class="dim" style="font-size:12px">2. 条目之间的关联性（执行公式时自动建立/同步以下跳转引用）：</div>' +
+          '<div class="pf-chip-row">' + linksHtml + '</div>' +
+          linkAdderHtml +
+        '</div>'
+      ) : '') +
+    '</div>';
+  }).join("");
+}
+app.pfTogglePanel = function () {
+  if (!isKpSide()) return;
+  PF_UI.open = !PF_UI.open;
+  renderPubFormulas();
+};
+app.pfAdd = function () {
+  if (!isKpSide()) return;
+  var list = pfEnsure();
+  var f = { id: "pf_" + uid(), name: "公开公式 " + (list.length + 1), note: "", open: true, items: [], links: [] };
+  list.push(f);
+  PF_UI.open = true;
+  save(); renderPubFormulas();
+  focusRowName("pfcard_" + f.id);
+};
+app.pfDel = function (fid) {
+  if (!isKpSide()) return;
+  var f = pfFind(fid); if (!f) return;
+  ui.ask("删除公开公式「" + (f.name || "未命名公式") + "」？", { title: "删除公开公式", icon: "🗑", ok: "删除", danger: true,
+    tip: "仅删除这条公式配置，不会影响剧本里已有的地点、线索、NPC 与引用。" }).then(function (yes) {
+    if (!yes) return;
+    state.scenario.pubFormulas = pfEnsure().filter(function (x) { return x && x.id !== fid; });
+    save(); renderPubFormulas();
+    flashChip("已删除公开公式");
+  });
+};
+app.pfToggleOpen = function (fid) {
+  if (!isKpSide()) return;
+  var f = pfFind(fid); if (!f) return;
+  f.open = (f.open === false);
+  save(); renderPubFormulas();
+};
+app.pfField = function (fid, k, v) {
+  if (!isKpSide()) return;
+  var f = pfFind(fid); if (!f) return;
+  f[k] = String(v || "");
+  save(); renderPubFormulas();
+};
+app.pfAddItem = function (fid, rawVal) {
+  if (!isKpSide() || !rawVal) return;
+  var f = pfFind(fid); if (!f) return;
+  var p = String(rawVal).split(":");
+  var t = p[0], id = p[1];
+  if (!/^(l|c|n)$/.test(t) || !id) return;
+  f.items = Array.isArray(f.items) ? f.items : [];
+  if (f.items.some(function (x) { return x && x.t === t && x.id === id; })) {
+    flashChip("该条目已在公式中");
+    return;
+  }
+  f.items.push(t === "n" ? { t: t, id: id, locId: "" } : { t: t, id: id });
+  save(); renderPubFormulas();
+};
+app.pfDelItem = function (fid, idx) {
+  if (!isKpSide()) return;
+  var f = pfFind(fid); if (!f || !Array.isArray(f.items) || !f.items[idx]) return;
+  var rem = f.items.splice(idx, 1)[0];
+  if (rem && Array.isArray(f.links)) {
+    f.links = f.links.filter(function (lk) {
+      if (!lk) return false;
+      var hitFrom = (lk.fromT === rem.t && lk.fromId === rem.id);
+      var hitTo = (lk.toT === rem.t && lk.toId === rem.id);
+      return !hitFrom && !hitTo;
+    });
+  }
+  save(); renderPubFormulas();
+};
+app.pfSetNpcLoc = function (fid, idx, locId) {
+  if (!isKpSide()) return;
+  var f = pfFind(fid); if (!f || !Array.isArray(f.items) || !f.items[idx]) return;
+  f.items[idx].locId = String(locId || "");
+  save(); renderPubFormulas();
+};
+app.pfAddLink = function (fid) {
+  if (!isKpSide()) return;
+  var f = pfFind(fid); if (!f) return;
+  var fromVal = ($("pf_from_" + fid) || {}).value || "";
+  var toVal = ($("pf_to_" + fid) || {}).value || "";
+  var dirVal = ($("pf_dir_" + fid) || {}).value || "one";
+  var pubVal = ($("pf_pub_" + fid) || {}).value !== "0";
+  if (!fromVal || !toVal) { flashChip("请先选择起点条目和终点条目", true); return; }
+  if (fromVal === toVal) { flashChip("起点和终点不能是同一个条目", true); return; }
+  var fa = fromVal.split(":"), ta = toVal.split(":");
+  f.links = Array.isArray(f.links) ? f.links : [];
+  var dup = f.links.some(function (lk) {
+    return lk && lk.fromT === fa[0] && lk.fromId === fa[1] && lk.toT === ta[0] && lk.toId === ta[1];
+  });
+  if (dup) { flashChip("该条关联已在公式中", true); return; }
+  f.links.push({ fromT: fa[0], fromId: fa[1], toT: ta[0], toId: ta[1], pub: pubVal, bidir: dirVal === "both" });
+  save(); renderPubFormulas();
+  flashChip("已添加公式内关联");
+};
+app.pfToggleLinkPub = function (fid, idx) {
+  if (!isKpSide()) return;
+  var f = pfFind(fid); if (!f || !Array.isArray(f.links) || !f.links[idx]) return;
+  f.links[idx].pub = (f.links[idx].pub === false);
+  save(); renderPubFormulas();
+};
+app.pfToggleLinkBidir = function (fid, idx) {
+  if (!isKpSide()) return;
+  var f = pfFind(fid); if (!f || !Array.isArray(f.links) || !f.links[idx]) return;
+  f.links[idx].bidir = !f.links[idx].bidir;
+  save(); renderPubFormulas();
+};
+app.pfDelLink = function (fid, idx) {
+  if (!isKpSide()) return;
+  var f = pfFind(fid); if (!f || !Array.isArray(f.links)) return;
+  f.links.splice(idx, 1);
+  save(); renderPubFormulas();
+};
+app.pfRun = function (fid) {
+  if (!isKpSide()) return;
+  var f = pfFind(fid); if (!f) return;
+  var plan = pfPlanFor(f);
+  var revCount = 0;
+  plan.locsToReveal.forEach(function (x) { if (revealLocCore(x.id, { silent: true })) revCount += 1; });
+  plan.cluesToReveal.forEach(function (x) { if (revealClueCore(x.id, { silent: true })) revCount += 1; });
+  plan.npcsToReveal.forEach(function (x) {
+    if (x.locId) {
+      publishNpcAtCore(x.id, x.locId, { silent: true });
+      revCount += 1;
+    }
+  });
+  var linkCount = (window.COC_MAP && typeof window.COC_MAP.applyFormulaLinks === "function")
+    ? window.COC_MAP.applyFormulaLinks(state.scenario || {}, f)
+    : 0;
+  if (revCount || linkCount) {
+    save(); renderAll(); publishNow();
+  }
+  var nm = f.name || "公开公式";
+  var warn = plan.skippedNpcs.length
+    ? ("（跳过 " + plan.skippedNpcs.length + " 名无可用地点的 NPC，避免额外公开公式外地点）")
+    : "";
+  if (revCount || linkCount) {
+    var parts = [];
+    if (revCount) parts.push("新公开 " + revCount + " 项");
+    if (linkCount) parts.push("建立/同步 " + linkCount + " 条关联");
+    flashChip("⚡ 公式「" + nm + "」已执行：" + parts.join("、") + warn);
+  } else if (plan.skippedNpcs.length) {
+    flashChip("公式「" + nm + "」未公开新条目：" + plan.skippedNpcs.map(function (x) { return x.name; }).join("、") + " 所在地点不在公式内且未公开", true);
+  } else {
+    flashChip("⚡ 公式「" + nm + "」中的内容与关联均已生效");
+  }
+};
 function scnProj(){ var sc=state.scenario||{}; return { clues: sc.clues||[], locations: sc.locations||[], npcs: sc.npcs||[] };
 }
 /* ---- 下拉框候选的公开状态 ----
@@ -9231,6 +9546,7 @@ document.addEventListener("click", function () { app.closeAllDd(); });
  "setMod", "toggleRunning", "checkSkillInline", "setCur", "setMeta", "dropFromRoster",
  "manualSan", "recoverSan", "recalcSan",
  "addLocation", "updLoc", "revealLoc", "delLocation", "toggleClueOpen", "toggleAllClues",
+ "pfTogglePanel", "pfAdd", "pfDel", "pfToggleOpen", "pfField", "pfAddItem", "pfDelItem", "pfSetNpcLoc", "pfAddLink", "pfToggleLinkPub", "pfToggleLinkBidir", "pfDelLink", "pfRun",
  "addClue", "updClue", "toggleClue", "delClue",
  "addNpc", "updNpc", "updNpcCt", "setNpcMob", "delNpc", "toggleNpcOpen", "toggleAllNpcs", "toggleNpcHpub",
  "addNpcAppear", "toggleNpcAppear", "delNpcAppear", "setNpcVisibleAll", "showNpcOnlyAt",

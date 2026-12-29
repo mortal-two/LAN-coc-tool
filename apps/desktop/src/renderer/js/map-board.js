@@ -1244,6 +1244,136 @@
     return result;
   }
 
+  /* Pure publish-formula planner:
+     Strictly reveals ONLY items listed in formula.items (zero cascade outside the formula).
+     For NPCs, only uses locations that are already revealed OR explicitly included in formula.items. */
+  function planPubFormula(sc, formula) {
+    sc = sc || {};
+    var items = (formula && Array.isArray(formula.items)) ? formula.items : [];
+    var formulaLocSet = {};
+    var formulaLocOrder = [];
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      if (it && it.t === "l" && it.id && !formulaLocSet[it.id]) {
+        if (findById(sc.locations, it.id)) {
+          formulaLocSet[it.id] = true;
+          formulaLocOrder.push(it.id);
+        }
+      }
+    }
+    function isEligibleLoc(lid) {
+      if (!lid) return false;
+      var loc = findById(sc.locations, lid);
+      return !!(loc && (loc.revealed || formulaLocSet[lid]));
+    }
+
+    var locsToReveal = [];
+    var cluesToReveal = [];
+    var npcsToReveal = [];
+    var skippedNpcs = [];
+    var alreadyPublicCount = 0;
+    var seenLoc = {}, seenClue = {}, seenNpc = {};
+
+    for (var j = 0; j < items.length; j++) {
+      var row = items[j];
+      if (!row || !row.id) continue;
+      if (row.t === "l") {
+        if (seenLoc[row.id]) continue;
+        seenLoc[row.id] = true;
+        var l = findById(sc.locations, row.id);
+        if (!l) continue;
+        if (!l.revealed) locsToReveal.push({ id: l.id, name: l.name || "无名地点" });
+        else alreadyPublicCount += 1;
+      } else if (row.t === "c") {
+        if (seenClue[row.id]) continue;
+        seenClue[row.id] = true;
+        var c = findById(sc.clues, row.id);
+        if (!c) continue;
+        if (!c.revealed) cluesToReveal.push({ id: c.id, name: c.title || "无名线索" });
+        else alreadyPublicCount += 1;
+      } else if (row.t === "n") {
+        if (seenNpc[row.id]) continue;
+        seenNpc[row.id] = true;
+        var n = findById(sc.npcs, row.id);
+        if (!n) continue;
+        var alreadyPub = isNpcPublicInScenario(sc, n);
+        var chosenLocId = null;
+        if (row.locId && isEligibleLoc(row.locId)) {
+          chosenLocId = row.locId;
+        } else {
+          var ap = Array.isArray(n.appear) ? n.appear : [];
+          for (var a1 = 0; a1 < ap.length; a1++) {
+            if (ap[a1] && isEligibleLoc(ap[a1].loc)) { chosenLocId = ap[a1].loc; break; }
+          }
+          if (!chosenLocId && formulaLocOrder.length) chosenLocId = formulaLocOrder[0];
+        }
+        if (chosenLocId) {
+          var alreadyVisThere = (Array.isArray(n.appear) ? n.appear : []).some(function (a) {
+            return a && a.loc === chosenLocId && a.visible;
+          });
+          var targetLoc = findById(sc.locations, chosenLocId);
+          var targetLocAlreadyRev = !!(targetLoc && targetLoc.revealed);
+          if (alreadyPub && (!row.locId || (alreadyVisThere && targetLocAlreadyRev))) {
+            alreadyPublicCount += 1;
+          } else {
+            npcsToReveal.push({ id: n.id, name: (n.name || "无名 NPC") + npcTagText(n), locId: chosenLocId, locName: (targetLoc && targetLoc.name) || "" });
+          }
+        } else if (alreadyPub) {
+          alreadyPublicCount += 1;
+        } else {
+          skippedNpcs.push({ id: n.id, name: (n.name || "无名 NPC") + npcTagText(n), reason: "unlisted_location" });
+        }
+      }
+    }
+
+    return {
+      locsToReveal: locsToReveal,
+      cluesToReveal: cluesToReveal,
+      npcsToReveal: npcsToReveal,
+      skippedNpcs: skippedNpcs,
+      alreadyPublicCount: alreadyPublicCount
+    };
+  }
+
+  function applyFormulaLinks(sc, formula) {
+    sc = sc || {};
+    var links = (formula && Array.isArray(formula.links)) ? formula.links : [];
+    var changed = 0;
+    function getEntity(t, id) {
+      if (t === "l") return findById(sc.locations, id);
+      if (t === "c") return findById(sc.clues, id);
+      if (t === "n") return findById(sc.npcs, id);
+      return null;
+    }
+    function upsert(fromT, fromId, toT, toId, isPub) {
+      if (!fromT || !fromId || !toT || !toId) return;
+      if (fromT === toT && fromId === toId) return;
+      var src = getEntity(fromT, fromId);
+      var dst = getEntity(toT, toId);
+      if (!src || !dst) return;
+      src.refs = Array.isArray(src.refs) ? src.refs : [];
+      var hit = null;
+      for (var i = 0; i < src.refs.length; i++) {
+        if (src.refs[i] && src.refs[i].t === toT && src.refs[i].id === toId) { hit = src.refs[i]; break; }
+      }
+      if (!hit) {
+        src.refs.push({ t: toT, id: toId, pub: !!isPub });
+        changed += 1;
+      } else if ((hit.pub !== false) !== !!isPub) {
+        hit.pub = !!isPub;
+        changed += 1;
+      }
+    }
+    for (var i = 0; i < links.length; i++) {
+      var lk = links[i];
+      if (!lk) continue;
+      var isPub = (lk.pub !== false);
+      upsert(lk.fromT, lk.fromId, lk.toT, lk.toId, isPub);
+      if (lk.bidir) upsert(lk.toT, lk.toId, lk.fromT, lk.fromId, isPub);
+    }
+    return changed;
+  }
+
   var api = {
     PROP_PRESETS: PROP_PRESETS,
     normalizeMap: normalizeMap,
@@ -1253,6 +1383,8 @@
     resolveDrillTarget: resolveDrillTarget,
     itemPublicRefs: itemPublicRefs,
     collectRefCascade: collectRefCascade,
+    planPubFormula: planPubFormula,
+    applyFormulaLinks: applyFormulaLinks,
     createBoard: createBoard
   };
 

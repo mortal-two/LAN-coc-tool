@@ -424,6 +424,18 @@
         <div><label>&nbsp;</label><button class="ghost" onclick="switchTab('explore')" title="以玩家视角预览目前已公开的线索、地点与 NPC">👁 玩家视角预览</button></div>
       </div>
     </div>
+    <div class="card" id="pubFormulaCard" style="padding:12px 16px">
+      <div class="row" style="align-items:center;gap:8px;flex-wrap:wrap">
+        <h2 style="margin:0">⚡ 公开公式 <span class="tag">点一次按公式精确公开 · 可预设相互关联 · 仅KP可见</span></h2>
+        <div class="spacer"></div>
+        <button class="sm" onclick="app.pfAdd()">+ 新建公式</button>
+        <button class="sm ghost" id="pfToggleEditBtn" onclick="app.pfTogglePanel()">展开编辑</button>
+      </div>
+      <div id="pfQuickBar" class="pf-quickbar"></div>
+      <div id="pfEditorWrap" style="display:none;margin-top:10px">
+        <div id="pfList"></div>
+      </div>
+    </div>
     <div class="grid cols-3">
       <div class="card">
         <h2>地点 Locations <span class="tag">点入下钻 · 🔒可藏机密</span></h2>

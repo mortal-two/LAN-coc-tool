@@ -307,6 +307,66 @@ test('reference cascade collector skips already-public and private refs, handles
   assert.equal(withSecLoc.some(x => x.t === 'n' && x.id === 'n_noloc' && x.locId === 'l_sec' && !x.needsLoc), true);
 });
 
+test('publish formula plans exact reveals without external cascade and applies formula links', () => {
+  const sc = {
+    locations: [
+      { id: 'l_pub', name: '大厅', revealed: true, refs: [] },
+      { id: 'l_in', name: '书房', revealed: false, refs: [{ t: 'c', id: 'c_outside', pub: true }] },
+      { id: 'l_out', name: '密室', revealed: false, refs: [] }
+    ],
+    clues: [
+      { id: 'c_in', title: '书房笔记', revealed: false, refs: [{ t: 'c', id: 'c_outside', pub: true }] },
+      { id: 'c_already', title: '已公开线索', revealed: true, refs: [] },
+      { id: 'c_outside', title: '公式外机密线索', revealed: false, refs: [] }
+    ],
+    npcs: [
+      { id: 'n_in', name: '管家', appear: [{ loc: 'l_in', visible: false }], refs: [] },
+      { id: 'n_outloc', name: '密室邪教徒', appear: [{ loc: 'l_out', visible: false }], refs: [] }
+    ]
+  };
+
+  const formula = {
+    id: 'pf_1',
+    name: '书房发现',
+    items: [
+      { t: 'l', id: 'l_in' },
+      { t: 'c', id: 'c_in' },
+      { t: 'c', id: 'c_already' },
+      { t: 'n', id: 'n_in', locId: '' },
+      { t: 'n', id: 'n_outloc', locId: '' }
+    ],
+    links: [
+      { fromT: 'l', fromId: 'l_in', toT: 'c', toId: 'c_in', pub: true, bidir: true },
+      { fromT: 'c', fromId: 'c_in', toT: 'n', toId: 'n_in', pub: false, bidir: false }
+    ]
+  };
+
+  // Strict scope: ONLY reveals l_in, c_in, n_in (at l_in), skips c_already, does NOT touch c_outside or l_out!
+  // Note: n_outloc has no eligible location of its own, so it falls back to l_in (which IS in the formula)
+  // rather than touching l_out (outside the formula)!
+  const plan = mapBoard.planPubFormula(sc, formula);
+  assert.deepEqual(plan.locsToReveal.map(x => x.id), ['l_in']);
+  assert.deepEqual(plan.cluesToReveal.map(x => x.id), ['c_in']);
+  assert.deepEqual(plan.npcsToReveal.map(x => `${x.id}@${x.locId}`), ['n_in@l_in', 'n_outloc@l_in']);
+  assert.equal(plan.alreadyPublicCount, 1);
+
+  // Formula with ONLY an NPC whose location is unrevealed & NOT in formula -> skips NPC instead of revealing unlisted location
+  const planSkip = mapBoard.planPubFormula(sc, {
+    items: [{ t: 'n', id: 'n_outloc', locId: 'l_out' }],
+    links: []
+  });
+  assert.equal(planSkip.npcsToReveal.length, 0);
+  assert.deepEqual(planSkip.skippedNpcs.map(x => x.id), ['n_outloc']);
+
+  // Apply formula links: creates bidirectional public link + directed private link, idempotent on second run
+  const changed1 = mapBoard.applyFormulaLinks(sc, formula);
+  assert.equal(changed1, 3);
+  assert.equal(sc.locations[1].refs.some(r => r.t === 'c' && r.id === 'c_in' && r.pub === true), true);
+  assert.equal(sc.clues[0].refs.some(r => r.t === 'l' && r.id === 'l_in' && r.pub === true), true);
+  assert.equal(sc.clues[0].refs.some(r => r.t === 'n' && r.id === 'n_in' && r.pub === false), true);
+  assert.equal(mapBoard.applyFormulaLinks(sc, formula), 0);
+});
+
 test('embedded server enforces tokens, streams SSE, isolates private views/whispers, serves audio & web client', async () => {
   const port = await freePort();
   const dir = fs.mkdtempSync(path.join(root, 'tests', 'server-'));
