@@ -158,7 +158,8 @@ function mapResolvePinMeta(p) {
       return {
         text: p.label || (inv ? invPlain(inv) : "调查员"),
         hidden: !!p.hidden,
-        dead: !!(inv && inv.status && inv.status.dead)
+        dead: !!(inv && inv.status && inv.status.dead),
+        avatar: (inv && inv.avatar) || p.avatar || ""
       };
     }
     if (p.kind === "npc") {
@@ -166,7 +167,15 @@ function mapResolvePinMeta(p) {
       var pubNpc = !!(n && (n.appear || []).some(function (a) { return a.visible && revLoc[a.loc]; }));
       return {
         text: p.label || (n ? ((n.name || "NPC") + npcHtag(n)) : "NPC"),
-        hidden: !!p.hidden || !pubNpc
+        hidden: !!p.hidden || !pubNpc,
+        avatar: (n && n.avatar) || p.avatar || ""
+      };
+    }
+    if (p.kind === "kp") {
+      return {
+        text: p.label || "守密人 KP",
+        hidden: !!p.hidden,
+        avatar: (rt.state && rt.state.kpAvatar) || p.avatar || ""
       };
     }
     if (p.kind === "loc") {
@@ -192,7 +201,23 @@ function mapResolvePinMeta(p) {
     return {
       text: p.label || p.liveName || (pi ? invPlain(pi) : "调查员"),
       hidden: false,
-      dead: !!(p.dead || (pi && pi.status && pi.status.dead))
+      dead: !!(p.dead || (pi && pi.status && pi.status.dead)),
+      avatar: p.avatar || (pi && pi.avatar) || ""
+    };
+  }
+  if (p.kind === "npc") {
+    var pn = p.refId ? findIn(sc.npcs || [], p.refId) : null;
+    return {
+      text: p.label || p.liveName || (pn ? ((pn.name || "NPC") + npcHtag(pn)) : "NPC"),
+      hidden: false,
+      avatar: p.avatar || (pn && pn.avatar) || ""
+    };
+  }
+  if (p.kind === "kp") {
+    return {
+      text: p.label || p.liveName || "守密人 KP",
+      hidden: false,
+      avatar: p.avatar || (rt.state && rt.state.kpAvatar) || ""
     };
   }
   if (p.kind === "loc") {
@@ -270,8 +295,16 @@ function renderMapPinPopover() {
   var meta = mapResolvePinMeta(pin);
   var sc = rt.state.scenario || {};
   var pProj = isKpSide() ? sc : publicProject();
-  var title = (pin.icon || (pin.kind === "pc" ? "🕵️" : pin.kind === "npc" ? "👤" : pin.kind === "loc" ? "📍" : pin.kind === "clue" ? "🔎" : "📌")) +
-    " " + (meta.text || pin.label || "标记");
+  var isAvPin = (pin.kind === "pc" || pin.kind === "npc" || pin.kind === "kp");
+  var headAvHtml = (isAvPin && rt.avatarHtml)
+    ? rt.avatarHtml(meta.avatar || pin.avatar || "", meta.text || pin.label || "", pin.kind, {
+        size: 30, dead: !!meta.dead,
+        onclick: (meta.avatar || pin.avatar) ? ("app.viewAvatarFull('" + esc(meta.avatar || pin.avatar) + "','" + esc(meta.text || pin.label || "") + "')") : "",
+        title: (meta.avatar || pin.avatar) ? "点击查看高清立绘" : ""
+      })
+    : "";
+  var title = (isAvPin ? "" : ((pin.icon || (pin.kind === "loc" ? "📍" : pin.kind === "clue" ? "🔎" : "📌")) + " ")) +
+    (meta.text || pin.label || "标记");
 
   var bodyText = "";
   var extraBtns = "";
@@ -400,13 +433,14 @@ function renderMapPinPopover() {
 
   card.className = "map-pin-card" + (isPinned ? " pinned" : "");
   card.innerHTML =
-    '<div class="map-pin-card-head"><b>' + esc(title) + '</b>' + badges + '</div>' +
+    '<div class="map-pin-card-head">' + headAvHtml + '<b>' + esc(title) + '</b>' + badges + '</div>' +
     (bodyText ? '<div class="map-pin-card-body">' + esc(bodyText) + '</div>' : '') +
     refsHtml +
     ownRefsHtml +
     kpNoteHtml +
     footHtml;
   card.style.display = "block";
+  bindImgs(card);
   positionMapPinPopover(pin.id);
 }
 
@@ -1136,6 +1170,11 @@ app.mapProjectCurrent = function () {
     if (rt.NET.online) {
       var sids = [loc.map.imgId];
       (loc.map.overlays || []).forEach(function (o) { if (o && o.revealed && o.imgId) sids.push(o.imgId); });
+      (loc.map.pins || []).forEach(function (p) {
+        if (!p || p.hidden) return;
+        var pm = mapResolvePinMeta(p);
+        if (pm && pm.avatar && sids.indexOf(pm.avatar) < 0) sids.push(pm.avatar);
+      });
       serveImgs(sids);
     }
     flashChip("📺 已将「" + (loc.name || "地点") + "」地图投放给全房间");

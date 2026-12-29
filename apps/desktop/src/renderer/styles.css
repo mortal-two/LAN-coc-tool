@@ -507,6 +507,36 @@
 .track-row .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
 .track-row button{flex:0 0 auto;min-height:28px;padding:3px 8px;font-size:12px}
 .track-row button.loop-on{border-color:var(--gold);color:var(--gold2);background:rgba(200,162,75,.18)}
+
+/* ============================================================
+   Avatars / Portraits (PL / KP / NPC 立绘头像与名字图片)
+   ============================================================ */
+.av-circle{position:relative;display:inline-flex;align-items:center;justify-content:center;border-radius:50%;overflow:hidden;flex:0 0 auto;vertical-align:middle;border:2px solid var(--gold);box-shadow:0 0 0 2px rgba(8,6,12,.55);font-weight:700;user-select:none;line-height:1}
+.av-circle.av-pc{border-color:#6fe3b0}
+.av-circle.av-npc{border-color:#eb857a}
+.av-circle.av-kp{border-color:#f2cf74}
+.av-circle.av-dead{border-color:#9a95a8;filter:grayscale(.75) brightness(.85)}
+.av-circle .av-txt{position:relative;z-index:1;color:#f9eed4;letter-spacing:.02em}
+.av-circle img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 20%;z-index:2;display:block}
+.av-circle.av-click{cursor:pointer;transition:transform .14s ease,box-shadow .14s ease}
+.av-circle.av-click:hover{transform:scale(1.06);box-shadow:0 0 0 2px rgba(255,228,143,.75)}
+.kp-av-btn{background:transparent;border:none;padding:0;margin:0;min-height:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:var(--gold2);font-size:12px}
+.kp-av-btn:hover .av-circle{box-shadow:0 0 0 2px rgba(255,228,143,.8)}
+.av-studio-top{display:flex;gap:16px;align-items:center;flex-wrap:wrap;padding:12px;border:1px dashed var(--line);border-radius:10px;background:var(--bg2);margin-bottom:12px;transition:border-color .15s}
+.av-studio-top.dragover{border-color:var(--gold2);background:rgba(200,162,75,.09)}
+.av-portrait-box{width:132px;height:164px;border-radius:10px;border:1px solid var(--gold);background:var(--bg);overflow:hidden;position:relative;display:flex;align-items:center;justify-content:center;flex:0 0 auto}
+.av-portrait-box img{width:100%;height:100%;object-fit:cover;object-position:center 18%;display:block}
+.av-pin-preview{display:flex;flex-direction:column;align-items:center;gap:6px;padding:8px 12px;border-radius:8px;background:rgba(0,0,0,.22);border:1px solid var(--line)}
+.av-site-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:8px;margin-top:8px}
+.av-site-btn{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg2);color:var(--ink);cursor:pointer;text-align:left;min-height:0;transition:border-color .14s,background .14s}
+.av-site-btn:hover{border-color:var(--gold);background:rgba(200,162,75,.1)}
+.av-site-btn b{font-size:12.5px;color:var(--gold2)}
+.av-site-btn span{font-size:11px;color:var(--muted);line-height:1.35}
+.av-prompt-row{display:flex;gap:6px;align-items:stretch;margin-top:8px}
+.av-prompt-row textarea{min-height:54px;font-size:12px;line-height:1.45;resize:vertical}
+.chat-meta{display:flex;align-items:center;gap:6px}
+.chat-row.me .chat-meta{justify-content:flex-end}
+.ob-inv-head{display:flex;align-items:center;gap:8px;margin-bottom:4px}
 .auto-sfx-box{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--bg2);margin-bottom:12px}
 .auto-sfx-box.on{border-color:var(--gold);background:rgba(200,162,75,.07)}
 .auto-sfx-list{display:flex;flex-direction:column;gap:5px;margin-top:8px}

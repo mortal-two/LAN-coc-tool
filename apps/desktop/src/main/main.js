@@ -656,6 +656,28 @@ function registerIpc() {
     return { ok: true, url };
   });
 
+  const PORTRAIT_SITE_HOSTS = new Set([
+    'www.neka.cc', 'neka.cc',
+    'picrew.me', 'www.picrew.me',
+    'charat.me', 'www.charat.me',
+    'jimeng.jianying.com',
+    'tongyi.aliyun.com',
+    'www.liblib.art', 'liblib.art',
+    'www.bing.com', 'bing.com'
+  ]);
+  ipcMain.handle('desktop:open-portrait-site', async (_event, rawUrl) => {
+    try {
+      const parsed = new URL(String(rawUrl || ''));
+      if (parsed.protocol !== 'https:' || !PORTRAIT_SITE_HOSTS.has(parsed.hostname.toLowerCase())) {
+        return { ok: false, error: '仅允许打开内置的免费捏脸 / AI 立绘站点' };
+      }
+      await shell.openExternal(parsed.toString());
+      return { ok: true, url: parsed.toString() };
+    } catch (e) {
+      return { ok: false, error: '链接无效' };
+    }
+  });
+
   ipcMain.handle('desktop:check-update', async () => {
     if (!app.isPackaged) return { ok: false, message: '开发模式不检查更新' };
     const result = await autoUpdater.checkForUpdates();

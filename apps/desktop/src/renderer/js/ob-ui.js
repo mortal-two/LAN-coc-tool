@@ -102,8 +102,10 @@
           if (st.tempInsane) tags.push('<span class="badge cool">🌀 临时疯狂</span>');
           if (st.indInsane) tags.push('<span class="badge cool">🌀 长期疯狂</span>');
           var isCur = inv.id === rt.state.active;
+          var obAv = rt.avatarHtml ? rt.avatarHtml(inv.avatar, rt.invPlain(inv), "pc", { size: 34, dead: !!st.dead }) : "";
           return '<div class="ob-inv-card' + (isCur ? " on" : "") + '" onclick="app.obFocusInv(\'' + inv.id + '\')" title="点击切换观察焦点（联动 SAN·状态 与 调查员页）">' +
-            '<div class="row" style="align-items:center;gap:6px;flex-wrap:wrap">' +
+            '<div class="row" style="align-items:center;gap:8px;flex-wrap:wrap">' +
+              obAv +
               '<b style="color:var(--gold2)">' + rt.invLabel(inv) + '</b>' +
               (inv.occupation ? '<span class="dim" style="font-size:12px">' + esc(inv.occupation) + '</span>' : '') +
               tags.join("") +
@@ -118,6 +120,7 @@
             '</div>' +
           '</div>';
         }).join("");
+        if (rt.bindImgs) rt.bindImgs(rosterBox);
       }
     }
     if (mapBox) {

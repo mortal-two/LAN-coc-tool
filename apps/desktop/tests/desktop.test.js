@@ -46,6 +46,7 @@ test('runtime role selects the matching legacy storage prefix and console is mod
   assert.match(html, /<script src="js\/qr-lite\.js"><\/script>/);
   assert.match(html, /<script src="js\/map-board\.js"><\/script>/);
   assert.match(html, /<script src="js\/console-app\.js"><\/script>/);
+  assert.match(html, /<script src="js\/avatar-ui\.js"><\/script>/);
   assert.match(html, /<script src="js\/scenario-tools\.js"><\/script>/);
   assert.match(html, /<script src="js\/ob-ui\.js"><\/script>/);
   assert.match(html, /<script src="js\/map-ui\.js"><\/script>/);
@@ -795,4 +796,59 @@ test('soundboard manages optional auto-SFX rules, PL log classification, and 1-t
   audio.removeTrack('t1');
   assert.deepEqual(audio.tracks.map(t => t.id), ['t2']);
   audio.tracks = [];
+});
+
+test('avatars support name-image initials/colors, map pin propagation, secret NPC isolation, and scenario template export', () => {
+  // Name-image initials & deterministic role palette
+  assert.equal(mapBoard.avatarInitials('沈明远'), '沈明');
+  assert.equal(mapBoard.avatarInitials('艾伦·韦克菲尔德'), '艾伦');
+  assert.equal(mapBoard.avatarInitials('老周（邪教徒）'), '老周');
+  assert.equal(mapBoard.avatarInitials('神父拉蒙（已死亡）'), '神父');
+  assert.equal(mapBoard.avatarInitials('John Doe'), 'JD');
+  assert.equal(mapBoard.avatarInitials('Alex'), 'AL');
+  assert.equal(mapBoard.avatarInitials('', 'KP'), 'KP');
+
+  const pcCol = mapBoard.avatarColor('沈明远', 'pc', false);
+  const deadCol = mapBoard.avatarColor('沈明远', 'pc', true);
+  const npcCol = mapBoard.avatarColor('老周', 'npc', false);
+  const kpCol = mapBoard.avatarColor('KP', 'kp', false);
+  assert.equal(pcCol.ring, '#6fe3b0');
+  assert.equal(deadCol.ring, '#9a95a8');
+  assert.equal(npcCol.ring, '#eb857a');
+  assert.equal(kpCol.ring, '#f2cf74');
+  assert.equal(pcCol.bg, mapBoard.avatarColor('沈明远', 'pc', false).bg);
+
+  // Map redaction propagates avatars ONLY for visible PCs, revealed NPCs, and KP pins
+  const map = {
+    imgId: 'map_1',
+    w: 1000,
+    h: 800,
+    pins: [
+      { id: 'p_pc', kind: 'pc', refId: 'inv1', x: 0.2, y: 0.3 },
+      { id: 'p_npc_pub', kind: 'npc', refId: 'n1', x: 0.4, y: 0.5 },
+      { id: 'p_npc_sec', kind: 'npc', refId: 'n2', x: 0.6, y: 0.5 },
+      { id: 'p_kp', kind: 'kp', refId: '__kp', x: 0.8, y: 0.2 }
+    ]
+  };
+  const redacted = mapBoard.redactMap(map, {
+    invMap: { inv1: { name: '沈明远', dead: false, avatar: 'av_pc_1' } },
+    pubNpcMap: { n1: { name: '神父', avatar: 'av_npc_1' } },
+    kpAvatar: 'av_kp_1',
+    kpName: 'KP'
+  });
+  assert.equal(redacted.pins.length, 3);
+  assert.equal(redacted.pins[0].avatar, 'av_pc_1');
+  assert.equal(redacted.pins[1].avatar, 'av_npc_1');
+  assert.equal(redacted.pins[2].kind, 'kp');
+  assert.equal(redacted.pins[2].avatar, 'av_kp_1');
+  assert.equal(redacted.pins.some(p => p.refId === 'n2'), false);
+
+  // Pure scenario template includes NPC avatar image bytes
+  const tpl = mapBoard.buildScenarioTemplate({
+    title: '立绘模组',
+    locations: [],
+    clues: [],
+    npcs: [{ id: 'n1', name: '神父', avatar: 'av_npc_1', appear: [{ loc: 'l1', visible: true }] }]
+  }, id => (id === 'av_npc_1' ? 'data:image/jpeg;base64,AAA' : ''));
+  assert.equal(tpl.imgs.av_npc_1, 'data:image/jpeg;base64,AAA');
 });

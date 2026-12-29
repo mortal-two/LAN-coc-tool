@@ -177,6 +177,19 @@ function buildPlProfileBundle() {
       }
     });
   }
+  var avatarImgs = {};
+  var avBytes = 0;
+  Object.keys(statesMap).forEach(function (slug) {
+    var st = statesMap[slug];
+    (st && Array.isArray(st.investigators) ? st.investigators : []).forEach(function (inv) {
+      if (!inv || !inv.avatar || avatarImgs[inv.avatar]) return;
+      var d = rt.imgGet ? rt.imgGet(inv.avatar) : "";
+      if (d && avBytes + d.length <= 2000000) {
+        avatarImgs[inv.avatar] = d;
+        avBytes += d.length;
+      }
+    });
+  });
   return {
     __type: "coc-pl-profile",
     v: 1,
@@ -188,6 +201,7 @@ function buildPlProfileBundle() {
     curSlug: curSlug,
     campaigns: JSON.parse(JSON.stringify(rt.CAMPAIGNS || [])),
     states: statesMap,
+    avatarImgs: avatarImgs,
     enc: encLoad(),
     note: { text: (rt.NOTE && rt.NOTE.text) || "", imgs: (rt.NOTE && Array.isArray(rt.NOTE.imgs)) ? rt.NOTE.imgs.slice() : [], at: (rt.NOTE && rt.NOTE.at) || Date.now() },
     noteImgs: noteImgs
@@ -212,6 +226,11 @@ function applyPlProfileBundle(bundle, opts) {
   }
   if (bundle.room && $("netRoomPl") && !$("netRoomPl").value.trim()) {
     $("netRoomPl").value = bundle.room;
+  }
+  if (bundle.avatarImgs && typeof bundle.avatarImgs === "object" && typeof rt.imgPut === "function") {
+    Object.keys(bundle.avatarImgs).forEach(function (id) {
+      if (bundle.avatarImgs[id]) rt.imgPut(id, bundle.avatarImgs[id]);
+    });
   }
   if (bundle.enc && typeof bundle.enc === "object") {
     try { localStorage.setItem(ENC_KEY, JSON.stringify(bundle.enc)); } catch (e) {}

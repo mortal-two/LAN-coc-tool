@@ -1091,6 +1091,10 @@ function bindImgs(root){
       return;
     }
     im.style.display = "none";
+    if(im.getAttribute("data-avimg") === "1"){
+      requestImgs([id]);
+      return;
+    }
     var priv = im.getAttribute("data-imgkind") === "enc";
     var cell = im.parentNode;
     if(cell && !cell.querySelector(".imgmiss")){
@@ -1120,8 +1124,8 @@ function bindImgs(root){
     inp.onchange = function(ev){ app.addImgs(inp.getAttribute("data-imgadd"), ev); };
   });
 }
-function openImg(id, kind){
-  var box = $("imgModal"); if(!box) return;
+function openImg(id, kind, customCap){
+  var box = $("imgModal"); if(!box || !id) return;
   var data = imgGet(id);
   if(!data){
     if(kind === "enc"){ flashChip("这张私有图片不在本机（换过团本或清过存档）", true); return; }
@@ -1129,7 +1133,7 @@ function openImg(id, kind){
   }
   var im = $("imgModalImg"); if(im) im.src = data;
   var cap = $("imgModalCap");
-  if(cap){ var m = imgMetaById(id); cap.textContent = m ? ((m.name || "图片") + " · " + (m.w || "?") + "×" + (m.h || "?") + " · " + (m.kb || "?") + "KB") : ""; }
+  if(cap){ var m = imgMetaById(id); cap.textContent = customCap ? String(customCap) : (m ? ((m.name || "图片") + " · " + (m.w || "?") + "×" + (m.h || "?") + " · " + (m.kb || "?") + "KB") : "立绘预览"); }
   box.style.display = "flex";
 }
 app.closeImgModal = function(){
@@ -1220,17 +1224,24 @@ function imgScanTick(){
   if(now - (NET.lastImgScan || 0) < 6000) return;
   NET.lastImgScan = now;
   var ids = [], p = publicProject();
+  function pushId(id){ if(id && !imgGet(id) && ids.indexOf(id) < 0) ids.push(id); }
   function add(list){
     (list || []).forEach(function(o){
-      ((o && o.imgs) || []).forEach(function(m){ if(m && m.id && !imgGet(m.id) && ids.indexOf(m.id) < 0) ids.push(m.id); });
-      if(o && o.map && o.map.imgId && !imgGet(o.map.imgId) && ids.indexOf(o.map.imgId) < 0) ids.push(o.map.imgId);
+      ((o && o.imgs) || []).forEach(function(m){ if(m && m.id) pushId(m.id); });
+      if(o && o.avatar) pushId(o.avatar);
+      if(o && o.map && o.map.imgId) pushId(o.map.imgId);
       if(o && o.map && Array.isArray(o.map.overlays)){
         o.map.overlays.forEach(function(ov){
-          if(ov && ov.revealed && ov.imgId && !imgGet(ov.imgId) && ids.indexOf(ov.imgId) < 0) ids.push(ov.imgId);
+          if(ov && ov.revealed && ov.imgId) pushId(ov.imgId);
         });
+      }
+      if(o && o.map && Array.isArray(o.map.pins)){
+        o.map.pins.forEach(function(pin){ if(pin && pin.avatar) pushId(pin.avatar); });
       }
     });
   }
+  if(state.kpAvatar) pushId(state.kpAvatar);
+  add(state.investigators);
   add(p.clues); add(p.locations); add(p.npcs); add(state.log.slice(0, 150));
   if(ids.length) requestImgs(ids);
 }
@@ -1239,22 +1250,30 @@ function imgSig(v){
   function add(list){
     (list || []).forEach(function(o){
       n += ((o && o.imgs) || []).length;
+      if(o && o.avatar) n += 1;
       if(o && o.map && o.map.imgId) n += 1;
     });
   }
-  if(v){ add(v.clues); add(v.locations); add(v.npcs); add(v.log); }
+  if(v){
+    if(v.kpAvatar) n += 1;
+    add(v.investigators); add(v.clues); add(v.locations); add(v.npcs); add(v.log);
+  }
   return n;
 }
 /* ---- 整团存档里带上图片字节 ---- */
 function imgExportMap(){
   var out = {}, sc = state.scenario || {};
+  function grab(id){ if(id && !out[id]){ var d = imgGet(id); if(d) out[id] = d; } }
   function add(list){
     (list || []).forEach(function(o){
-      ((o && o.imgs) || []).forEach(function(m){ if(m && m.id && !out[m.id]){ var d = imgGet(m.id); if(d) out[m.id] = d; } });
-      if(o && o.map && o.map.imgId && !out[o.map.imgId]){ var md = imgGet(o.map.imgId); if(md) out[o.map.imgId] = md; }
+      ((o && o.imgs) || []).forEach(function(m){ if(m && m.id) grab(m.id); });
+      if(o && o.avatar) grab(o.avatar);
+      if(o && o.map && o.map.imgId) grab(o.map.imgId);
+      if(o && o.map && Array.isArray(o.map.overlays)) o.map.overlays.forEach(function(ov){ if(ov && ov.imgId) grab(ov.imgId); });
     });
   }
-  add(sc.clues); add(sc.locations); add(sc.npcs); add(state.log);
+  if(state.kpAvatar) grab(state.kpAvatar);
+  add(state.investigators); add(sc.clues); add(sc.locations); add(sc.npcs); add(state.log);
   return out;
 }
 function imgImportMap(map){
@@ -1615,6 +1634,12 @@ function renderCharNav(){
   nav.querySelectorAll("[data-id]").forEach(function(el){ el.onclick=function(){ app.viewChar(el.getAttribute("data-id")); }; });
   var ab=nav.querySelector("[data-all]"); if(ab) ab.onclick=function(){ app.toggleAllChars(); };
 }
+function avatarHtml(imgId, name, kind, opts) {
+  if (window.__COC_RT && window.__COC_RT.avatar && typeof window.__COC_RT.avatar.avatarBadgeHtml === "function") {
+    return window.__COC_RT.avatar.avatarBadgeHtml(imgId, name, kind, opts);
+  }
+  return "";
+}
 function renderChars(){
   var host = $("charList");
   adoptMyInv(); syncRosterActive();
@@ -1721,8 +1746,10 @@ function renderChars(){
     }
     var owner_tag = (kpMode && inv.owner) ? '<span class="tag" title="当前卡主连接 ID：'+esc(inv.owner)+'">卡主：'+esc(ownerDisplayName(inv.owner))+'</span>' : '';
     var nameW = Math.max(120, Math.min(360, String(inv.name || "").length * 17 + 34));
+    var avTip = (kpMode || isMine) ? "点击上传 / 更换立绘头像（支持外部免费捏脸/AI立绘）" : "点击查看立绘头像";
+    var avHtml = avatarHtml(inv.avatar, invPlain(inv), "pc", { size: 46, dead: invDead(inv), onclick: "app.openAvatarStudio('pc','" + inv.id + "')", title: avTip });
     return '<div class="card" '+(isActive?'style="border-color:var(--gold)"':'')+'>'+
-      '<h2><input class="row-name" style="width:'+nameW+'px" value="'+esc(inv.name)+'"'+roAttr+' placeholder="调查员名（点这里改名）" data-nametip="调查员名"'+(canEditFull?'':' data-nametip-hint=" · 由卡主（或开团后的 KP）维护"')+' oninput="app.invNameWidth(this)" onchange="app.renameInv(\''+inv.id+'\',this.value)">'+
+      '<h2 style="gap:8px">'+avHtml+'<input class="row-name" style="width:'+nameW+'px" value="'+esc(inv.name)+'"'+roAttr+' placeholder="调查员名（点这里改名）" data-nametip="调查员名"'+(canEditFull?'':' data-nametip-hint=" · 由卡主（或开团后的 KP）维护"')+' oninput="app.invNameWidth(this)" onchange="app.renameInv(\''+inv.id+'\',this.value)">'+
         (isActive?' <span class="badge cool">当前</span>':'')+
         (invDead(inv)?' <span class="badge hot" title="死亡由 KP 在状态区标记；记录里的名字都会带上「（已死亡）」，卡上的名字本身不改">💀 已死亡</span>':'')+onstage_tag+owner_tag+lock_hint+
         '<span class="tag">HP '+inv.hp.cur+'/'+dv.hpMax+' · SAN '+inv.san.cur+' · MP '+inv.mp.cur+'/'+dv.mpMax+' · 幸运 '+inv.luck.cur+'/'+dv.luckMax+' · DB '+dv.db+'</span></h2>'+
@@ -1745,6 +1772,7 @@ function renderChars(){
       '<div><label>恐惧症 / 疯狂后遗症</label><textarea'+roAttr+' onchange="app.charField(\''+inv.id+'\',\'phobias\',this.value)">'+esc(inv.phobias)+'</textarea></div></div>'+
     '</div>';
   }).join("");
+  bindImgs(host);
 }
 function renderRunBar(){
   var bar = $("runBar"); if (!bar) return;
@@ -2532,9 +2560,13 @@ app.exportAll = function(){ download("coc-campaign-"+stamp()+".json", JSON.strin
 
 /* ---- single investigator card export/import (offline handoff PL->KP) ---- */
 app.exportCard = function(id){ var inv=findInv(id); if(!inv){ flashChip("无此调查员",true); return; }
-  download("coc-card-"+(inv.name||"investigator")+"-"+stamp()+".json", JSON.stringify({__type:"coc-card", card:inv},null,2)); };
+  var avData = inv.avatar ? imgGet(inv.avatar) : "";
+  var pack = {__type:"coc-card", card:inv};
+  if (avData) pack.avatarData = avData;
+  download("coc-card-"+(inv.name||"investigator")+"-"+stamp()+".json", JSON.stringify(pack,null,2)); };
 function normalizeCard(c){ var inv=newInvestigatorTemplate(c&&c.name||"角色卡"); if(!c) return inv;
   inv.concept=c.concept||""; inv.occupation=c.occupation||""; inv.age=c.age||30;
+  if(c.avatar) inv.avatar=String(c.avatar);
   if(c.attributes) ["str","con","siz","dex","app","int","pow","edu","luck"].forEach(function(k){ if(c.attributes[k]!=null) inv.attributes[k]=clamp(parseInt(c.attributes[k],10)||0,0,999); });
   if(c.skills) Object.keys(c.skills).forEach(function(k){ inv.skills[k]=clamp(parseInt(c.skills[k],10)||0,0,999); });
   if(c.mov!=null) inv.mov=clamp(parseInt(c.mov,10)||inv.mov,1,99);
@@ -2556,6 +2588,10 @@ app.importCard = function(ev){ var f=ev.target.files&&ev.target.files[0]; if(!f)
     if (myInv()) { ui.tell("本团已经有一张调查员：" + invPlain(myInv()) + "。\n一个玩家在一个团本里只跑一张卡，先删掉它再导入。"); ev.target.value=""; return; }
     if (cards.length > 1) logShow("文件里有 " + cards.length + " 张卡，一个团本只收第一张：" + esc(cards[0].name || "未命名"));
     var inv=normalizeCard(cards[0]); ensureCur(inv);
+    if(o && typeof o.avatarData === "string" && o.avatarData){
+      var avId = inv.avatar || ("av_" + uid());
+      if(imgPut(avId, o.avatarData)) inv.avatar = avId;
+    }
     if(inv._san!=null) inv.san.cur=clamp(inv._san,0,99); if(inv._hp!=null) inv.hp.cur=clamp(inv._hp,0,999);
     if(inv._mp!=null) inv.mp.cur=clamp(inv._mp,0,999); if(inv._luck!=null) inv.luck.cur=clamp(inv._luck,0,99);
     delete inv._san; delete inv._hp; delete inv._mp; delete inv._luck;
@@ -3117,11 +3153,14 @@ function renderNpcs() {
       (meta.length ? '<span class="dim">' + meta.join(' · ') + "</span>" : '') +
       (!open && n.role ? '<span class="dim ellip" title="' + esc(String(n.role)) + '">' + esc(String(n.role).slice(0, 20)) + (String(n.role).length > 20 ? "…" : "") + '</span>' : '');
     /* 收起时徽章跟在名字后占一行；展开时徽章挪到名字下面一行，名字才有地方写全 */
+    var npcAvHtml = avatarHtml(n.avatar, n.name || "NPC", "npc", { size: 30, onclick: "event.stopPropagation();app.openAvatarStudio('npc','" + n.id + "')", title: "点击上传 / 更换 NPC 立绘头像（支持外部免费捏脸/AI立绘）" });
     var row = '<div class="list-item" id="npcrow_' + n.id + '"><div class="head">' +
       '<span class="chev clue-toggle" data-act="open" data-id="' + n.id + '" title="展开/收起">' + (open ? '▾' : '▸') + '</span>' +
+      npcAvHtml +
       '<input class="row-name" value="' + esc(n.name || "") + '" data-id="' + n.id + '" data-field="name" placeholder="NPC 名（点这里改名）" data-nametip="NPC名">' +
       (open ? '' : badges) +
       '<div class="spacer"></div>' +
+      '<button class="sm ghost" onclick="event.stopPropagation();app.openAvatarStudio(\'npc\',\'' + n.id + '\')" title="上传或使用外部免费捏脸/AI立绘设置此 NPC 头像">🎨 立绘</button>' +
       '<button class="sm ghost" data-act="check" data-id="' + n.id + '">检定▸</button>' +
       '<button class="sm danger" data-act="del" data-id="' + n.id + '">×</button></div>' +
       (open ? '<div class="metabar">' + badges + '</div>' : '');
@@ -3646,7 +3685,9 @@ function renderExplore() {
       if (imgHtml) extra += '<div class="dim" style="margin-top:4px">图片：</div>' + imgHtml;
       extra += '<div class="dim" style="margin-top:4px">公开索引（KP 挂的，大家都能看到）：</div>' + (n.refs && n.refs.length ? refChips(n.id, n.refs, p, null, "exp") : '<span class="dim">无</span>');
       if (met && canAct()) extra += '<textarea data-note="' + n.id + '" placeholder="与该 NPC 的记录 / 对话…（只存本机，不回传 KP）" style="margin-top:6px">' + esc(met.note || "") + "</textarea>" + refPicker(n.id, p, "note", "给我自己挂一条标注（只存你本机，KP 和其他玩家都看不见）") + (met.refs && met.refs.length ? refChips(n.id, met.refs, p, "note", "exp", true) : "") + imgBlock("enc", n.id, met.imgs, true);
+      var expNpcAv = avatarHtml(n.avatar, n.name || "NPC", "npc", { size: 30, onclick: n.avatar ? ("event.stopPropagation();app.viewAvatarFull('" + esc(n.avatar) + "','" + esc(n.name || "NPC") + "')") : "", title: n.avatar ? "点击查看完整立绘" : "" });
       return '<div class="list-item' + (met ? " reveal-on" : "") + '" id="expnpc_' + n.id + '"><div class="head">' +
+        expNpcAv +
         '<b class="clue-toggle" data-expopen="' + n.id + '">' + (open ? "▾ " : "▸ ") + esc(n.name) + npcHtag(n) + '</b><span class="dim"> ' + esc(n.role || "") + '</span>' +
         (meta.length ? '<span class="dim">' + meta.join(' · ') + '</span>' : '') +
         '<div class="spacer"></div>' +
@@ -3672,7 +3713,9 @@ function renderExplore() {
       var meta = [];
       if ((m.d.imgs || []).length) meta.push(m.d.imgs.length + " 图");
       if ((m.d.refs || []).length) meta.push(m.d.refs.length + " 索引");
+      var metAv = avatarHtml(npc ? npc.avatar : "", m.d.name || "NPC", "npc", { size: 28, onclick: (npc && npc.avatar) ? ("event.stopPropagation();app.viewAvatarFull('" + esc(npc.avatar) + "','" + esc(m.d.name || "NPC") + "')") : "", title: (npc && npc.avatar) ? "点击查看完整立绘" : "" });
       var row = '<div class="list-item" id="expmet_' + m.id + '"><div class="head">' +
+        metAv +
         '<b class="clue-toggle" data-metopen="' + m.id + '">' + (open ? "▾ " : "▸ ") + esc(m.d.name || "NPC") + (npc ? npcHtag(npc) : "") + '</b>' +
         (where ? '<span class="dim">' + where + "</span>" : "") +
         (!liveNames.length ? '<span class="dim">（现在哪里都不公开）</span>' : "") +
@@ -3723,7 +3766,17 @@ function talkThread() {
       return '<div class="chat-sys"><div class="sysbox">' + tag + e.text + '<span class="t">' + e.t + "</span>" + vtTag(e) + imgs + "</div></div>" + refs;
     }
     var nm = e.byName ? esc(e.byName) : (mine ? "我" : "对方");
-    return '<div class="chat-row' + (mine ? " me" : "") + '"><div class="chat-meta">' + nm + " · " + e.t + (typeof e.vt === "number" ? " · " + clockText(e.vt) : "") + "</div>" +
+    var spkAv = "";
+    if (e.npcId) {
+      var snpc = findIn(p.npcs || [], e.npcId);
+      spkAv = avatarHtml(snpc ? snpc.avatar : "", snpc ? snpc.name : nm, "npc", { size: 22 });
+    } else if (e.byName === "KP") {
+      spkAv = avatarHtml(state.kpAvatar || "", "KP", "kp", { size: 22 });
+    } else {
+      var sinv = state.investigators.filter(function (i) { return (e.by && i.owner === e.by) || (e.byName && invPlain(i) === e.byName); })[0];
+      spkAv = avatarHtml(sinv ? sinv.avatar : "", e.byName || (sinv ? invPlain(sinv) : "PL"), "pc", { size: 22, dead: sinv && invDead(sinv) });
+    }
+    return '<div class="chat-row' + (mine ? " me" : "") + '"><div class="chat-meta">' + spkAv + '<span>' + nm + " · " + e.t + (typeof e.vt === "number" ? " · " + clockText(e.vt) : "") + "</span></div>" +
       '<div class="chat-bub">' + tag + e.text + imgs + "</div></div>" + refs;
   }).join("");
   bindRefControls(box, function () {}, null);
@@ -4014,6 +4067,7 @@ app.sendTalk = function () {
   var pre = (whTo ? '<span class="whisper-tag">🔒 密语 → ' + esc(whLabel) + '</span>' : '') +
     (npc && npc.name ? ('<span class="spkn">' + esc(npcPlain(npc)) + "：</span>") : "");
   var entry = logAdd("note", pre + esc(hasText ? text.trim() : ""), NLREFS.slice(), NLIMGS.slice());
+  if (npc && npc.id) entry.npcId = npc.id;
   if (whTo) { entry.to = whTo; entry.toName = whLabel; if (asKp) triggerAutoSfx("whisper", { to: whTo }); }
   var sentImgs = NLIMGS.map(function (m) { return m.id; });
   NLREFS = []; NLIMGS = []; if (ta) ta.value = "";
@@ -4416,6 +4470,7 @@ function renderAll(){
   adoptMyInv(); syncRosterActive();
   fillInvestigatorSelects(); fillNpcCheckSelect(); fillSkillSelect(); renderDmgQuick(); renderRuleMode();
   renderChars(); renderSanPanel(); renderScenario(); renderLogView(); renderLf(); renderPool(); renderSlots(); renderBk(); renderLs(); updateActiveChip(); renderCampaignUI(); renderExplore(); renderNlComposer(); renderWhisperTargets(); renderBurnUi(); renderCombat(); renderBroadcast(); renderClock(); renderAudioUi(); renderMapView(); renderObWatch();
+  if (window.__COC_RT && window.__COC_RT.avatar) { window.__COC_RT.avatar.loadKpDefaultAvatar(); window.__COC_RT.avatar.renderKpAvatarBtn(); }
   modSync();   /* 换了团本就把右侧“团本原文”跟着换成这个团本记着的那份文件 */
 }
 
@@ -5547,16 +5602,16 @@ function redactView() {
   var _revLoc = {}; locs.forEach(function (x) { _revLoc[x.dto.id] = 1; });
   var npcs = (sc.npcs || []).map(function (n) {
     var ap = (n.appear || []).filter(function (a) { return a.visible && _revLoc[a.loc]; }).map(function (a) { return { loc: a.loc, visible: true }; });
-    return { id: n.id, name: n.name, role: n.role, hrole: n.hpub ? String(n.hrole || "") : "", hpub: !!n.hpub, stats: "", checks: [], appear: ap, refs: n.refs || [], imgs: n.imgs || [] };
+    return { id: n.id, name: n.name, role: n.role, avatar: n.avatar || "", hrole: n.hpub ? String(n.hrole || "") : "", hpub: !!n.hpub, stats: "", checks: [], appear: ap, refs: n.refs || [], imgs: n.imgs || [] };
   }).filter(function (n) { return n.appear.length > 0; });
 
   /* Redact location maps with strict visibility context */
   var pubLocMap = {}, pubClueMap = {}, pubNpcMap = {}, invMap = {};
   locs.forEach(function (x) { pubLocMap[x.dto.id] = { name: x.dto.name, hasMap: !!(x.raw.map && x.raw.map.imgId) }; });
   clues.forEach(function (c) { pubClueMap[c.id] = { title: c.title }; });
-  npcs.forEach(function (n) { pubNpcMap[n.id] = { name: (n.name || "NPC") + npcHtag(n) }; });
-  roster().forEach(function (inv) { invMap[inv.id] = { name: invPlain(inv), dead: !!(inv.status && inv.status.dead) }; });
-  var pubMapCtx = { pubLocMap: pubLocMap, pubClueMap: pubClueMap, pubNpcMap: pubNpcMap, invMap: invMap };
+  npcs.forEach(function (n) { pubNpcMap[n.id] = { name: (n.name || "NPC") + npcHtag(n), avatar: n.avatar || "" }; });
+  roster().forEach(function (inv) { invMap[inv.id] = { name: invPlain(inv), dead: !!(inv.status && inv.status.dead), avatar: inv.avatar || "" }; });
+  var pubMapCtx = { pubLocMap: pubLocMap, pubClueMap: pubClueMap, pubNpcMap: pubNpcMap, invMap: invMap, kpAvatar: state.kpAvatar || "", kpName: "KP" };
   function filterRefsBy(arr, lMap, cMap, nMap) {
     if (!Array.isArray(arr) || !arr.length) return [];
     return arr.filter(function (r) {
@@ -5582,7 +5637,7 @@ function redactView() {
       ((privateViews[oid] && privateViews[oid].clues) || []).forEach(function (pc) { clueMapForPl[pc.id] = { title: pc.title }; });
       var copy = Object.assign({ secretOnly: true }, x.dto, { refs: filterRefsBy(x.dto.refs, locMapForPl, clueMapForPl, pubNpcMap) });
       if (x.raw.map && window.COC_MAP) {
-        copy.map = window.COC_MAP.redactMap(x.raw.map, { pubLocMap: locMapForPl, pubClueMap: clueMapForPl, pubNpcMap: pubNpcMap, invMap: invMap });
+        copy.map = window.COC_MAP.redactMap(x.raw.map, { pubLocMap: locMapForPl, pubClueMap: clueMapForPl, pubNpcMap: pubNpcMap, invMap: invMap, kpAvatar: state.kpAvatar || "", kpName: "KP" });
       }
       addPriv(oid, "locations", copy);
     });
@@ -5597,6 +5652,7 @@ function redactView() {
   var cb = combat();
   return {
     title: sc.title || CUR.name, scenes: sc.scenes || [],
+    kpAvatar: state.kpAvatar || "",
     locations: outLocs, clues: clues, npcs: npcs,
     activeMapLocId: (sc.activeMapLocId && _revLoc[sc.activeMapLocId]) ? sc.activeMapLocId : null,
     privateViews: privateViews,
@@ -5667,6 +5723,7 @@ function upsertInvs(list, opts) {
       if (state.running && idx >= 0) {
         var mine = state.investigators[idx];
         if ("items" in inv) mine.items = inv.items;
+        if ("avatar" in inv) mine.avatar = inv.avatar || "";
         if (Array.isArray(inv.weapons)) mine.weapons = inv.weapons;
         if (inv.growth && typeof inv.growth === "object") mine.growth = Object.assign({}, mine.growth || {}, inv.growth);
         if (mine.san && inv.san && inv.san.cur != null) mine.san.cur = clamp(+inv.san.cur || 0, 0, 99);
@@ -5732,10 +5789,10 @@ function viewSig(v) {
   function ent(list, f) { return (list || []).map(f).join("|"); }
   var ms = function (m) { return window.COC_MAP ? window.COC_MAP.mapSig(m) : "-"; };
   return [
-    v.title || "", v.running ? 1 : 0, v.ruleMode || "house", hrSig(v.houseRules), v.activeMapLocId || "",
+    v.title || "", v.kpAvatar || "", v.running ? 1 : 0, v.ruleMode || "house", hrSig(v.houseRules), v.activeMapLocId || "",
     ent(v.locations, function (l) { return l.id + ":" + (l.revealed ? 1 : 0) + ":" + (l.parent || "") + ":" + (l.name || "") + ":" + (l.desc || "").length + ":" + ((l.imgs || []).length) + ":" + refSig(l) + ":" + ms(l.map); }),
     ent(v.clues, function (c) { return c.id + ":" + (c.revealed ? 1 : 0) + ":" + (c.title || "") + ":" + (c.text || "").length + ":" + ((c.imgs || []).length) + ":" + refSig(c); }),
-    ent(v.npcs, function (n) { return n.id + ":" + (n.name || "") + ":" + (n.role || "") + ":" + (n.hpub ? 1 : 0) + ":" + (n.hrole || "") + ":" + (n.appear || []).map(function (a) { return a.loc; }).join(",") + ":" + ((n.imgs || []).length) + ":" + refSig(n); }),
+    ent(v.npcs, function (n) { return n.id + ":" + (n.name || "") + ":" + (n.role || "") + ":" + (n.avatar || "") + ":" + (n.hpub ? 1 : 0) + ":" + (n.hrole || "") + ":" + (n.appear || []).map(function (a) { return a.loc; }).join(",") + ":" + ((n.imgs || []).length) + ":" + refSig(n); }),
     cbSig(v.combat), bcSig(v.bcast), ckSig(v.clock)
   ].join("/");
 }
@@ -5795,6 +5852,7 @@ function applySnap(v) {
   var prevClueCount = (state.scenario.clues || []).length;
   var prevLocCount = (state.scenario.locations || []).length;
   if (v.title != null) state.scenario.title = v.title;
+  if (typeof v.kpAvatar === "string") state.kpAvatar = v.kpAvatar;
   if (v.scenes) state.scenario.scenes = v.scenes;
   if (v.locations) state.scenario.locations = v.locations;
   if (v.clues) state.scenario.clues = v.clues;
@@ -5892,10 +5950,10 @@ function kpSig() {
   [v.clues, v.locations, v.npcs, v.log].forEach(function (list) { (list || []).forEach(function (x) { rf.push(refSig(x)); }); });
   var mp = (v.locations || []).map(function (l) { return window.COC_MAP ? window.COC_MAP.mapSig(l.map) : "-"; }).join(";");
   var pvSig = v.privateViews ? JSON.stringify(v.privateViews).length : 0;
-  var ownSig = roster().map(function (i) { return i.id + ":" + (i.owner || ""); }).join(",");
-  return v.locations.length + "/" + v.clues.length + "/" + v.npcs.length + "/" + c + "/" + roster().length + "/" + ownSig + "/" + (state.log[0] ? state.log[0].id : "0") + "/" + (v.log ? v.log.length : 0) + "/" + (state.running ? 1 : 0) + "/" + ruleMode() + "/" + hrSig(state.houseRules) + "/" + (v.activeMapLocId || "") + "/" + mp + "/" + pvSig + "/" + imgSig(v) + "/" + rf.join(";") + "/" + cbSig(v.combat) + "/" + bcSig(state.bcast) + "/" + ckSig(v.clock);
+  var ownSig = roster().map(function (i) { return i.id + ":" + (i.owner || "") + ":" + (i.avatar || ""); }).join(",");
+  return v.locations.length + "/" + v.clues.length + "/" + v.npcs.length + "/" + c + "/" + (v.kpAvatar || "") + "/" + roster().length + "/" + ownSig + "/" + (state.log[0] ? state.log[0].id : "0") + "/" + (v.log ? v.log.length : 0) + "/" + (state.running ? 1 : 0) + "/" + ruleMode() + "/" + hrSig(state.houseRules) + "/" + (v.activeMapLocId || "") + "/" + mp + "/" + pvSig + "/" + imgSig(v) + "/" + rf.join(";") + "/" + cbSig(v.combat) + "/" + bcSig(state.bcast) + "/" + ckSig(v.clock);
 }
-function plSig() { ensureTags(); var h = 0; var on = onstageInvs(); on.forEach(function (i) { var s = (i.name||"") + "|" + (i.items||"") + "|" + (i.concept||"") + "|" + (i.occupation||"") + "|" + (i.hp && i.hp.cur) + "|" + (i.san && i.san.cur) + "|" + (i.luck && i.luck.cur) + "|" + (i.mp && i.mp.cur) + "|" + JSON.stringify(i.attributes||{}) + "|" + JSON.stringify(i.skills||{}); for (var k = 0; k < s.length; k++) { h = (h * 31 + s.charCodeAt(k)) >>> 0; } }); return on.length + "/" + myLogs().length + "/" + (state.log[0] ? state.log[0].id : "0") + "/" + h; }
+function plSig() { ensureTags(); var h = 0; var on = onstageInvs(); on.forEach(function (i) { var s = (i.name||"") + "|" + (i.avatar||"") + "|" + (i.items||"") + "|" + (i.concept||"") + "|" + (i.occupation||"") + "|" + (i.hp && i.hp.cur) + "|" + (i.san && i.san.cur) + "|" + (i.luck && i.luck.cur) + "|" + (i.mp && i.mp.cur) + "|" + JSON.stringify(i.attributes||{}) + "|" + JSON.stringify(i.skills||{}); for (var k = 0; k < s.length; k++) { h = (h * 31 + s.charCodeAt(k)) >>> 0; } }); return on.length + "/" + myLogs().length + "/" + (state.log[0] ? state.log[0].id : "0") + "/" + h; }
 
 /* ============================================================
    检定广播 —— KP 一次把几个检定项摊给几个调查员，各人挑一项点了就掷
@@ -6278,9 +6336,19 @@ function renderChat() {
     var d = new Date(m.ts || 0);
     var tt = pad2(d.getHours()) + ":" + pad2(d.getMinutes()) + ":" + pad2(d.getSeconds());
     var wh = m.to ? ('<span class="whisper-tag">🔒 密语' + (m.toName ? " → " + esc(m.toName) : "") + "</span>") : "";
-    return '<div class="chat-row ' + (m.from === meId ? "me" : "peer") + (m.to ? " whisper" : "") + '"><div class="chat-meta">' + wh + esc(m.name || chatNameDefault()) + " · " + roleTag(m.role) + (m.inv ? "（" + esc(m.inv) + "）" : "") + " · " + tt + "</div>" +
+    var chatAv = "";
+    if (m.role === "kp") {
+      chatAv = avatarHtml(state.kpAvatar || "", m.name || "KP", "kp", { size: 20 });
+    } else if (m.role === "pl") {
+      var cinv = state.investigators.filter(function (i) { return m.from && i.owner === m.from; })[0];
+      chatAv = avatarHtml(cinv ? cinv.avatar : "", m.inv || m.name || "PL", "pc", { size: 20 });
+    } else {
+      chatAv = avatarHtml("", m.name || "OB", "kp", { size: 20 });
+    }
+    return '<div class="chat-row ' + (m.from === meId ? "me" : "peer") + (m.to ? " whisper" : "") + '"><div class="chat-meta">' + chatAv + wh + '<span>' + esc(m.name || chatNameDefault()) + " · " + roleTag(m.role) + (m.inv ? "（" + esc(m.inv) + "）" : "") + " · " + tt + "</span></div>" +
       '<div class="chat-bub">' + esc(m.text) + "</div></div>";
   }).join("") : '<span class="dim">还没有聊天。联机后可在此随时交流。</span>';
+  bindImgs(box);
   if (atBottom || box.__stick) box.scrollTop = box.scrollHeight;
   var st = $("chatStatus");
   if (st) st.textContent = NET.online ? ("已联机 · " + NET.chat.length + " 条") : "未联机";
@@ -6365,6 +6433,8 @@ function handleEvent(e) {
       if (rk) triggerAutoSfx(rk);
     });
     var c = prunePlInvs(e.from, p.inv || []);
+    var missAvs = (p.inv || []).map(function (i) { return i && i.avatar; }).filter(function (id) { return id && !imgGet(id); });
+    if (missAvs.length) requestImgs(missAvs);
     if (b && curTab() !== "dice") bumpUnread("talk", 1);
     if (a || b || c) { save(); renderAll(); renderNetPublic(); }
     if (NET.role === "kp") NET.dirty = true;   /* KP folds it into next snapshot */
@@ -7878,8 +7948,8 @@ var __COC_RT = {
   save: save, publishNow: publishNow, renderAll: renderAll, renderSanPanel: renderSanPanel,
   renderChars: renderChars, renderPool: renderPool, renderNetPublic: renderNetPublic,
   updateActiveChip: updateActiveChip, isKpSide: isKpSide, canAct: canAct,
-  findIn: findIn, findInv: findInv, roster: roster, myInv: myInv, activeInv: activeInv,
-  derived: derived, invPlain: invPlain, invLabel: invLabel, npcHtag: npcHtag, nameOf: nameOf,
+  findIn: findIn, findInv: findInv, roster: roster, myInv: myInv, activeInv: activeInv, isLocalInv: isLocalInv,
+  derived: derived, invPlain: invPlain, invLabel: invLabel, npcHtag: npcHtag, nameOf: nameOf, avatarHtml: avatarHtml, openImg: openImg,
   locChain: locChain, switchTab: switchTab, curTab: curTab, bcPending: bcPending,
   flashChip: flashChip, logShow: logShow, focusRowName: focusRowName,
   imgGet: imgGet, imgPut: imgPut, imgDrop: imgDrop, imgUsedBytes: imgUsedBytes, imgImportMap: imgImportMap,
@@ -7946,6 +8016,7 @@ function applyObGuard() {
  "addWeapon", "updWeapon", "delWeapon", "resetDailySan", "madRollInt", "madRollTable", "madApplyPhobia",
  "toggleTargetVis", "clearTargetVis", "exportReplayHtml", "exportReplayMd", "restartDesktopServer", "startPublicTunnel", "stopPublicTunnel",
  "audioPlaySfx", "audioStop", "audioAddFiles", "audioPlayTrack", "audioToggleAuto", "audioToggleAutoRule", "audioAutoAll", "audioToggleTrackLoop", "audioRemoveTrack",
+ "clearAvatarCurrent",
  "mapCreateFirstLoc", "mapOpenStudio", "mapUploadBase", "mapUseExistingImg", "mapRemoveBase", "mapProjectCurrent",
  "mapToggleFog", "mapSetTool", "mapSetBrush", "mapFogUndo", "mapFogReset", "mapFogRevealAll",
  "mapQuickAdd", "mapAddProp", "mapPinField", "mapPinAddRef", "mapPinToggleRef", "mapPinDelRef", "mapPlPinAddRef", "mapPlPinDelRef", "mapPinToggleHide", "mapPinToggleProp", "mapPinDelete", "mapToggleOverlay", "mapTogglePlDoodle", "mapSetDoodleColor", "mapClearDoodles",

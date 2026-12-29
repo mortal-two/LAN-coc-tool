@@ -13,6 +13,7 @@
   <h1>克苏鲁的呼唤<small id="modeSubtitle">跑团助手 · 守密人端</small></h1>
   <div class="spacer"></div>
   <div class="chips" style="align-items:center">
+    <button type="button" class="kp-av-btn kp-only" id="kpAvatarBtn" onclick="app.openAvatarStudio('kp')" title="点击上传 / 更换 KP 头像立绘（同步到对话与地图）"></button>
     <span class="chip" id="modeChip" title="点击切换身份" onclick="app.switchRole()"></span>
     <span class="chip" id="campChip" onclick="app.openCampaign()" title="切换或管理团本">团本</span>
     <span class="chip" id="syncChip" onclick="app.syncChipClick()">⏹ 未联机</span>
@@ -864,6 +865,7 @@
             <span class="dim">放置：</span>
             <select id="mapAddPcSel" onchange="app.mapQuickAdd('pc', this.value); this.value=''"><option value="">+ 调查员</option></select>
             <select id="mapAddNpcSel" onchange="app.mapQuickAdd('npc', this.value); this.value=''"><option value="">+ NPC</option></select>
+            <button type="button" class="sm ghost" onclick="app.mapQuickAdd('kp', '__kp')" title="在地图上放置守密人 KP 头像标记">★ + KP</button>
             <select id="mapAddLocSel" onchange="app.mapQuickAdd('loc', this.value); this.value=''"><option value="">+ 子地点</option></select>
             <select id="mapAddClueSel" onchange="app.mapQuickAdd('clue', this.value); this.value=''"><option value="">+ 线索</option></select>
             <span class="map-prop-chips" id="mapPropChips"></span>
@@ -940,6 +942,13 @@
   </div>
 </div>
 
+<div id="avatarModal" class="modal-mask" style="display:none" onclick="if(event.target===this)app.closeAvatarStudio()">
+  <div class="modal" style="width:min(680px,100%)">
+    <div class="modal-head"><h2 id="avatarModalTitle" style="margin:0;border:none;padding:0">🎨 头像 / 立绘工坊</h2><div class="spacer"></div><button class="sm ghost" onclick="app.closeAvatarStudio()">关闭 ✕</button></div>
+    <div class="modal-body" id="avatarModalBody"></div>
+  </div>
+</div>
+
 <div id="qrModal" class="modal-mask" style="display:none" onclick="if(event.target===this)app.closeQrModal()">
   <div class="modal" style="width:min(420px,100%)">
     <div class="modal-head"><h2 style="margin:0;border:none;padding:0" id="qrModalTitle">📱 局域网扫码进房</h2><div class="spacer"></div><button class="sm ghost" onclick="app.closeQrModal()">关闭 ✕</button></div>
@@ -974,6 +983,7 @@
 <script src="js/qr-lite.js"></script>
 <script src="js/map-board.js"></script>
 <script src="js/console-app.js"></script>
+<script src="js/avatar-ui.js"></script>
 <script src="js/scenario-tools.js"></script>
 <script src="js/ob-ui.js"></script>
 <script src="js/map-ui.js"></script>

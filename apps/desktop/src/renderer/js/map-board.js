@@ -81,7 +81,7 @@
 
   function normalizePin(p) {
     if (!p || typeof p !== "object" || !p.id) return null;
-    var kind = /^(pc|npc|loc|clue|prop)$/.test(p.kind) ? p.kind : "prop";
+    var kind = /^(pc|npc|kp|loc|clue|prop)$/.test(p.kind) ? p.kind : "prop";
     var out = {
       id: String(p.id),
       kind: kind,
@@ -167,6 +167,7 @@
         var npcInfo = p.refId ? pubNpcMap[p.refId] : null;
         if (!npcInfo) continue;
         dto.liveName = npcInfo.name || dto.label || "NPC";
+        if (npcInfo.avatar) dto.avatar = String(npcInfo.avatar);
       } else if (p.kind === "clue") {
         var clueInfo = p.refId ? pubClueMap[p.refId] : null;
         if (!clueInfo) continue;
@@ -181,7 +182,11 @@
         if (invInfo) {
           dto.liveName = invInfo.name || dto.label || "调查员";
           dto.dead = !!invInfo.dead;
+          if (invInfo.avatar) dto.avatar = String(invInfo.avatar);
         }
+      } else if (p.kind === "kp") {
+        dto.liveName = ctx.kpName || dto.label || "KP";
+        if (ctx.kpAvatar) dto.avatar = String(ctx.kpAvatar);
       }
       if (Array.isArray(p.refs) && p.refs.length) {
         dto.refs = p.refs.filter(function (r) {
@@ -221,7 +226,7 @@
     var overlays = Array.isArray(raw.overlays) ? raw.overlays : [];
     var ps = pins.map(function (p) {
       var rs = Array.isArray(p.refs) ? p.refs.map(function (r) { return r.t + r.id + (r.pub === false ? ":0" : ":1"); }).join(",") : "";
-      return [p.id, p.kind, p.refId || "", p.x, p.y, p.label || "", p.liveName || "", p.icon || "", p.status || "", p.color || "", p.hidden ? 1 : 0, p.dead ? 1 : 0, rs].join(".");
+      return [p.id, p.kind, p.refId || "", p.x, p.y, p.label || "", p.liveName || "", p.avatar || "", p.icon || "", p.status || "", p.color || "", p.hidden ? 1 : 0, p.dead ? 1 : 0, rs].join(".");
     }).join(";");
     var os = overlays.map(function (o) {
       return [o.id, o.imgId, o.revealed ? 1 : 0, o.x, o.y, o.w, o.h].join(".");
@@ -307,12 +312,49 @@
     return { action: "no_map", name: (curLoc && curLoc.name) || "当前地图", isBlank: true };
   }
 
+  var AVATAR_BG_PALETTE = [
+    "#235243", "#2b4269", "#5c2a3a", "#5c421d",
+    "#3d2e61", "#1d4f5c", "#543b24", "#354f29"
+  ];
+
+  function avatarInitials(rawName, fallback) {
+    var s = String(rawName || "").trim();
+    s = s.replace(/[（(][^）)]*[）)]\s*$/g, "").trim();
+    if (s.indexOf("·") > 0) s = s.split("·")[0].trim();
+    else if (s.indexOf("•") > 0) s = s.split("•")[0].trim();
+    if (!s) return String(fallback || "?").slice(0, 2);
+    if (/^[A-Za-z0-9\s._-]+$/.test(s)) {
+      var words = s.split(/[\s._-]+/).filter(Boolean);
+      if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
+      return s.replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase() || String(fallback || "?").slice(0, 2);
+    }
+    var chars = Array.from(s.replace(/\s+/g, ""));
+    return chars.slice(0, 2).join("") || String(fallback || "?").slice(0, 2);
+  }
+
+  function avatarColor(rawName, kind, dead) {
+    var ring = kind === "pc" ? (dead ? "#9a95a8" : "#6fe3b0")
+      : (kind === "npc" ? "#eb857a" : (kind === "kp" ? "#f2cf74" : "#c8a24b"));
+    if (dead) return { bg: "#3b3844", fg: "#d6d1e0", ring: ring };
+    var key = String(rawName || kind || "coc").trim();
+    var h = 2166136261;
+    for (var i = 0; i < key.length; i++) {
+      h ^= key.charCodeAt(i);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    var bg = kind === "kp" ? "#4b3812" : AVATAR_BG_PALETTE[h % AVATAR_BG_PALETTE.length];
+    return { bg: bg, fg: "#f9eed4", ring: ring };
+  }
+
   function defaultPinVisual(pin) {
     if (pin.kind === "pc") {
       return { bg: pin.dead ? "#4a4854" : "#1c5b43", border: pin.dead ? "#9a95a8" : "#6fe3b0", icon: pin.dead ? "💀" : (pin.icon || "🕵️") };
     }
     if (pin.kind === "npc") {
       return { bg: "#5d262c", border: pin.color || "#eb857a", icon: pin.icon || "👤" };
+    }
+    if (pin.kind === "kp") {
+      return { bg: "#4b3812", border: pin.color || "#f2cf74", icon: pin.icon || "★" };
     }
     if (pin.kind === "loc") {
       return { bg: "#4e3c14", border: pin.color || "#f0ca6b", icon: pin.icon || "📍" };
@@ -348,6 +390,7 @@
       img: null,
       imgIdLoaded: "",
       overlayImgs: {}, // imgId -> HTMLImageElement
+      avatarImgs: {}, // imgId -> HTMLImageElement
       isKp: !!opts.isKp,
       tool: "select", // select | ping | fog_reveal_rect | fog_hide_rect | fog_reveal_brush | fog_hide_brush
       brushSize: 0.055,
@@ -532,19 +575,37 @@
       return null;
     }
 
+    function loadAvatarImg(imgId) {
+      if (!imgId || !root.Image) return null;
+      var cached = state.avatarImgs[imgId];
+      if (cached) return (cached.complete && cached.naturalWidth > 0) ? cached : null;
+      var data = state.getImgData(imgId);
+      if (!data) return null;
+      var im = new root.Image();
+      state.avatarImgs[imgId] = im;
+      im.onload = function () { scheduleDraw(); };
+      im.onerror = function () { delete state.avatarImgs[imgId]; };
+      im.src = data;
+      return (im.complete && im.naturalWidth > 0) ? im : null;
+    }
+
     function drawPin(p) {
       var meta = state.resolvePinMeta(p) || {};
-      var vis = defaultPinVisual({ kind: p.kind, color: p.color, icon: p.icon, dead: meta.dead || p.dead });
+      var isDead = !!(meta.dead || p.dead);
+      var vis = defaultPinVisual({ kind: p.kind, color: p.color, icon: p.icon, dead: isDead });
       var pt = normToScreen(p.x, p.y);
       var selected = p.id === state.selectedPinId;
       var hovered = p.id === state.hoverPinId;
       var isHidden = !!meta.hidden || !!p.hidden;
       var hasSubMap = p.kind === "loc" && !!(meta.hasMap || p.hasMap);
+      var isAvatarPin = (p.kind === "pc" || p.kind === "npc" || p.kind === "kp");
 
       ctx.save();
       if (isHidden && state.isKp) ctx.globalAlpha = 0.68;
 
-      var rad = selected ? 20 : (hovered ? 19 : 17);
+      var rad = isAvatarPin
+        ? (selected ? 22 : (hovered ? 20.5 : 19))
+        : (selected ? 20 : (hovered ? 19 : 17));
 
       // 1. High-contrast outer dark halo so the circular pin pops on both bright parchment & dark maps
       ctx.beginPath();
@@ -561,30 +622,105 @@
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // 3. Main circular badge fill + bold bright border circle
-      ctx.beginPath();
-      ctx.arc(pt.x, pt.y, rad, 0, Math.PI * 2);
-      ctx.fillStyle = vis.bg;
-      ctx.fill();
-      ctx.lineWidth = selected ? 3.2 : (hovered ? 2.8 : 2.4);
-      if (isHidden) ctx.setLineDash([4, 3]);
-      ctx.strokeStyle = selected ? "#fff2bf" : vis.border;
-      ctx.stroke();
-      ctx.setLineDash([]);
+      if (isAvatarPin) {
+        var avId = meta.avatar || p.avatar || "";
+        var avImg = avId ? loadAvatarImg(avId) : null;
+        var dispName = meta.text || p.liveName || p.label || (p.kind === "kp" ? "KP" : (p.kind === "pc" ? "调查员" : "NPC"));
+        var pal = avatarColor(dispName, p.kind, isDead);
 
-      // 4. Crisp inner white highlight rim for unmistakable readability
-      ctx.beginPath();
-      ctx.arc(pt.x, pt.y, rad - 2, 0, Math.PI * 2);
-      ctx.lineWidth = 0.9;
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
-      ctx.stroke();
+        // 3a. Circular clip for portrait photo OR default name-image
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, rad - 0.8, 0, Math.PI * 2);
+        ctx.clip();
 
-      // 5. Centered small icon
-      ctx.font = (selected ? 18 : 16) + "px 'Segoe UI Emoji','Apple Color Emoji','Noto Color Emoji',sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillStyle = "#fff";
-      ctx.fillText(vis.icon, pt.x, pt.y + 1);
+        if (avImg) {
+          var iw = avImg.naturalWidth || avImg.width;
+          var ih = avImg.naturalHeight || avImg.height;
+          var side = Math.min(iw, ih);
+          var sx = Math.max(0, (iw - side) / 2);
+          // Bias slightly upward on vertical portraits so the face sits centered in the circular pin
+          var sy = ih > iw ? Math.max(0, (ih - side) * 0.2) : Math.max(0, (ih - side) / 2);
+          ctx.drawImage(avImg, sx, sy, side, side, pt.x - rad, pt.y - rad, rad * 2, rad * 2);
+          if (isDead) {
+            ctx.fillStyle = "rgba(22, 20, 30, 0.56)";
+            ctx.fillRect(pt.x - rad, pt.y - rad, rad * 2, rad * 2);
+          }
+        } else {
+          // Default circular name-avatar image (名字图片)
+          var grad = ctx.createRadialGradient(pt.x - rad * 0.3, pt.y - rad * 0.35, 2, pt.x, pt.y, rad * 1.1);
+          grad.addColorStop(0, "rgba(255,255,255,0.16)");
+          grad.addColorStop(1, "rgba(0,0,0,0.22)");
+          ctx.fillStyle = pal.bg;
+          ctx.fillRect(pt.x - rad, pt.y - rad, rad * 2, rad * 2);
+          ctx.fillStyle = grad;
+          ctx.fillRect(pt.x - rad, pt.y - rad, rad * 2, rad * 2);
+
+          var abbr = avatarInitials(dispName, p.kind === "kp" ? "KP" : (p.kind === "pc" ? "PL" : "NP"));
+          var fSize = abbr.length <= 1 ? Math.round(rad * 0.82) : Math.round(rad * 0.64);
+          ctx.font = "700 " + fSize + "px 'Microsoft YaHei','PingFang SC',sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = pal.fg;
+          ctx.fillText(abbr, pt.x, pt.y + 1);
+        }
+        ctx.restore();
+
+        // 3b. Bold role-colored outer ring + inner rim
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, rad, 0, Math.PI * 2);
+        ctx.lineWidth = selected ? 3.2 : (hovered ? 2.8 : 2.5);
+        if (isHidden) ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = selected ? "#fff2bf" : vis.border;
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, rad - 2, 0, Math.PI * 2);
+        ctx.lineWidth = 0.9;
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.34)";
+        ctx.stroke();
+
+        if (isDead) {
+          ctx.beginPath();
+          ctx.arc(pt.x + rad - 2, pt.y + rad - 2, 7.5, 0, Math.PI * 2);
+          ctx.fillStyle = "#1c1824";
+          ctx.fill();
+          ctx.lineWidth = 1.4;
+          ctx.strokeStyle = "#d96b6b";
+          ctx.stroke();
+          ctx.font = "10px 'Segoe UI Emoji','Apple Color Emoji','Noto Color Emoji',sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = "#fff";
+          ctx.fillText("💀", pt.x + rad - 2, pt.y + rad - 1.5);
+        }
+      } else {
+        // 3. Main circular badge fill + bold bright border circle
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, rad, 0, Math.PI * 2);
+        ctx.fillStyle = vis.bg;
+        ctx.fill();
+        ctx.lineWidth = selected ? 3.2 : (hovered ? 2.8 : 2.4);
+        if (isHidden) ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = selected ? "#fff2bf" : vis.border;
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // 4. Crisp inner white highlight rim for unmistakable readability
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, rad - 2, 0, Math.PI * 2);
+        ctx.lineWidth = 0.9;
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
+        ctx.stroke();
+
+        // 5. Centered small icon
+        ctx.font = (selected ? 18 : 16) + "px 'Segoe UI Emoji','Apple Color Emoji','Noto Color Emoji',sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "#fff";
+        ctx.fillText(vis.icon, pt.x, pt.y + 1);
+      }
 
       if (isHidden && state.isKp) {
         ctx.font = "11px sans-serif";
@@ -1696,6 +1832,7 @@
         if (c && Array.isArray(c.imgs)) c.imgs.forEach(function (m) { if (m && m.id) grab(m.id); });
       });
       (cleanSc.npcs || []).forEach(function (n) {
+        if (n && n.avatar) grab(n.avatar);
         if (n && Array.isArray(n.imgs)) n.imgs.forEach(function (m) { if (m && m.id) grab(m.id); });
       });
     }
@@ -1710,6 +1847,8 @@
 
   var api = {
     PROP_PRESETS: PROP_PRESETS,
+    avatarInitials: avatarInitials,
+    avatarColor: avatarColor,
     normalizeMap: normalizeMap,
     redactMap: redactMap,
     mapSig: mapSig,
