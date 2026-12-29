@@ -974,4 +974,23 @@ test('map tokens spawn in off-map staging tray and share KP/PL move & lock permi
   assert.equal(mapBoard.canDragPin(lockedNpc, { isKp: true, canAct: true }), false);
   assert.equal(mapBoard.canToggleLockPin(unlockedNpc, { isKp: true, canAct: true }), true);
   assert.equal(mapBoard.canToggleLockPin(unlockedNpc, { isKp: false, canAct: true }), false);
+
+  // Auto-sync PC tokens on card upload/add (spawns in off-map tray) & card delete (removes from all maps)
+  const locs = [
+    { id: 'l1', name: '大厅', map: { imgId: 'img1', pins: [{ id: 'n_stay', kind: 'npc', refId: 'npc1', x: 0.4, y: 0.5 }] } },
+    { id: 'l2', name: '地下室', map: { imgId: 'img2', pins: [] } },
+    { id: 'l3', name: '无图地点', map: null }
+  ];
+  const added1 = mapBoard.ensurePcPinsInTray(locs, ['invA', 'invB']);
+  assert.equal(added1, 4); // 2 investigators x 2 mapped locations
+  assert.equal(locs[0].map.pins.filter(p => p.kind === 'pc').length, 2);
+  assert.equal(locs[1].map.pins.filter(p => p.kind === 'pc').length, 2);
+  assert.ok(locs[0].map.pins.filter(p => p.kind === 'pc').every(p => p.x > 1.0 && p.locked === false));
+  // Idempotent: re-syncing existing PC cards does not duplicate pins
+  assert.equal(mapBoard.ensurePcPinsInTray(locs, ['invA']), 0);
+  // Deleting invA removes invA tokens from every map while preserving invB and NPC pins
+  const removed = mapBoard.removePcPins(locs, ['invA']);
+  assert.equal(removed.length, 2);
+  assert.deepEqual(locs[0].map.pins.map(p => p.refId), ['npc1', 'invB']);
+  assert.deepEqual(locs[1].map.pins.map(p => p.refId), ['invB']);
 });

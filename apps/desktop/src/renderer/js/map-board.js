@@ -36,6 +36,116 @@
     return r4(v);
   }
 
+  function clampPinCoord(n) {
+    var v = Number(n);
+    if (!isFinite(v)) return 0.5;
+    if (v < -0.45) return -0.45;
+    if (v > 1.45) return 1.45;
+    return r4(v);
+  }
+
+  function canDragPin(pin, opts) {
+    if (!pin || pin.locked) return false;
+    opts = opts || {};
+    if (opts.isKp) return true;
+    if (opts.canAct && pin.kind === "pc") return true;
+    return false;
+  }
+
+  function canToggleLockPin(pin, opts) {
+    if (!pin) return false;
+    opts = opts || {};
+    if (opts.isKp) return true;
+    if (opts.canAct && pin.kind === "pc") return true;
+    return false;
+  }
+
+  function nextOffMapPos(pins) {
+    var list = Array.isArray(pins) ? pins : [];
+    var cols = [1.075, 1.155, 1.235];
+    var rows = 7;
+    for (var c = 0; c < cols.length; c++) {
+      for (var r = 0; r < rows; r++) {
+        var cx = cols[c];
+        var cy = r4(0.11 + r * 0.13);
+        var busy = list.some(function (p) {
+          return p && Math.abs((+p.x || 0) - cx) < 0.055 && Math.abs((+p.y || 0) - cy) < 0.09;
+        });
+        if (!busy) return { x: cx, y: cy };
+      }
+    }
+    var n = list.length;
+    return { x: r4(1.075 + (n % 3) * 0.08), y: r4(0.11 + ((Math.floor(n / 3)) % 7) * 0.13) };
+  }
+
+  function ensurePcPinsInTray(locations, invIds, opts) {
+    opts = opts || {};
+    var locs = Array.isArray(locations) ? locations : [];
+    var ids = Array.isArray(invIds) ? invIds.filter(Boolean) : [];
+    if (!locs.length || !ids.length) return 0;
+    var added = 0;
+    for (var li = 0; li < locs.length; li++) {
+      var loc = locs[li];
+      if (!loc || !loc.map || !loc.map.imgId) continue;
+      if (!Array.isArray(loc.map.pins)) loc.map.pins = [];
+      for (var ii = 0; ii < ids.length; ii++) {
+        var invId = String(ids[ii]);
+        var exists = false;
+        for (var pi = 0; pi < loc.map.pins.length; pi++) {
+          var ep = loc.map.pins[pi];
+          if (ep && ep.kind === "pc" && ep.refId === invId) { exists = true; break; }
+        }
+        if (exists) continue;
+        var pos = nextOffMapPos(loc.map.pins);
+        var pid = typeof opts.makeId === "function" ? String(opts.makeId(invId, loc)) : ("p_pc_" + invId);
+        var suffix = 1;
+        while (loc.map.pins.some(function (x) { return x && x.id === pid; })) {
+          pid = "p_pc_" + invId + "_" + (suffix++);
+        }
+        loc.map.pins.push({
+          id: pid,
+          kind: "pc",
+          refId: invId,
+          x: pos.x,
+          y: pos.y,
+          label: "",
+          icon: "",
+          color: "",
+          status: "",
+          hidden: false,
+          locked: false,
+          kpNote: ""
+        });
+        added += 1;
+      }
+    }
+    return added;
+  }
+
+  function removePcPins(locations, invIds) {
+    var locs = Array.isArray(locations) ? locations : [];
+    var ids = Array.isArray(invIds) ? invIds.filter(Boolean) : [];
+    if (!locs.length || !ids.length) return [];
+    var rm = {};
+    for (var i = 0; i < ids.length; i++) rm[String(ids[i])] = true;
+    var removedIds = [];
+    for (var li = 0; li < locs.length; li++) {
+      var loc = locs[li];
+      if (!loc || !loc.map || !Array.isArray(loc.map.pins)) continue;
+      var kept = [];
+      for (var pi = 0; pi < loc.map.pins.length; pi++) {
+        var p = loc.map.pins[pi];
+        if (p && p.kind === "pc" && rm[String(p.refId || "")]) {
+          if (p.id) removedIds.push(p.id);
+        } else {
+          kept.push(p);
+        }
+      }
+      loc.map.pins = kept;
+    }
+    return removedIds;
+  }
+
   function normalizeFogOp(op) {
     if (!op || typeof op !== "object") return null;
     var mode = op.mode === "hide" ? "hide" : "reveal";
@@ -86,13 +196,14 @@
       id: String(p.id),
       kind: kind,
       refId: p.refId ? String(p.refId) : "",
-      x: clamp01(p.x),
-      y: clamp01(p.y),
+      x: clampPinCoord(p.x),
+      y: clampPinCoord(p.y),
       label: String(p.label || "").slice(0, 60),
       icon: String(p.icon || "").slice(0, 8),
       color: String(p.color || "").slice(0, 24),
       status: String(p.status || "").slice(0, 24),
       hidden: !!p.hidden,
+      locked: !!p.locked,
       kpNote: String(p.kpNote || "").slice(0, 300),
       refs: normalizePinRefs(p.refs)
     };
@@ -161,7 +272,8 @@
         label: p.label,
         icon: p.icon,
         color: p.color,
-        status: p.status
+        status: p.status,
+        locked: !!p.locked
       };
       if (p.kind === "npc") {
         var npcInfo = p.refId ? pubNpcMap[p.refId] : null;
@@ -226,7 +338,7 @@
     var overlays = Array.isArray(raw.overlays) ? raw.overlays : [];
     var ps = pins.map(function (p) {
       var rs = Array.isArray(p.refs) ? p.refs.map(function (r) { return r.t + r.id + (r.pub === false ? ":0" : ":1"); }).join(",") : "";
-      return [p.id, p.kind, p.refId || "", p.x, p.y, p.label || "", p.liveName || "", p.avatar || "", p.icon || "", p.status || "", p.color || "", p.hidden ? 1 : 0, p.dead ? 1 : 0, rs].join(".");
+      return [p.id, p.kind, p.refId || "", p.x, p.y, p.label || "", p.liveName || "", p.avatar || "", p.icon || "", p.status || "", p.color || "", p.hidden ? 1 : 0, p.locked ? 1 : 0, p.dead ? 1 : 0, rs].join(".");
     }).join(";");
     var os = overlays.map(function (o) {
       return [o.id, o.imgId, o.revealed ? 1 : 0, o.x, o.y, o.w, o.h].join(".");
@@ -392,6 +504,7 @@
       overlayImgs: {}, // imgId -> HTMLImageElement
       avatarImgs: {}, // imgId -> HTMLImageElement
       isKp: !!opts.isKp,
+      canAct: opts.canAct !== undefined ? !!opts.canAct : !!opts.isKp,
       tool: "select", // select | ping | fog_reveal_rect | fog_hide_rect | fog_reveal_brush | fog_hide_brush
       brushSize: 0.055,
       selectedPinId: null,
@@ -416,6 +529,8 @@
       onCanvasDblClick: opts.onCanvasDblClick || function () {},
       onViewChange: opts.onViewChange || function () {},
       onMapMutate: opts.onMapMutate || function () {},
+      onPinMove: opts.onPinMove || function () {},
+      onLockedDragAttempt: opts.onLockedDragAttempt || function () {},
       onPing: opts.onPing || function () {},
       onDoodle: opts.onDoodle || function () {}
     };
@@ -442,12 +557,19 @@
       return { w: 1600, h: 1000 };
     }
 
+    function hasOffMapPins() {
+      var pins = (state.map && Array.isArray(state.map.pins)) ? state.map.pins : [];
+      return pins.some(function (p) { return p && (p.x > 1.005 || p.x < -0.005); });
+    }
+
     function fitView() {
       var sz = cssSize(), md = mapDims();
       var pad = 20;
-      var sc = Math.min((sz.w - pad * 2) / md.w, (sz.h - pad * 2) / md.h);
+      var extraRight = (state.isKp || hasOffMapPins()) ? 0.24 : 0;
+      var totalW = md.w * (1 + extraRight);
+      var sc = Math.min((sz.w - pad * 2) / totalW, (sz.h - pad * 2) / md.h);
       state.scale = Math.max(0.1, Math.min(3, sc || 1));
-      state.tx = (sz.w - md.w * state.scale) / 2;
+      state.tx = (sz.w - totalW * state.scale) / 2;
       state.ty = (sz.h - md.h * state.scale) / 2;
       scheduleDraw();
     }
@@ -722,9 +844,23 @@
         ctx.fillText(vis.icon, pt.x, pt.y + 1);
       }
 
+      if (p.locked) {
+        ctx.beginPath();
+        ctx.arc(pt.x - rad + 2, pt.y - rad + 2, 7.5, 0, Math.PI * 2);
+        ctx.fillStyle = "#1d1826";
+        ctx.fill();
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = "#f2cf74";
+        ctx.stroke();
+        ctx.font = "9px 'Segoe UI Emoji','Apple Color Emoji','Noto Color Emoji',sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "#ffe699";
+        ctx.fillText("🔒", pt.x - rad + 2, pt.y - rad + 2.5);
+      }
       if (isHidden && state.isKp) {
         ctx.font = "11px sans-serif";
-        ctx.fillText("🔒", pt.x + rad - 1, pt.y - rad + 1);
+        ctx.fillText("👁", pt.x + rad - 1, pt.y - rad + 1);
       }
       if (hasSubMap) {
         ctx.beginPath();
@@ -820,6 +956,32 @@
         ctx.font = "14px 'Microsoft YaHei', sans-serif";
         ctx.textAlign = "center";
         ctx.fillText("⏳ 正在同步底图…", state.tx + dw / 2, state.ty + dh / 2);
+      }
+
+      // Off-map staging tray right beside the map (newly created tokens spawn here and drag onto the map)
+      if (state.isKp || hasOffMapPins()) {
+        var trayX = state.tx + dw * 1.025;
+        var trayY = state.ty + dh * 0.015;
+        var trayW = Math.max(88, dw * 0.21);
+        var trayH = Math.max(120, dh * 0.97);
+        ctx.save();
+        roundRectPath(ctx, trayX, trayY, trayW, trayH, 10);
+        ctx.fillStyle = "rgba(26, 21, 36, 0.72)";
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([6, 5]);
+        ctx.strokeStyle = "rgba(200, 162, 75, 0.48)";
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.font = "600 11.5px 'Microsoft YaHei', sans-serif";
+        ctx.fillStyle = "rgba(242, 207, 116, 0.85)";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.fillText("♟ 棋子备选区", trayX + trayW / 2, trayY + 8);
+        ctx.font = "10.5px 'Microsoft YaHei', sans-serif";
+        ctx.fillStyle = "rgba(184, 174, 200, 0.72)";
+        ctx.fillText("拖进地图 · 放好可锁", trayX + trayW / 2, trayY + 24);
+        ctx.restore();
       }
 
       // Secret area / hidden room overlays (revealed pop seamlessly onto base map;
@@ -1054,8 +1216,10 @@
       if (hit) {
         state.selectedPinId = hit.id;
         state.onSelectPin(hit);
-        if (state.isKp) {
+        if (canDragPin(hit, { isKp: state.isKp, canAct: state.canAct })) {
           state.drag = { mode: "pin", pin: hit, startSx: pt.x, startSy: pt.y, moved: false };
+        } else if (hit.locked && canToggleLockPin(hit, { isKp: state.isKp, canAct: state.canAct })) {
+          state.drag = { mode: "pin_locked", pin: hit, startSx: pt.x, startSy: pt.y, moved: false, warned: false };
         } else {
           state.drag = { mode: "pin_tap", pin: hit, startSx: pt.x, startSy: pt.y, moved: false };
         }
@@ -1106,9 +1270,14 @@
         if (Math.hypot(pt.x - d.startSx, pt.y - d.startSy) > 4) d.moved = true;
         if (d.moved) {
           var nm = screenToNorm(pt.x, pt.y);
-          d.pin.x = clamp01(nm.x);
-          d.pin.y = clamp01(nm.y);
+          d.pin.x = r4(clampPinCoord(nm.x));
+          d.pin.y = r4(clampPinCoord(nm.y));
           scheduleDraw();
+        }
+      } else if (d.mode === "pin_locked") {
+        if (Math.hypot(pt.x - d.startSx, pt.y - d.startSy) > 6) {
+          d.moved = true;
+          if (!d.warned) { d.warned = true; state.onLockedDragAttempt(d.pin); }
         }
       } else if (d.mode === "pin_tap") {
         if (Math.hypot(pt.x - d.startSx, pt.y - d.startSy) > 6) {
@@ -1143,8 +1312,14 @@
           state.onDoodle({ points: d.stroke.points.slice(), color: d.stroke.color, by: d.stroke.by });
         }
       } else if (d.mode === "pin") {
-        if (d.moved) state.onMapMutate("move_pin");
-        else state.onPinActivate(d.pin);
+        if (d.moved) {
+          state.onPinMove(d.pin);
+          if (state.isKp) state.onMapMutate("move_pin");
+        } else {
+          state.onPinActivate(d.pin);
+        }
+      } else if (d.mode === "pin_locked" && !d.moved) {
+        state.onPinActivate(d.pin);
       } else if (d.mode === "pin_tap" && !d.moved) {
         state.onPinActivate(d.pin);
       } else if (d.mode === "fog_reveal_rect" || d.mode === "fog_hide_rect") {
@@ -1849,6 +2024,12 @@
     PROP_PRESETS: PROP_PRESETS,
     avatarInitials: avatarInitials,
     avatarColor: avatarColor,
+    canDragPin: canDragPin,
+    canToggleLockPin: canToggleLockPin,
+    nextOffMapPos: nextOffMapPos,
+    ensurePcPinsInTray: ensurePcPinsInTray,
+    removePcPins: removePcPins,
+    normalizePin: normalizePin,
     normalizeMap: normalizeMap,
     redactMap: redactMap,
     mapSig: mapSig,

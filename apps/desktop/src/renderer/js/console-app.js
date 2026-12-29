@@ -1461,8 +1461,10 @@ app.newInvestigator = function(){
     inv.owner = NET.id;
     state.investigators.push(inv); state.myInvId = inv.id; ensureCur(inv);
     if(!state.active) state.active = inv.id;
+    var spawned = mapSyncPcTokensAdd([inv.id]);
     save(); renderChars(); fillInvestigatorSelects(); renderSanPanel();
-    flashChip("已创建 "+inv.name);
+    if (spawned) { renderMapView(); publishNow(); }
+    flashChip("已创建 "+inv.name+(spawned ? "（棋子已进入地图备选区）" : ""));
   });
 };
 /* 一键载入一张资料齐全的示例调查员，方便测试各功能 */
@@ -1478,9 +1480,12 @@ app.addSampleInvestigator = function(){
   inv.owner = NET.id;
   state.investigators.push(inv); state.myInvId = inv.id; ensureCur(inv);
   inv.san.cur = 70; inv.hp.cur = 8; inv.mp.cur = 10; inv.luck.cur = 55;
-  state.active = inv.id; save();
+  state.active = inv.id;
+  var spawned = mapSyncPcTokensAdd([inv.id]);
+  save();
   renderAll(); switchTab("chars");
-  flashChip("已载入示例调查员 " + inv.name);
+  if (spawned) publishNow();
+  flashChip("已载入示例调查员 " + inv.name + (spawned ? "（棋子已进入地图备选区）" : ""));
   logShow("载入示例调查员 " + inv.name + "（" + inv.occupation + "）");
 };
 
@@ -1567,9 +1572,11 @@ app.delInvestigator = function(id){ var x=state.investigators.filter(function(a)
     state.investigators=state.investigators.filter(function(a){return a.id!==id;});
     if(state.myInvId===id) state.myInvId="";
     if(state.active===id) state.active=state.investigators[0]?state.investigators[0].id:null;
+    var removedPins = mapSyncPcTokensRemove([id]);
     save(); renderChars(); fillInvestigatorSelects(); renderSanPanel(); updateActiveChip(); renderNetPublic();
+    if (removedPins) renderMapView();
     publishNow();
-    flashChip("已删除 " + invPlain(x) + (NET.online ? "：已通知 KP" : "：下次联机时从 KP 端移除"));
+    flashChip("已删除 " + invPlain(x) + (NET.online ? "：已通知 KP（地图棋子同步移除）" : "：下次联机时从 KP 端移除"));
   }); };
 /* KP 端：把某张卡移出本团。只动你这份团本，玩家本机那张卡还在，他那边的上阵会同步撤下来 */
 app.dropFromRoster = function(id){
@@ -1579,6 +1586,7 @@ app.dropFromRoster = function(id){
     if (!yes) return;
     state.investigators = state.investigators.filter(function (i) { return i.id !== id; });
     if (state.active === id) state.active = null;
+    mapSyncPcTokensRemove([id]);
     save(); syncRosterActive(); renderAll();
     if (NET.online && NET.role === "kp") {
       NET.lastKpSig = kpSig(); publishSnapshot();
@@ -2799,6 +2807,7 @@ app.applyReview=function(mode){
     if (mine) { flashChip("本团已有卡：" + mine.name + "，先删掉才能再导入", true); return; }
     inv.owner = NET.id;
     state.investigators.push(inv); state.myInvId = inv.id; state.active = inv.id;
+    mapSyncPcTokensAdd([inv.id]);
   }
   save(); renderAll(); publishNow(); app.closeReview();
   flashChip(mode==="overwrite"?"已覆盖本团这张卡："+inv.name:"已导入 "+inv.name);
@@ -5719,7 +5728,10 @@ function upsertInvs(list, opts) {
       }
       /* 差异检查二：队友的卡是只读副本，“本团上阵”是别人自己的状态，不跟着过来 */
       inv.onstage = 0;
-      if (idx >= 0) { state.investigators[idx] = inv; } else { state.investigators.push(inv); }
+      if (idx >= 0) { state.investigators[idx] = inv; } else {
+        state.investigators.push(inv);
+        if (Array.isArray(opts.addedIds)) opts.addedIds.push(inv.id);
+      }
       changed = true; return;
     }
     if (mode === "kp_receiving_pl") {
@@ -5736,7 +5748,10 @@ function upsertInvs(list, opts) {
         if (mine.luck && inv.luck && inv.luck.cur != null) mine.luck.cur = clamp(+inv.luck.cur || 0, 0, 99);
         changed = true; return;
       }
-      if (idx >= 0) { state.investigators[idx] = inv; } else { state.investigators.push(inv); }
+      if (idx >= 0) { state.investigators[idx] = inv; } else {
+        state.investigators.push(inv);
+        if (Array.isArray(opts.addedIds)) opts.addedIds.push(inv.id);
+      }
       changed = true; return;
     }
     /* legacy default (no mode) */
@@ -5931,7 +5946,7 @@ function publishPl() {
 }
 /* KP 端收 PL 的牌：PL 不再上报的卡（撤回上阵、删卡）要从本团调查员里移除。
    只清理 owner 等于这个 PL 的卡，绝不碰 KP 自己的卡和其他 PL 的卡。 */
-function prunePlInvs(from, list) {
+function prunePlInvs(from, list, removedIds) {
   if (NET.role !== "kp" || !from || !list) return false;
   var keep = {};
   list.forEach(function (i) { if (i && i.id) keep[i.id] = 1; });
@@ -5941,6 +5956,7 @@ function prunePlInvs(from, list) {
     gone.push(i); return false;
   });
   if (!gone.length) return false;
+  if (Array.isArray(removedIds)) gone.forEach(function (g) { if (g && g.id) removedIds.push(g.id); });
   if (state.active && gone.some(function (i) { return i.id === state.active; })) state.active = state.investigators[0] ? state.investigators[0].id : null;
   return true;
 }
@@ -6433,18 +6449,26 @@ function handleEvent(e) {
        这样全场只有一条权威数据流（PL → KP → PL），KP 不在场时也不会出现两个玩家各拿一套状态。 */
     if (NET.role !== "kp") return;
     var p = e.payload || {};
-    var a = upsertInvs(p.inv || [], {mode: "kp_receiving_pl"});
+    var addedIds = [];
+    var removedIds = [];
+    var a = upsertInvs(p.inv || [], {mode: "kp_receiving_pl", addedIds: addedIds});
     var b = mergeLogById(p.log || [], function (added) {
       var rk = (window.COC_AUDIO && typeof window.COC_AUDIO.resolveAutoSfxForLog === "function")
         ? window.COC_AUDIO.resolveAutoSfxForLog(added) : null;
       if (rk) triggerAutoSfx(rk);
     });
-    var c = prunePlInvs(e.from, p.inv || []);
+    var c = prunePlInvs(e.from, p.inv || [], removedIds);
+    var pinsChanged = 0;
+    if (removedIds.length) pinsChanged += mapSyncPcTokensRemove(removedIds);
+    if (addedIds.length) pinsChanged += mapSyncPcTokensAdd(addedIds);
     var missAvs = (p.inv || []).map(function (i) { return i && i.avatar; }).filter(function (id) { return id && !imgGet(id); });
     if (missAvs.length) requestImgs(missAvs);
     if (b && curTab() !== "dice") bumpUnread("talk", 1);
-    if (a || b || c) { save(); renderAll(); renderNetPublic(); }
-    if (NET.role === "kp") NET.dirty = true;   /* KP folds it into next snapshot */
+    if (a || b || c || pinsChanged) { save(); renderAll(); renderNetPublic(); }
+    if (NET.role === "kp") {
+      NET.dirty = true;   /* KP folds it into next snapshot */
+      if (pinsChanged) publishNow();
+    }
   } else if (e.type === "chat") {
     if (pushChat(e.payload)) {
       renderChat();
@@ -6465,6 +6489,10 @@ function handleEvent(e) {
     handleMapDoodleEvent(e.payload || {});
   } else if (e.type === "mpdraw_clear") {
     handleMapDoodleClearEvent(e.payload || {});
+  } else if (e.type === "mpmove") {
+    handleMapPinMoveEvent(e.payload || {});
+  } else if (e.type === "mplock") {
+    handleMapPinLockEvent(e.payload || {});
   } else if (e.type === "map_push") {
     if (NET.role === "kp") handleMapPushEvent(e.payload || {});
   } else if (e.type === "snapshot") {
@@ -7162,9 +7190,11 @@ app.rollNewInvestigator = function () {
     inv.owner = NET.id;
     state.investigators.push(inv); state.myInvId = inv.id; ensureCur(inv);
     state.active = inv.id;
+    var spawned = mapSyncPcTokensAdd([inv.id]);
     save(); renderAll();
+    if (spawned) publishNow();
     logShow("🎲 随机车卡创建调查员「" + esc(inv.name) + "」（总属性不含运 " + gen.sumNoLuck + "）");
-    flashChip("已用随机 7e 属性建卡：" + inv.name);
+    flashChip("已用随机 7e 属性建卡：" + inv.name + (spawned ? "（棋子已进入地图备选区）" : ""));
   });
 };
 
@@ -7998,7 +8028,11 @@ function bindMapBoard() { if (window.__COC_RT && window.__COC_RT.map) window.__C
 function handleMapPingEvent(p) { if (window.__COC_RT && window.__COC_RT.map) window.__COC_RT.map.handleMapPingEvent(p); }
 function handleMapDoodleEvent(p) { if (window.__COC_RT && window.__COC_RT.map) window.__COC_RT.map.handleMapDoodleEvent(p); }
 function handleMapDoodleClearEvent(p) { if (window.__COC_RT && window.__COC_RT.map) window.__COC_RT.map.handleMapDoodleClearEvent(p); }
+function handleMapPinMoveEvent(p) { if (window.__COC_RT && window.__COC_RT.map) window.__COC_RT.map.handleMapPinMoveEvent(p); }
+function handleMapPinLockEvent(p) { if (window.__COC_RT && window.__COC_RT.map) window.__COC_RT.map.handleMapPinLockEvent(p); }
 function handleMapPushEvent(p) { if (window.__COC_RT && window.__COC_RT.map) window.__COC_RT.map.handleMapPushEvent(p); }
+function mapSyncPcTokensAdd(ids) { return (window.__COC_RT && window.__COC_RT.map && typeof window.__COC_RT.map.syncPcTokensAdd === "function") ? window.__COC_RT.map.syncPcTokensAdd(ids) : 0; }
+function mapSyncPcTokensRemove(ids) { return (window.__COC_RT && window.__COC_RT.map && typeof window.__COC_RT.map.syncPcTokensRemove === "function") ? window.__COC_RT.map.syncPcTokensRemove(ids) : 0; }
 function onProjectedMapChanged(id) { if (window.__COC_RT && window.__COC_RT.map) window.__COC_RT.map.onProjectedMapChanged(id); }
 function ownerDisplayName(id) { return (window.__COC_RT && window.__COC_RT.cloud) ? window.__COC_RT.cloud.ownerDisplayName(id) : (id || "未绑定"); }
 function plWasRebound(p) { if (window.__COC_RT && window.__COC_RT.cloud) window.__COC_RT.cloud.plWasRebound(p); }
@@ -8192,7 +8226,7 @@ function applyObGuard() {
  "clearAvatarCurrent",
  "mapCreateFirstLoc", "mapOpenStudio", "mapUploadBase", "mapUseExistingImg", "mapRemoveBase", "mapProjectCurrent",
  "mapToggleFog", "mapSetTool", "mapSetBrush", "mapFogUndo", "mapFogReset", "mapFogRevealAll",
- "mapQuickAdd", "mapAddProp", "mapPinField", "mapPinAddRef", "mapPinToggleRef", "mapPinDelRef", "mapPlPinAddRef", "mapPlPinDelRef", "mapPinToggleHide", "mapPinToggleProp", "mapPinDelete", "mapToggleOverlay", "mapTogglePlDoodle", "mapSetDoodleColor", "mapClearDoodles",
+ "mapQuickAdd", "mapAddProp", "mapPinField", "mapPinAddRef", "mapPinToggleRef", "mapPinDelRef", "mapPlPinAddRef", "mapPlPinDelRef", "mapPinToggleHide", "mapPinToggleLock", "mapPinToggleProp", "mapPinDelete", "mapToggleOverlay", "mapTogglePlDoodle", "mapSetDoodleColor", "mapClearDoodles",
  "rebindOwner", "applyRebindOwner", "migrateCreate", "migrateClaim", "exportPlProfile", "importPlProfile",
  "cloudBindAndSave", "cloudLoad", "cloudCopyCred", "cloudUnbind"
 ].forEach(function (k) {
