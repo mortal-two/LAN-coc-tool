@@ -9,6 +9,7 @@ const { findUninstaller, uninstallArguments } = require('../src/main/uninstall')
 const rules = require('../src/renderer/js/rules');
 const replay = require('../src/renderer/js/replay');
 const mapBoard = require('../src/renderer/js/map-board');
+const qrLite = require('../src/renderer/js/qr-lite');
 
 const root = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(root, 'src/renderer/console.html'), 'utf8');
@@ -42,6 +43,7 @@ test('runtime role selects the matching legacy storage prefix and console is mod
   }
   assert.match(html, /<link rel="stylesheet" href="styles\.css">/);
   assert.match(html, /<script src="js\/rules\.js"><\/script>/);
+  assert.match(html, /<script src="js\/qr-lite\.js"><\/script>/);
   assert.match(html, /<script src="js\/map-board\.js"><\/script>/);
   assert.match(html, /<script src="js\/console-app\.js"><\/script>/);
   assert.match(html, /<script src="js\/scenario-tools\.js"><\/script>/);
@@ -408,6 +410,76 @@ test('scenario health check flags unassigned NPCs, dangling refs/pins, and unrev
   });
   assert.equal(clean.ok, true);
   assert.equal(clean.issues.length, 0);
+});
+
+test('offline QR generator builds valid ISO matrices, scenario template strips session state, and sibling floors resolve', () => {
+  // 1. Offline QR generator (v1..v4)
+  const q1 = qrLite.encode('http://10.0.0.1:7788');
+  assert.equal(q1.size, 25); // 20 bytes -> Version 2 (25x25)
+  // Top-left finder pattern 7x7 outer ring dark & inner white ring
+  assert.equal(q1.modules[0][0], 1);
+  assert.equal(q1.modules[1][1], 0);
+  assert.equal(q1.modules[3][3], 1);
+  // Top-right & bottom-left finder centers dark
+  assert.equal(q1.modules[3][q1.size - 4], 1);
+  assert.equal(q1.modules[q1.size - 4][3], 1);
+  // Dark module at (8, size - 8)
+  assert.equal(q1.modules[q1.size - 8][8], 1);
+
+  const qLong = qrLite.encode('http://192.168.123.45:7788/?room=arkham-house-of-horrors&mode=pl');
+  assert.ok(qLong.version >= 4 && qLong.size >= 33);
+  assert.throws(() => qrLite.encode('x'.repeat(200)));
+
+  // 2. Scenario template builder strips all revealed/PC/fog/overlay state and bundles only scenario images
+  const imgStore = { img_map: 'data:image/png;base64,MAP', img_clue: 'data:image/png;base64,CLUE', img_pc_note: 'data:image/png;base64,NOTE' };
+  const tpl = mapBoard.buildScenarioTemplate({
+    title: '鬼屋',
+    activeMapLocId: 'l_1f',
+    locations: [{
+      id: 'l_1f', name: '一楼', revealed: true, visibleTo: ['pl1'], pubAt: 12345,
+      imgs: [], refs: [],
+      map: {
+        imgId: 'img_map', fog: { enabled: true, ops: [{ mode: 'reveal', shape: 'rect', x: 0, y: 0, w: 1, h: 1 }] },
+        overlays: [{ id: 'ov1', name: '暗门', imgId: 'img_map', revealed: true }],
+        pins: [{ id: 'p_pc', kind: 'pc', refId: 'inv1' }, { id: 'p_prop', kind: 'prop', label: '锁门' }]
+      }
+    }],
+    clues: [{ id: 'c1', title: '日记', revealed: true, visibleTo: ['pl1'], imgs: [{ id: 'img_clue' }], refs: [] }],
+    npcs: [{ id: 'n1', name: '房东', hrole: '教徒', hpub: true, appear: [{ loc: 'l_1f', visible: true }], refs: [] }],
+    pubFormulas: [{ id: 'pf1', name: '一楼发现', items: [{ t: 'l', id: 'l_1f' }], links: [] }]
+  }, id => imgStore[id] || '');
+  assert.equal(tpl.__type, 'coc-scenario-template');
+  assert.equal(tpl.scenario.activeMapLocId, null);
+  assert.equal(tpl.scenario.locations[0].revealed, false);
+  assert.deepEqual(tpl.scenario.locations[0].visibleTo, []);
+  assert.deepEqual(tpl.scenario.locations[0].map.fog.ops, []);
+  assert.equal(tpl.scenario.locations[0].map.fog.enabled, true);
+  assert.equal(tpl.scenario.locations[0].map.overlays[0].revealed, false);
+  assert.deepEqual(tpl.scenario.locations[0].map.pins.map(p => p.id), ['p_prop']);
+  assert.equal(tpl.scenario.clues[0].revealed, false);
+  assert.equal(tpl.scenario.npcs[0].hpub, false);
+  assert.equal(tpl.scenario.npcs[0].appear[0].visible, false);
+  assert.equal(tpl.scenario.pubFormulas.length, 1);
+  assert.deepEqual(Object.keys(tpl.imgs).sort(), ['img_clue', 'img_map']);
+
+  // 3. Same-floor sibling & multi-floor children switcher
+  const manor = { id: 'manor', parent: null, name: '老宅', map: { imgId: 'm0' } };
+  const f1 = { id: 'f1', parent: 'manor', name: '1F 一楼', map: { imgId: 'm1' } };
+  const f2 = { id: 'f2', parent: 'manor', name: '2F 二楼', map: { imgId: 'm2' } };
+  const b1 = { id: 'b1', parent: 'manor', name: 'B1 地下室', map: null };
+  const locs = [manor, f1, f2, b1];
+
+  const plSibs = mapBoard.resolveSiblingFloors(f1, locs, false);
+  assert.equal(plSibs.mode, 'siblings');
+  assert.deepEqual(plSibs.floors.map(x => x.id), ['f1', 'f2']);
+
+  const kpSibs = mapBoard.resolveSiblingFloors(f1, locs, true);
+  assert.equal(kpSibs.mode, 'siblings');
+  assert.deepEqual(kpSibs.floors.map(x => x.id), ['f1', 'f2', 'b1']);
+
+  const manorKids = mapBoard.resolveSiblingFloors(manor, locs, false);
+  assert.equal(manorKids.mode, 'children');
+  assert.deepEqual(manorKids.floors.map(x => x.id), ['f1', 'f2']);
 });
 
 test('embedded server enforces tokens, streams SSE, isolates private views/whispers, serves audio & web client', async () => {

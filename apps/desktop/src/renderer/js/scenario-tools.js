@@ -375,5 +375,77 @@
     }
   };
 
+  /* ---- 纯剧本模板导出 / 导入（不含玩家卡与跑团日志，自动重置为未公开） ---- */
+  app.exportScenarioTemplate = function () {
+    if (!rt.isKpSide()) return;
+    if (!window.COC_MAP || typeof window.COC_MAP.buildScenarioTemplate !== "function") return;
+    var tpl = window.COC_MAP.buildScenarioTemplate((rt.state && rt.state.scenario) || {}, rt.imgGet);
+    var safeTitle = (tpl.scenario.title || (rt.CUR && rt.CUR.name) || "未命名剧本").replace(/[\\/:*?"<>|]+/g, "_");
+    rt.download("coc-scenario-template-" + safeTitle + "-" + rt.stamp() + ".json", JSON.stringify(tpl, null, 2));
+    var sc = tpl.scenario;
+    rt.flashChip("📦 已导出纯剧本模板（" + sc.locations.length + " 地点 · " + sc.clues.length + " 线索 · " + sc.npcs.length + " NPC · " + sc.pubFormulas.length + " 公式 · 已重置为未公开）");
+  };
+
+  app.importScenarioTemplate = function (ev) {
+    var f = ev && ev.target && ev.target.files && ev.target.files[0];
+    if (ev && ev.target) ev.target.value = "";
+    if (!f || !rt.isKpSide()) return;
+    var rd = new FileReader();
+    rd.onload = function () {
+      try {
+        var o = JSON.parse(rd.result);
+        var rawSc = (o && o.__type === "coc-scenario-template" && o.scenario)
+          ? o.scenario
+          : (o && o.__type === "coc-campaign-full" && o.state && o.state.scenario)
+            ? o.state.scenario
+            : null;
+        if (!rawSc || !Array.isArray(rawSc.locations)) {
+          ui.tell("这不是有效的纯剧本模板文件（也支持从整团导出文件里仅提取剧本部分）。");
+          return;
+        }
+        var cleanSc = (window.COC_MAP && typeof window.COC_MAP.resetScenarioForTemplate === "function")
+          ? window.COC_MAP.resetScenarioForTemplate(rawSc)
+          : rawSc;
+        var title = cleanSc.title || "导入的剧本模板";
+        var msg = "即将导入纯剧本模板《" + title + "》\n" +
+          "包含：" + (cleanSc.locations || []).length + " 个地点 · " + (cleanSc.clues || []).length + " 条线索 · " +
+          (cleanSc.npcs || []).length + " 名 NPC · " + (cleanSc.pubFormulas || []).length + " 条公开公式\n\n" +
+          "全部条目已重置为未公开，且不含任何旧桌玩家卡与跑团日志。请选择载入方式：";
+        ui.choose(msg, {
+          title: "导入纯剧本模板",
+          icon: "📥",
+          tip: "推荐「新建空白团本载入」来开新桌；选「覆盖当前团本剧本」会保留当前团本里的玩家卡与日志，仅替换剧本内容。",
+          choices: [
+            { label: "取消", value: null, cls: "ghost" },
+            { label: "覆盖当前团本剧本", value: "replace", cls: "ghost" },
+            { label: "✨ 新建空白团本载入", value: "new", cls: "", primary: true }
+          ]
+        }).then(function (choice) {
+          if (choice === "new") {
+            var slug = rt.uniqueSlug(title);
+            var c = rt.ensureNet({ slug: slug, name: title, updated: Date.now() });
+            rt.CAMPAIGNS.unshift(c);
+            rt.writeCampaignIndex();
+            var fresh = rt.defaultState();
+            fresh.scenario = cleanSc;
+            rt.setCur(slug);
+            rt.state = fresh;
+            if (o.imgs && typeof rt.imgImportMap === "function") rt.imgImportMap(o.imgs);
+            rt.save(); rt.renderAll(); rt.publishNow();
+            rt.flashChip("✨ 已新建团本《" + title + "》并载入纯剧本模板");
+          } else if (choice === "replace") {
+            rt.state.scenario = cleanSc;
+            if (o.imgs && typeof rt.imgImportMap === "function") rt.imgImportMap(o.imgs);
+            rt.save(); rt.renderAll(); rt.publishNow();
+            rt.flashChip("📥 已将当前团本剧本替换为《" + title + "》（玩家卡与日志已保留）");
+          }
+        });
+      } catch (e) {
+        ui.tell("解析剧本模板失败：" + e.message);
+      }
+    };
+    rd.readAsText(f);
+  };
+
   rt.scenarioTools = { renderPubFormulas: renderPubFormulas };
 })(window.__COC_RT);

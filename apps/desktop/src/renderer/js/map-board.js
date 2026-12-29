@@ -359,6 +359,9 @@
       pings: [], // [{ x, y, label, startedAt, duration }]
       drag: null, // active pointer interaction
       hoverPinId: null,
+      doodles: [], // ephemeral tactical strokes [{ points:[[x,y],...], color, by, at, ttl }]
+      doodleColor: opts.doodleColor || (opts.isKp ? "#ffd666" : "#6ef3d6"),
+      doodleBy: opts.doodleBy || "",
       raf: 0,
       fogDirty: true,
       resolvePinMeta: opts.resolvePinMeta || function (p) { return { text: p.label || p.liveName || "", hidden: !!p.hidden, dead: !!p.dead }; },
@@ -370,7 +373,8 @@
       onCanvasDblClick: opts.onCanvasDblClick || function () {},
       onViewChange: opts.onViewChange || function () {},
       onMapMutate: opts.onMapMutate || function () {},
-      onPing: opts.onPing || function () {}
+      onPing: opts.onPing || function () {},
+      onDoodle: opts.onDoodle || function () {}
     };
 
     function cssSize() {
@@ -770,10 +774,75 @@
         ctx.restore();
       }
 
-      var hasAnim = drawPings(Date.now());
+      var now = Date.now();
+      var hasAnim = drawPings(now);
+      if (drawDoodles(now)) hasAnim = true;
       ctx.restore();
       state.onViewChange();
       if (hasAnim) scheduleDraw();
+    }
+
+    function drawDoodles(now) {
+      var active = [];
+      var list = state.doodles || [];
+      for (var i = 0; i < list.length; i++) {
+        var st = list[i];
+        var ttl = st.ttl || 10000;
+        var age = now - (st.at || now);
+        if (age > ttl) continue;
+        active.push(st);
+        var pts = st.points || [];
+        if (pts.length < 2) continue;
+        var alpha = age > (ttl - 2200) ? Math.max(0, (ttl - age) / 2200) : 1;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        for (var j = 0; j < pts.length; j++) {
+          var sp = normToScreen(pts[j][0], pts[j][1]);
+          if (j === 0) ctx.moveTo(sp.x, sp.y);
+          else ctx.lineTo(sp.x, sp.y);
+        }
+        ctx.strokeStyle = "rgba(10, 8, 14, 0.78)";
+        ctx.lineWidth = 6.5;
+        ctx.stroke();
+        ctx.strokeStyle = st.color || "#ffd666";
+        ctx.lineWidth = 3.2;
+        ctx.stroke();
+        if (st.by) {
+          var end = normToScreen(pts[pts.length - 1][0], pts[pts.length - 1][1]);
+          ctx.font = "600 11px system-ui, -apple-system, sans-serif";
+          ctx.fillStyle = "rgba(12, 10, 18, 0.85)";
+          var tw = ctx.measureText(st.by).width + 10;
+          ctx.fillRect(end.x + 6, end.y - 9, tw, 18);
+          ctx.fillStyle = st.color || "#ffd666";
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText(st.by, end.x + 11, end.y);
+        }
+        ctx.restore();
+      }
+      state.doodles = active;
+      return active.length > 0;
+    }
+
+    function addDoodle(stroke) {
+      if (!stroke || !Array.isArray(stroke.points) || stroke.points.length < 2) return;
+      state.doodles.push({
+        points: stroke.points.slice(0, 120),
+        color: stroke.color || "#ffd666",
+        by: String(stroke.by || "").slice(0, 20),
+        at: Date.now(),
+        ttl: stroke.ttl || 10000
+      });
+      if (state.doodles.length > 32) state.doodles.shift();
+      scheduleDraw();
+    }
+
+    function clearDoodles() {
+      state.doodles = [];
+      scheduleDraw();
     }
 
     function scheduleDraw() {
@@ -797,6 +866,22 @@
       if (ev.button === 2) return; // contextmenu handled separately
       var pt = pointerPos(ev);
       var nm = screenToNorm(pt.x, pt.y);
+
+      if (state.tool === "doodle") {
+        if (nm.inBounds) {
+          var stroke = {
+            points: [[r4(clamp01(nm.x)), r4(clamp01(nm.y))]],
+            color: state.doodleColor || (state.isKp ? "#ffd666" : "#6ef3d6"),
+            by: state.doodleBy || "",
+            at: Date.now(),
+            ttl: 10000
+          };
+          state.doodles.push(stroke);
+          state.drag = { mode: "doodle", stroke: stroke };
+          scheduleDraw();
+        }
+        return;
+      }
 
       if (state.isKp && (state.tool === "ping" || ev.shiftKey)) {
         if (nm.inBounds) {
@@ -859,7 +944,7 @@
         var hid = h ? h.id : null;
         if (hid !== state.hoverPinId) {
           state.hoverPinId = hid;
-          canvas.style.cursor = hid ? "pointer" : (state.isKp && state.tool !== "select" ? "crosshair" : "grab");
+          canvas.style.cursor = state.tool === "doodle" ? "crosshair" : (hid ? "pointer" : (state.isKp && state.tool !== "select" ? "crosshair" : "grab"));
           state.onHoverPin(h || null);
           scheduleDraw();
         }
@@ -867,7 +952,17 @@
       }
       if (ev.cancelable) ev.preventDefault();
       var d = state.drag;
-      if (d.mode === "pan") {
+      if (d.mode === "doodle") {
+        var dnm = screenToNorm(pt.x, pt.y);
+        var dnx = r4(clamp01(dnm.x)), dny = r4(clamp01(dnm.y));
+        var dlast = d.stroke.points[d.stroke.points.length - 1];
+        if (!dlast || Math.hypot(dnx - dlast[0], dny - dlast[1]) >= 0.006) {
+          d.stroke.points.push([dnx, dny]);
+          d.stroke.at = Date.now();
+          if (d.stroke.points.length > 120) d.stroke.points = d.stroke.points.filter(function (_p, idx) { return idx % 2 === 0; });
+          scheduleDraw();
+        }
+      } else if (d.mode === "pan") {
         state.tx = d.origTx + (pt.x - d.startSx);
         state.ty = d.origTy + (pt.y - d.startSy);
         scheduleDraw();
@@ -905,8 +1000,13 @@
       if (!state.drag) return;
       var d = state.drag;
       state.drag = null;
-      canvas.style.cursor = state.isKp && state.tool !== "select" ? "crosshair" : "grab";
-      if (d.mode === "pin") {
+      canvas.style.cursor = (state.tool === "doodle" || (state.isKp && state.tool !== "select")) ? "crosshair" : "grab";
+      if (d.mode === "doodle") {
+        if (d.stroke && d.stroke.points.length >= 2) {
+          d.stroke.at = Date.now();
+          state.onDoodle({ points: d.stroke.points.slice(), color: d.stroke.color, by: d.stroke.by });
+        }
+      } else if (d.mode === "pin") {
         if (d.moved) state.onMapMutate("move_pin");
         else state.onPinActivate(d.pin);
       } else if (d.mode === "pin_tap" && !d.moved) {
@@ -1080,7 +1180,16 @@
         scheduleDraw();
       },
       setIsKp: function (v) { state.isKp = !!v; state.fogDirty = true; scheduleDraw(); },
-      setTool: function (t) { state.tool = t || "select"; canvas.style.cursor = (state.isKp && state.tool !== "select") ? "crosshair" : "grab"; },
+      setTool: function (t) {
+        state.tool = t || "select";
+        canvas.style.cursor = (state.tool === "doodle" || (state.isKp && state.tool !== "select")) ? "crosshair" : "grab";
+      },
+      setDoodleStyle: function (color, by) {
+        if (color) state.doodleColor = color;
+        if (by != null) state.doodleBy = String(by || "").slice(0, 20);
+      },
+      addDoodle: addDoodle,
+      clearDoodles: clearDoodles,
       setBrushSize: function (r) { state.brushSize = Math.max(0.02, Math.min(0.2, +r || 0.055)); },
       selectPin: function (id) { state.selectedPinId = id || null; scheduleDraw(); },
       getSelectedPinId: function () { return state.selectedPinId; },
@@ -1494,6 +1603,111 @@
     };
   }
 
+  /* Resolve same-floor sibling locations (e.g. 1F / 2F / B1) or multi-floor children for 1-click floor switcher */
+  function resolveSiblingFloors(curLoc, locations, isKp) {
+    var locs = Array.isArray(locations) ? locations : [];
+    if (!curLoc) return { mode: "none", floors: [] };
+    function accessible(l) {
+      if (!l) return false;
+      if (isKp) return !!(l.map && l.map.imgId) || curLoc.parent != null;
+      return !!(l.map && l.map.imgId);
+    }
+    var parentId = curLoc.parent || null;
+    if (parentId) {
+      var sibs = locs.filter(function (l) {
+        return l && (l.parent || null) === parentId && (l.id === curLoc.id || accessible(l));
+      });
+      if (sibs.length >= 2) return { mode: "siblings", floors: sibs };
+    } else {
+      var rootMapped = locs.filter(function (l) {
+        return l && !(l.parent) && !!(l.map && l.map.imgId);
+      });
+      if (rootMapped.length >= 2 && curLoc.map && curLoc.map.imgId) {
+        return { mode: "siblings", floors: rootMapped };
+      }
+    }
+    var kids = locs.filter(function (l) {
+      return l && (l.parent || null) === curLoc.id && !!(l.map && l.map.imgId);
+    });
+    if (kids.length >= 2) return { mode: "children", floors: kids };
+    return { mode: "none", floors: [] };
+  }
+
+  /* Pure Scenario Template Export / Reset (strips all investigators, logs, reveal states & PC pins) */
+  function resetScenarioForTemplate(rawScenario) {
+    var sc = rawScenario ? JSON.parse(JSON.stringify(rawScenario)) : {};
+    sc.title = String(sc.title || "");
+    sc.scenes = Array.isArray(sc.scenes) ? sc.scenes : [];
+    sc.activeMapLocId = null;
+    sc.locations = (Array.isArray(sc.locations) ? sc.locations : []).map(function (l) {
+      if (!l) return l;
+      l.revealed = false;
+      l.visibleTo = [];
+      l.pubAt = 0;
+      if (l.map && typeof l.map === "object") {
+        if (l.map.fog && typeof l.map.fog === "object") {
+          l.map.fog.ops = [];
+        }
+        if (Array.isArray(l.map.overlays)) {
+          l.map.overlays.forEach(function (o) { if (o) o.revealed = false; });
+        }
+        if (Array.isArray(l.map.pins)) {
+          // Strip player investigator tokens (belong to a specific table's PCs), keep all scenario pins
+          l.map.pins = l.map.pins.filter(function (p) { return p && p.kind !== "pc"; });
+        }
+      }
+      return l;
+    });
+    sc.clues = (Array.isArray(sc.clues) ? sc.clues : []).map(function (c) {
+      if (!c) return c;
+      c.revealed = false;
+      c.visibleTo = [];
+      c.pubAt = 0;
+      return c;
+    });
+    sc.npcs = (Array.isArray(sc.npcs) ? sc.npcs : []).map(function (n) {
+      if (!n) return n;
+      n.hpub = false;
+      if (Array.isArray(n.appear)) {
+        n.appear.forEach(function (a) { if (a) a.visible = false; });
+      }
+      return n;
+    });
+    sc.pubFormulas = Array.isArray(sc.pubFormulas) ? sc.pubFormulas : [];
+    return sc;
+  }
+
+  function buildScenarioTemplate(rawScenario, getImg) {
+    var cleanSc = resetScenarioForTemplate(rawScenario);
+    var imgs = {};
+    if (typeof getImg === "function") {
+      var grab = function (id) {
+        if (!id || imgs[id]) return;
+        var d = getImg(id);
+        if (d) imgs[id] = d;
+      };
+      (cleanSc.locations || []).forEach(function (l) {
+        if (!l) return;
+        (l.imgs || []).forEach(function (m) { if (m && m.id) grab(m.id); });
+        if (l.map && l.map.imgId) grab(l.map.imgId);
+        if (l.map && Array.isArray(l.map.overlays)) l.map.overlays.forEach(function (o) { if (o && o.imgId) grab(o.imgId); });
+      });
+      (cleanSc.clues || []).forEach(function (c) {
+        if (c && Array.isArray(c.imgs)) c.imgs.forEach(function (m) { if (m && m.id) grab(m.id); });
+      });
+      (cleanSc.npcs || []).forEach(function (n) {
+        if (n && Array.isArray(n.imgs)) n.imgs.forEach(function (m) { if (m && m.id) grab(m.id); });
+      });
+    }
+    return {
+      __type: "coc-scenario-template",
+      __ver: 1,
+      exportedAt: new Date().toISOString(),
+      scenario: cleanSc,
+      imgs: imgs
+    };
+  }
+
   var api = {
     PROP_PRESETS: PROP_PRESETS,
     normalizeMap: normalizeMap,
@@ -1501,11 +1715,14 @@
     mapSig: mapSig,
     togglePropState: togglePropState,
     resolveDrillTarget: resolveDrillTarget,
+    resolveSiblingFloors: resolveSiblingFloors,
     itemPublicRefs: itemPublicRefs,
     collectRefCascade: collectRefCascade,
     planPubFormula: planPubFormula,
     applyFormulaLinks: applyFormulaLinks,
     auditScenarioHealth: auditScenarioHealth,
+    resetScenarioForTemplate: resetScenarioForTemplate,
+    buildScenarioTemplate: buildScenarioTemplate,
     createBoard: createBoard
   };
 

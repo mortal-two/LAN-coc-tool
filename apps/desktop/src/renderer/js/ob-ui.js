@@ -32,6 +32,7 @@
   var DICE_MOBILE_PANE = "dice";
   app.setDiceMobilePane = function (pane) {
     DICE_MOBILE_PANE = (pane === "talk") ? "talk" : "dice";
+    if (DICE_MOBILE_PANE === "talk" && rt.clearUnread) rt.clearUnread("talk");
     var grid = $("diceGrid");
     if (grid) {
       grid.classList.toggle("m-pane-dice", DICE_MOBILE_PANE === "dice");

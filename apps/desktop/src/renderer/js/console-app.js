@@ -477,9 +477,45 @@ function switchTab(name){
   /* 剧本与地图两屏要更宽的画布，只有它们激活时放宽 main */
   document.body.classList.toggle("tab-scenario", name==="scenario");
   document.body.classList.toggle("tab-map", name==="map");
+  if (name === "dice" || name === "obwatch") clearUnread("talk");
+  if (name === "explore") clearUnread("explore");
+  if (name === "map") clearUnread("map");
   if (name === "map" && typeof renderMapView === "function") {
     renderMapView(true);
   }
+}
+
+/* ---- 未读角标提醒（三端通用：场外聊天 / 跑团对话 / 地点见闻 / 地图） ---- */
+var UNREAD = { chat: 0, talk: 0, explore: 0, map: 0 };
+function renderUnreadBadges() {
+  function paintBadge(el, count) {
+    if (!el) return;
+    var b = el.querySelector(".unread-badge");
+    if (count > 0) {
+      var txt = count > 99 ? "99+" : String(count);
+      if (!b) { b = document.createElement("span"); b.className = "unread-badge"; el.appendChild(b); }
+      b.textContent = txt;
+    } else if (b) {
+      b.remove();
+    }
+  }
+  paintBadge($("chatLauncher"), UNREAD.chat);
+  paintBadge(document.querySelector('.tab[data-view="dice"]'), UNREAD.talk);
+  paintBadge(document.querySelector('.tab[data-view="obwatch"]'), UNREAD.talk);
+  paintBadge($("mTabTalk"), UNREAD.talk);
+  paintBadge(document.querySelector('.tab[data-view="explore"]'), UNREAD.explore);
+  paintBadge(document.querySelector('.tab[data-view="map"]'), UNREAD.map);
+}
+function bumpUnread(key, delta) {
+  if (!Object.prototype.hasOwnProperty.call(UNREAD, key)) return;
+  UNREAD[key] = Math.min(99, (UNREAD[key] || 0) + (delta || 1));
+  renderUnreadBadges();
+}
+function clearUnread(key) {
+  if (!Object.prototype.hasOwnProperty.call(UNREAD, key)) return;
+  if (!UNREAD[key]) return;
+  UNREAD[key] = 0;
+  renderUnreadBadges();
 }
 function bindTabs(){ document.querySelectorAll(".tab").forEach(function(t){ t.onclick=function(){ switchTab(t.dataset.view); }; }); }
 
@@ -5733,6 +5769,8 @@ function applySnap(v) {
   if (!v) return;
   adoptMyInv();
   state.scenario = state.scenario || { title: "", scenes: [], locations: [], clues: [], npcs: [] };
+  var prevClueCount = (state.scenario.clues || []).length;
+  var prevLocCount = (state.scenario.locations || []).length;
   if (v.title != null) state.scenario.title = v.title;
   if (v.scenes) state.scenario.scenes = v.scenes;
   if (v.locations) state.scenario.locations = v.locations;
@@ -5754,6 +5792,15 @@ function applySnap(v) {
   NET.lastSnapSig = vs;
   if (a || b || vc) { save(); renderAll(); }
   renderNetPublic();
+  if (plShown.primed) {
+    if (b) {
+      var tab = curTab();
+      var narrowOnDice = window.innerWidth <= 860 && tab === "dice" && $("diceGrid") && $("diceGrid").classList.contains("m-pane-dice");
+      if ((tab !== "dice" && tab !== "obwatch") || narrowOnDice) bumpUnread("talk", 1);
+    }
+    var newPub = Math.max(0, (state.scenario.clues || []).length - prevClueCount) + Math.max(0, (state.scenario.locations || []).length - prevLocCount);
+    if (newPub > 0 && curTab() !== "explore") bumpUnread("explore", newPub);
+  }
   plAutoShow(v);
   if (state.scenario.activeMapLocId && state.scenario.activeMapLocId !== prevActiveMap && plShown.primed) {
     onProjectedMapChanged(state.scenario.activeMapLocId);
@@ -6224,6 +6271,7 @@ app.chatToggle = function (force) {
   var d = $("chatDrawer"); if (!d) return;
   var open = (typeof force === "boolean") ? force : !d.classList.contains("open");
   if (open) {
+    clearUnread("chat");
     chatFloatApply();
     d.classList.add("open");
     if (!CHAT.ui.float) pnlEvictDocked("chatDrawer");   /* 抽屉形态才和团本原文 / 笔记抢同一个角 */
@@ -6289,10 +6337,15 @@ function handleEvent(e) {
     var a = upsertInvs(p.inv || [], {mode: "kp_receiving_pl"});
     var b = mergeLogById(p.log || []);
     var c = prunePlInvs(e.from, p.inv || []);
+    if (b && curTab() !== "dice") bumpUnread("talk", 1);
     if (a || b || c) { save(); renderAll(); renderNetPublic(); }
     if (NET.role === "kp") NET.dirty = true;   /* KP folds it into next snapshot */
   } else if (e.type === "chat") {
-    if (pushChat(e.payload)) renderChat();
+    if (pushChat(e.payload)) {
+      renderChat();
+      var cd = $("chatDrawer");
+      if (!cd || !cd.classList.contains("open")) bumpUnread("chat", 1);
+    }
   } else if (e.type === "imgreq") {
     serveImgs((e.payload && e.payload.ids) || []);
   } else if (e.type === "imgdata") {
@@ -6303,6 +6356,10 @@ function handleEvent(e) {
     }
   } else if (e.type === "mpping") {
     handleMapPingEvent(e.payload || {});
+  } else if (e.type === "mpdraw") {
+    handleMapDoodleEvent(e.payload || {});
+  } else if (e.type === "mpdraw_clear") {
+    handleMapDoodleClearEvent(e.payload || {});
   } else if (e.type === "map_push") {
     if (NET.role === "kp") handleMapPushEvent(e.payload || {});
   } else if (e.type === "snapshot") {
@@ -7276,10 +7333,36 @@ app.refreshDesktopNetInfo = function () {
     if (!addrs.length) { box.style.display = "none"; return; }
     box.style.display = "";
     list.innerHTML = addrs.map(function (a) {
-      return '<span class="net-ip-chip" onclick="app.copyLanUrl(\'' + esc(a.url) + '\')" title="点击复制：桌面版直接填此地址，手机/平板浏览器打开此地址即可免安装进房">' +
-        '<span class="kind">' + esc(a.kind) + '</span><span class="mono">' + esc(a.url) + '</span> 📋</span>';
-    }).join("") + '<div class="dim" style="width:100%;margin-top:2px">📱 手机 / 平板 / 电脑浏览器无需安装客户端：同一局域网或 Radmin 下直接访问上方地址，即可选择 PL / OB 进房！</div>';
+      return '<span class="refpair" style="gap:4px">' +
+        '<span class="net-ip-chip" onclick="app.copyLanUrl(\'' + esc(a.url) + '\')" title="点击复制：桌面版直接填此地址，手机/平板浏览器打开此地址即可免安装进房">' +
+        '<span class="kind">' + esc(a.kind) + '</span><span class="mono">' + esc(a.url) + '</span> 📋</span>' +
+        '<button type="button" class="sm ghost" style="min-height:28px" onclick="app.showLanQr(\'' + esc(a.url) + '\',\'' + esc(a.kind) + '\')" title="本地离线生成二维码，手机扫码直接免安装进房">📱 二维码</button>' +
+      '</span>';
+    }).join("") + '<div class="dim" style="width:100%;margin-top:2px">📱 手机 / 平板 / 电脑浏览器无需安装客户端：同一局域网（或手机用 Tailscale / ZeroTier）下直接扫码或访问上方地址，即可选择 PL / OB 进房！</div>';
   }).catch(function () {});
+};
+app.showLanQr = function (url, kind) {
+  if (!url) return;
+  var modal = $("qrModal"), cv = $("qrCanvas"), urlEl = $("qrModalUrl"), titleEl = $("qrModalTitle"), copyBtn = $("qrCopyBtn");
+  if (!modal || !cv) return;
+  if (!window.COC_QR || typeof window.COC_QR.drawToCanvas !== "function") {
+    ui.tell("离线二维码组件未加载，请直接复制地址：\n" + url);
+    return;
+  }
+  try {
+    window.COC_QR.drawToCanvas(cv, url, { size: 240, quiet: 4 });
+  } catch (e) {
+    ui.tell("生成二维码失败：" + e.message);
+    return;
+  }
+  if (titleEl) titleEl.textContent = "📱 局域网扫码进房" + (kind ? (" · " + kind) : "");
+  if (urlEl) urlEl.textContent = url;
+  if (copyBtn) copyBtn.onclick = function () { app.copyLanUrl(url); };
+  modal.style.display = "flex";
+};
+app.closeQrModal = function () {
+  var modal = $("qrModal");
+  if (modal) modal.style.display = "none";
 };
 app.copyLanUrl = function (url) {
   if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -7443,6 +7526,8 @@ function mapVisibleLocations() { return (window.__COC_RT && window.__COC_RT.map)
 function renderMapView(resetFit) { if (window.__COC_RT && window.__COC_RT.map) window.__COC_RT.map.renderMapView(resetFit); }
 function bindMapBoard() { if (window.__COC_RT && window.__COC_RT.map) window.__COC_RT.map.bindMapBoard(); }
 function handleMapPingEvent(p) { if (window.__COC_RT && window.__COC_RT.map) window.__COC_RT.map.handleMapPingEvent(p); }
+function handleMapDoodleEvent(p) { if (window.__COC_RT && window.__COC_RT.map) window.__COC_RT.map.handleMapDoodleEvent(p); }
+function handleMapDoodleClearEvent(p) { if (window.__COC_RT && window.__COC_RT.map) window.__COC_RT.map.handleMapDoodleClearEvent(p); }
 function handleMapPushEvent(p) { if (window.__COC_RT && window.__COC_RT.map) window.__COC_RT.map.handleMapPushEvent(p); }
 function onProjectedMapChanged(id) { if (window.__COC_RT && window.__COC_RT.map) window.__COC_RT.map.onProjectedMapChanged(id); }
 function ownerDisplayName(id) { return (window.__COC_RT && window.__COC_RT.cloud) ? window.__COC_RT.cloud.ownerDisplayName(id) : (id || "未绑定"); }
@@ -7566,7 +7651,7 @@ var __COC_RT = {
   derived: derived, invPlain: invPlain, invLabel: invLabel, npcHtag: npcHtag, nameOf: nameOf,
   locChain: locChain, switchTab: switchTab, curTab: curTab, bcPending: bcPending,
   flashChip: flashChip, logShow: logShow, focusRowName: focusRowName,
-  imgGet: imgGet, imgPut: imgPut, imgDrop: imgDrop, imgUsedBytes: imgUsedBytes,
+  imgGet: imgGet, imgPut: imgPut, imgDrop: imgDrop, imgUsedBytes: imgUsedBytes, imgImportMap: imgImportMap,
   IMG_BUDGET: IMG_BUDGET, fileToImg: fileToImg, serveImgs: serveImgs, requestImgs: requestImgs,
   imgBlock: imgBlock, bindImgs: bindImgs, bindRefControls: bindRefControls,
   encLoad: encLoad, encSave: encSave, ENC_KEY: ENC_KEY, LS_CHATNAME: LS_CHATNAME, NOTE_KEY: NOTE_KEY,
@@ -7575,9 +7660,10 @@ var __COC_RT = {
   refInfo: refInfo, kpRefTargetStatus: kpRefTargetStatus, kpConfirmAddRef: kpConfirmAddRef,
   kpConfirmPublishExistingRef: kpConfirmPublishExistingRef, kpPromptCascadeForRevealed: kpPromptCascadeForRevealed,
   revealLocCore: revealLocCore, revealClueCore: revealClueCore, publishNpcAtCore: publishNpcAtCore,
-  netId: netId, netPost: netPost, kpSig: kpSig, plSig: plSig, publishSnapshot: publishSnapshot,
-  ensureCur: ensureCur, adoptMyInv: adoptMyInv, campKey: campKey, findCampBySlug: findCampBySlug,
+  netId: netId, netPost: netPost, kpSig: kpSig, plSig: plSig, publishSnapshot: publishSnapshot, whoSign: whoSign,
+  ensureCur: ensureCur, adoptMyInv: adoptMyInv, campKey: campKey, findCampBySlug: findCampBySlug, defaultState: defaultState, uniqueSlug: uniqueSlug,
   ensureNet: ensureNet, writeCampaignIndex: writeCampaignIndex, setCur: setCur, ensureCampaignState: ensureCampaignState,
+  bumpUnread: bumpUnread, clearUnread: clearUnread,
   download: download, stamp: stamp, vtLabel: vtLabel, isSpeech: isSpeech, modWhen: modWhen
 };
 Object.defineProperties(__COC_RT, {
@@ -7613,7 +7699,7 @@ function applyObGuard() {
  "manualSan", "recoverSan", "recalcSan",
  "addLocation", "updLoc", "revealLoc", "delLocation", "toggleClueOpen", "toggleAllClues",
  "pfTogglePanel", "pfAdd", "pfDel", "pfToggleOpen", "pfField", "pfAddItem", "pfDelItem", "pfSetNpcLoc", "pfAddLink", "pfToggleLinkPub", "pfToggleLinkBidir", "pfDelLink", "pfRun",
- "runScenarioHealthCheck", "closeScenarioHealth", "toggleSkillFav",
+ "runScenarioHealthCheck", "closeScenarioHealth", "toggleSkillFav", "exportScenarioTemplate", "importScenarioTemplate",
  "addClue", "updClue", "toggleClue", "delClue",
  "addNpc", "updNpc", "updNpcCt", "setNpcMob", "delNpc", "toggleNpcOpen", "toggleAllNpcs", "toggleNpcHpub",
  "addNpcAppear", "toggleNpcAppear", "delNpcAppear", "setNpcVisibleAll", "showNpcOnlyAt",
@@ -7631,7 +7717,7 @@ function applyObGuard() {
  "audioPlaySfx", "audioStop", "audioAddFiles", "audioPlayTrack",
  "mapCreateFirstLoc", "mapOpenStudio", "mapUploadBase", "mapUseExistingImg", "mapRemoveBase", "mapProjectCurrent",
  "mapToggleFog", "mapSetTool", "mapSetBrush", "mapFogUndo", "mapFogReset", "mapFogRevealAll",
- "mapQuickAdd", "mapAddProp", "mapPinField", "mapPinAddRef", "mapPinToggleRef", "mapPinDelRef", "mapPlPinAddRef", "mapPlPinDelRef", "mapPinToggleHide", "mapPinToggleProp", "mapPinDelete", "mapToggleOverlay",
+ "mapQuickAdd", "mapAddProp", "mapPinField", "mapPinAddRef", "mapPinToggleRef", "mapPinDelRef", "mapPlPinAddRef", "mapPlPinDelRef", "mapPinToggleHide", "mapPinToggleProp", "mapPinDelete", "mapToggleOverlay", "mapTogglePlDoodle", "mapClearDoodles",
  "rebindOwner", "applyRebindOwner", "migrateCreate", "migrateClaim", "exportPlProfile", "importPlProfile",
  "cloudBindAndSave", "cloudLoad", "cloudUnbind"
 ].forEach(function (k) {

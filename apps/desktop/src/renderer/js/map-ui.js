@@ -451,6 +451,15 @@ function bindMapBoard() {
       }
       if (window.COC_AUDIO) window.COC_AUDIO.playBuiltin("bell");
       flashChip("🎯 已向全房发送聚光灯定位");
+    },
+    onDoodle: function (stroke) {
+      if (!canAct() || !MAP_UI.locId || !stroke || !Array.isArray(stroke.points) || stroke.points.length < 2) return;
+      if (rt.NET.online) {
+        netPost("/event", {
+          room: rt.NET.room, from: rt.NET.id, type: "mpdraw",
+          payload: { locId: MAP_UI.locId, points: stroke.points, color: stroke.color, by: stroke.by || (rt.whoSign ? rt.whoSign() : ""), ts: Date.now() }
+        }).catch(function () {});
+      }
     }
   });
   var chipsBox = $("mapPropChips");
@@ -470,11 +479,27 @@ function handleMapPingEvent(p) {
     MAP_UI.board.ping(p.x, p.y, "🎯 守密人指点");
     return;
   }
+  if (rt.bumpUnread) rt.bumpUnread("map", 1);
   flashChip("🎯 守密人在地图「" + nm + "」上指了指某个位置");
   if (loc && loc.map && loc.map.imgId && curTab() === "map") {
     MAP_UI.locId = loc.id;
     renderMapView(true);
     if (MAP_UI.board) MAP_UI.board.ping(p.x, p.y, "🎯 守密人指点");
+  }
+}
+
+function handleMapDoodleEvent(p) {
+  if (!p || !p.locId || !Array.isArray(p.points) || p.points.length < 2) return;
+  if (curTab() !== "map" && rt.bumpUnread) rt.bumpUnread("map", 1);
+  if (MAP_UI.locId === p.locId && MAP_UI.board && typeof MAP_UI.board.addDoodle === "function") {
+    MAP_UI.board.addDoodle({ points: p.points, color: p.color || "#6ef3d6", by: p.by || "" });
+  }
+}
+
+function handleMapDoodleClearEvent(p) {
+  if (!p) return;
+  if ((!p.locId || MAP_UI.locId === p.locId) && MAP_UI.board && typeof MAP_UI.board.clearDoodles === "function") {
+    MAP_UI.board.clearDoodles();
   }
 }
 
@@ -564,15 +589,50 @@ function onProjectedMapChanged(locId) {
   var loc = mapFindLoc(locId);
   if (!loc || !loc.map || !loc.map.imgId) return;
   MAP_UI.locId = locId;
-  if (bcPending()) { flashChip("🗺 KP 投放了地图「" + (loc.name || "地图") + "」（检定结束后可前往查看）"); return; }
+  if (bcPending()) { if (rt.bumpUnread) rt.bumpUnread("map", 1); flashChip("🗺 KP 投放了地图「" + (loc.name || "地图") + "」（检定结束后可前往查看）"); return; }
   var ae = document.activeElement;
   if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName || "")) {
+    if (rt.bumpUnread) rt.bumpUnread("map", 1);
     flashChip("🗺 KP 投放了地图「" + (loc.name || "地图") + "」（可切到「🗺 地图」页查看）");
     renderMapView(true);
     return;
   }
+  if (rt.MODE === "ob") {
+    if (curTab() !== "map" && rt.bumpUnread) rt.bumpUnread("map", 1);
+    renderMapView(true);
+    if (rt.ob && rt.ob.renderObWatch) rt.ob.renderObWatch();
+    flashChip("🗺 守密人投放了地图「" + (loc.name || "地图") + "」");
+    return;
+  }
   switchTab("map");
   flashChip("🗺 守密人投放了地图「" + (loc.name || "地图") + "」");
+}
+
+function renderMapFloorBar(curLoc) {
+  var bar = $("mapFloorBar");
+  if (!bar) return;
+  if (!curLoc || !window.COC_MAP || typeof window.COC_MAP.resolveSiblingFloors !== "function") {
+    bar.style.display = "none";
+    bar.innerHTML = "";
+    return;
+  }
+  var sc = rt.state.scenario || {};
+  var res = window.COC_MAP.resolveSiblingFloors(curLoc, sc.locations || [], isKpSide());
+  if (!res || res.mode === "none" || !res.floors.length) {
+    bar.style.display = "none";
+    bar.innerHTML = "";
+    return;
+  }
+  var label = res.mode === "siblings" ? "🏢 同级楼层 / 区域：" : "🏢 下级楼层 / 区域：";
+  bar.style.display = "flex";
+  bar.innerHTML = '<span class="dim" style="font-size:12px">' + label + '</span>' +
+    res.floors.map(function (fl) {
+      var on = fl.id === curLoc.id;
+      var has = !!(fl.map && fl.map.imgId);
+      var sec = (isKpSide() && !fl.revealed) ? " 🔒" : "";
+      return '<button type="button" class="map-floor-pill' + (on ? " on" : "") + '" onclick="app.mapSelectLoc(\'' + fl.id + '\')" title="一键切换到「' + esc(fl.name || "楼层") + '」">' +
+        (has ? "🗺 " : "") + esc(fl.name || "未命名") + sec + '</button>';
+    }).join("");
 }
 
 function renderMapCrumb(curLoc) {
@@ -641,10 +701,16 @@ function renderMapToolButtons(curLoc) {
     MAP_UI.tool = "select";
     if (MAP_UI.board) MAP_UI.board.setTool("select");
   }
-  ["select", "ping", "fog_reveal_rect", "fog_reveal_brush", "fog_hide_rect"].forEach(function (t) {
+  ["select", "ping", "doodle", "fog_reveal_rect", "fog_reveal_brush", "fog_hide_rect"].forEach(function (t) {
     var b = $("mt_" + t);
     if (b) b.classList.toggle("on", MAP_UI.tool === t);
   });
+  var plBtn = $("plDoodleBtn");
+  if (plBtn) {
+    var onDoodle = MAP_UI.tool === "doodle";
+    plBtn.classList.toggle("ghost", !onDoodle);
+    plBtn.textContent = onDoodle ? "✏ 涂鸦中（点此切回拖动）" : "✏ 临时战术涂鸦";
+  }
 }
 
 function renderMapInspector() {
@@ -851,6 +917,7 @@ function renderMapView(resetFit) {
   }
 
   renderMapCrumb(curLoc);
+  renderMapFloorBar(curLoc);
 
   var backBtn = $("mapBackParentBtn");
   if (backBtn) {
@@ -866,6 +933,7 @@ function renderMapView(resetFit) {
 
   var hasMap = !!(curLoc && curLoc.map && curLoc.map.imgId);
   var kpBar = $("mapKpBar"); if (kpBar) kpBar.style.display = (isKpSide() && hasMap) ? "" : "none";
+  var plDrawBar = $("mapPlDrawBar"); if (plDrawBar) plDrawBar.style.display = (!isKpSide() && canAct() && hasMap) ? "flex" : "none";
   var rmBtn = $("mapRemoveBtn"); if (rmBtn) rmBtn.style.display = (isKpSide() && hasMap) ? "" : "none";
   var useBtn = $("mapUseLocImgBtn");
   if (useBtn) useBtn.style.display = (isKpSide() && curLoc && (curLoc.imgs || []).length > 0) ? "" : "none";
@@ -904,6 +972,9 @@ function renderMapView(resetFit) {
 
   if (MAP_UI.board) {
     MAP_UI.board.setIsKp(isKpSide());
+    if (typeof MAP_UI.board.setDoodleStyle === "function") {
+      MAP_UI.board.setDoodleStyle(isKpSide() ? "#ffd666" : "#6ef3d6", rt.whoSign ? rt.whoSign() : "");
+    }
     MAP_UI.board.setMap(hasMap ? curLoc.map : null, !!resetFit);
   }
   renderMapPinPopover();
@@ -1068,10 +1139,31 @@ app.mapToggleFog = function (on) {
   flashChip(on ? "🌫 已开启此图的战争迷雾（KP 看到半透明暗幕，玩家看到完全黑幕）" : "已关闭战争迷雾");
 };
 app.mapSetTool = function (tool) {
-  if (!isKpSide()) return;
+  if (!isKpSide() && tool !== "select" && tool !== "doodle") return;
   MAP_UI.tool = tool || "select";
   if (MAP_UI.board) MAP_UI.board.setTool(MAP_UI.tool);
   renderMapToolButtons(mapFindLoc(MAP_UI.locId));
+};
+app.mapTogglePlDoodle = function () {
+  if (!canAct()) return;
+  var next = (MAP_UI.tool === "doodle") ? "select" : "doodle";
+  MAP_UI.tool = next;
+  if (MAP_UI.board) {
+    if (typeof MAP_UI.board.setDoodleStyle === "function") {
+      MAP_UI.board.setDoodleStyle(isKpSide() ? "#ffd666" : "#6ef3d6", rt.whoSign ? rt.whoSign() : "");
+    }
+    MAP_UI.board.setTool(next);
+  }
+  renderMapToolButtons(mapFindLoc(MAP_UI.locId));
+  flashChip(next === "doodle" ? "✏ 已开启临时战术涂鸦：在图上直接画线，约 10 秒后自动淡出" : "🖱 已切回拖动/查看模式");
+};
+app.mapClearDoodles = function () {
+  if (!canAct()) return;
+  if (MAP_UI.board && typeof MAP_UI.board.clearDoodles === "function") MAP_UI.board.clearDoodles();
+  if (rt.NET.online) {
+    netPost("/event", { room: rt.NET.room, from: rt.NET.id, type: "mpdraw_clear", payload: { locId: MAP_UI.locId || "" } }).catch(function () {});
+  }
+  flashChip("🧹 已清除当前地图临时涂鸦");
 };
 app.mapSetBrush = function (v) {
   if (MAP_UI.board) MAP_UI.board.setBrushSize(+v || 0.055);
@@ -1310,6 +1402,8 @@ app.mapFit = function () {
     renderMapView: renderMapView,
     bindMapBoard: bindMapBoard,
     handleMapPingEvent: handleMapPingEvent,
+    handleMapDoodleEvent: handleMapDoodleEvent,
+    handleMapDoodleClearEvent: handleMapDoodleClearEvent,
     handleMapPushEvent: handleMapPushEvent,
     onProjectedMapChanged: onProjectedMapChanged,
     mapFindLoc: mapFindLoc,
