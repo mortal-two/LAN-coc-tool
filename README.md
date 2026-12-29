@@ -30,7 +30,7 @@
   - [1. 三端身份与隔离](#feat-roles) · [2. 掷骰与 7e 规则](#feat-dice) · [3. 调查员卡与成长](#feat-chars) · [4. 理智与疯狂](#feat-san) · [5. 战斗先攻](#feat-combat)
   - [6. 剧本与密语](#feat-scenario) · [7. 大地图与制图工坊](#feat-map) · [8. 时钟/原文/笔记](#feat-tools) · [9. 音效/BGM](#feat-audio) · [10. 联机/云备份/战报](#feat-sync)
 - [🎨 配套地图扩展 · COC-MAP](#coc-map)
-- [🧩 插件系统与 AI 主持扩展 · COC-AIKP](#plugins)
+- [🧩 插件系统与扩展生态（COC-MAP / COC-AIKP / COC-REPLAY）](#plugins)
 - [💾 数据存放、隐私边界与使用限制](#data-privacy)
 - [🛠 项目结构、二次开发与许可证](#dev)
 
@@ -252,14 +252,14 @@ KP 在「日志 · 存档」页顶栏直接点击 **「导出 HTML 战报」**�
 ---
 
 <a id="plugins"></a>
-## 🧩 通用插件系统与 AI 主持扩展（COC-AIKP）
+## 🧩 通用插件系统与扩展生态（COC-MAP / COC-AIKP / COC-REPLAY）
 
-跑团助手内置了零依赖的 **通用插件宿主（`plugin-host.js`）**，支持直接加载声明了 `"requiresHost": "LAN-coc-tool"` 的外部扩展插件，并与宿主共享同一套局域网环境、端口与数据目录：
+跑团助手内置了零依赖的 **通用插件宿主（`plugin-host.js`）**，支持直接加载声明了 `"requiresHost": "LAN-coc-tool"` 的外部扩展插件，并与宿主共享同一套局域网环境、端口、在线房间媒体与数据目录：
 
 ### 如何在跑团助手中加载插件
 1. 在桌面端启动页底部点击 **「🧩 插件管理」** → 点击 **「+ 加载本地插件目录」**，选择包含 `plugin.json` 的插件文件夹；
 2. 点击插件右侧的 **「打开插件 →」**，跑团助手会自动通过内置 `7788` 同步服务器将其挂载到 `http://IP:7788/plugins/<插件ID>/`；
-3. **零额外端口 & 按身份隔离展示**：插件直接复用跑团助手的 `7788` 端口与 Radmin/局域网地址；队友用手机或电脑浏览器打开 `http://KP_IP:7788` 的快捷进房页时，系统会按插件清单的 `roles` 自动筛选——支持 PL/OB 的插件（如 `COC-AIKP`）会自动露出快捷入口，而仅限 KP 使用的插件（如 `COC-MAP`）绝不会暴露给玩家端。
+3. **零额外端口 & 按身份隔离展示**：插件直接复用跑团助手的 `7788` 端口与 Radmin/局域网地址；队友用手机或电脑浏览器打开 `http://KP_IP:7788` 的快捷进房页时，系统会按插件清单的 `roles` 自动筛选——支持 PL/OB 的插件（如 `COC-AIKP`）会自动露出快捷入口，而仅限 KP 使用的插件（如 `COC-MAP`、`COC-REPLAY`）绝不会暴露给玩家端，且禁止经公网隧道访问。
 
 ### 已适配的双形态插件 · `COC-MAP`（可独立运行，也可作为插件挂载）
 - **独立 / 插件两不误**：[COC-MAP](https://github.com/mortal-two/COC-MAP) 既可以脱离宿主独立使用（在线网页版 / 单文件离线便携 HTML），也已内置标准 `plugin.json` 与零依赖 `plugin/index.mjs` 入口，可在「🧩 插件管理」中直接加载挂载到 `/plugins/coc-map/`（仅限 KP 本机访问，不会暴露给局域网玩家进房页）。
@@ -298,7 +298,7 @@ KP 在「日志 · 存档」页顶栏直接点击 **「导出 HTML 战报」**�
 5. 重要团本建议定期使用「导出当前团本」做异地备份。
 
 ### 使用限制
-- 本项目面向**局域网 / 可信虚拟局域网**，通信使用未加密 HTTP，请勿将 7788 端口直接暴露到公网。
+- 默认局域网 / 虚拟局域网模式使用本地 HTTP，请勿在路由器手动把 7788 端口直接裸奔暴露到公网；如需手机/异地免装软件联机，请使用内置的 **「🌐 一键公网临时 HTTPS 链接」** 并务必设置房间密码（本机管理接口、制图工坊与仅 KP 插件会自动对公网访问拦截）。
 - 老版 `.doc` 不支持，请先另存为 `.docx`；纯扫描图片版 PDF 无法提取文本（需先做 OCR 或使用原版 PDF 视图阅读）。
 - 本仓库仅包含工具代码与依赖，**不包含任何模组、规则书或跑团存档**。
 
@@ -325,7 +325,7 @@ KP 在「日志 · 存档」页顶栏直接点击 **「导出 HTML 战报」**�
 │   │   ├── web-join.html              # 手机/平板浏览器免安装快捷进房页
 │   │   ├── console.html / styles.css  # 三端共用控制台与响应式样式（按需折叠与工具坞布局）
 │   │   ├── map-studio/                # 内置 COC-MAP 制图工坊构建产物与 62 套手绘水彩贴图（仅限 KP 本机访问）
-│   │   └── js/                        # 模块化核心（rules / media-store / pdf-text / replay / soundboard / qr-lite / map-board / console-app / scenario-tools / ob-ui / map-ui / cloud-ui）
+│   │   └── js/                        # 模块化核心（rules / media-store / pdf-text / replay / soundboard / qr-lite / map-board / console-app / avatar-ui / scenario-tools / ob-ui / map-ui / cloud-ui）
 │   └── tests/                         # 单元测试、服务端集成测试与真实 Electron smoke 测试
 ├── assets/                            # 项目头像素材（README 展示）
 ├── LICENSES/                          # 第三方完整许可证与运行时依赖声明
