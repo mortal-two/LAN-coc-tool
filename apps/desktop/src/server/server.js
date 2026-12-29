@@ -12,7 +12,7 @@ const crypto = require('crypto');
 const { createPluginHost } = require('./plugin-host');
 
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 7788;
-const HOST_VERSION = process.env.COC_HOST_VERSION || '1.4.0';
+const HOST_VERSION = process.env.COC_HOST_VERSION || '1.5.0';
 const STORE_FILE = process.env.COC_STORE || path.join(__dirname, 'coc_rooms.json');
 const PROFILES_FILE = process.env.COC_PROFILES || path.join(path.dirname(STORE_FILE), 'coc_profiles.json');
 const LOG_FILE = process.env.COC_LOG || path.join(__dirname, 'server.log');
