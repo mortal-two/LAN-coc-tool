@@ -79,7 +79,7 @@ function discoverPluginDirs({ pluginsDir, pluginsConfigFile, extraDirs = [] }) {
   return dirs;
 }
 
-function createPluginHost({ httpServer, getPort, hostVersion = '1.3.1', pluginsDir, pluginsConfigFile, pluginsDataDir, extraDirs = [], getHostRooms, getHostRoomSnapshot, isLocalReq, log = console.log }) {
+function createPluginHost({ httpServer, getPort, hostVersion = '1.3.1', pluginsDir, pluginsConfigFile, pluginsDataDir, extraDirs = [], getHostRooms, getHostRoomSnapshot, getHostMedia, isLocalReq, log = console.log }) {
   const mounted = new Map(); // id -> { manifest, httpHandler, wsHandler, dispose }
   const isKpOnlyPlugin = manifest => Array.isArray(manifest && manifest.roles) && manifest.roles.length > 0 && manifest.roles.every(r => r === 'kp');
 
@@ -112,6 +112,7 @@ function createPluginHost({ httpServer, getPort, hostVersion = '1.3.1', pluginsD
       getLanAddresses: () => listLanAddresses(typeof getPort === 'function' ? getPort() : 7788),
       getHostRooms: () => (typeof getHostRooms === 'function' ? getHostRooms() : []),
       getHostRoomSnapshot: roomName => (typeof getHostRoomSnapshot === 'function' ? getHostRoomSnapshot(roomName) : null),
+      getHostMedia: imgId => (typeof getHostMedia === 'function' ? getHostMedia(imgId) : ''),
       registerHttpHandler(fn) {
         if (typeof fn !== 'function') throw new Error('registerHttpHandler requires a function');
         httpHandler = fn;

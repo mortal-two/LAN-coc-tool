@@ -821,6 +821,36 @@ const pluginHost = createPluginHost({
     const r = db.rooms[roomName];
     return r ? r.snapshot : null;
   },
+  getHostMedia: imgId => {
+    const safeId = String(imgId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{1,80}$/.test(safeId)) return '';
+    // 1. Check recent in-memory imgdata events across active rooms
+    const roomNames = Object.keys(db.rooms);
+    for (let i = 0; i < roomNames.length; i++) {
+      const evs = (db.rooms[roomNames[i]] && db.rooms[roomNames[i]].events) || [];
+      for (let j = evs.length - 1; j >= 0; j--) {
+        const ev = evs[j];
+        if (ev && ev.type === 'imgdata' && ev.payload && ev.payload.id === safeId && typeof ev.payload.data === 'string') {
+          return ev.payload.data;
+        }
+      }
+    }
+    // 2. Fallback to desktop KP disk media directory (<userData>/media/kp/<bucket>/<id>.dat)
+    const userDataGuess = path.resolve(path.dirname(STORE_FILE), '..');
+    const kpMediaRoot = path.join(userDataGuess, 'media', 'kp');
+    try {
+      if (fs.existsSync(kpMediaRoot)) {
+        const buckets = fs.readdirSync(kpMediaRoot);
+        for (let b = 0; b < buckets.length; b++) {
+          const full = path.join(kpMediaRoot, buckets[b], safeId + '.dat');
+          if (fs.existsSync(full) && fs.statSync(full).isFile()) {
+            return fs.readFileSync(full, 'utf8');
+          }
+        }
+      }
+    } catch (_) {}
+    return '';
+  },
   isLocalReq,
   log
 });
