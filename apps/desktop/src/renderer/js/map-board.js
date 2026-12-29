@@ -1374,6 +1374,126 @@
     return changed;
   }
 
+  /* Pure scenario prep health audit (KP-only) */
+  function auditScenarioHealth(sc) {
+    sc = sc || {};
+    var locs = Array.isArray(sc.locations) ? sc.locations : [];
+    var clues = Array.isArray(sc.clues) ? sc.clues : [];
+    var npcs = Array.isArray(sc.npcs) ? sc.npcs : [];
+    var formulas = Array.isArray(sc.pubFormulas) ? sc.pubFormulas : [];
+    var issues = [];
+
+    function exists(t, id) {
+      if (t === "l") return !!findById(locs, id);
+      if (t === "c") return !!findById(clues, id);
+      if (t === "n") return !!findById(npcs, id);
+      return false;
+    }
+    function targetIsPub(t, id) {
+      if (t === "l") { var l = findById(locs, id); return !!(l && l.revealed); }
+      if (t === "c") { var c = findById(clues, id); return !!(c && c.revealed); }
+      if (t === "n") { var n = findById(npcs, id); return !!(n && isNpcPublicInScenario(sc, n)); }
+      return false;
+    }
+    function targetName(t, id) {
+      if (t === "l") { var l = findById(locs, id); return "地点「" + ((l && l.name) || id) + "」"; }
+      if (t === "c") { var c = findById(clues, id); return "线索《" + ((c && c.title) || id) + "》"; }
+      if (t === "n") { var n = findById(npcs, id); return "NPC「" + ((n && n.name) || id) + "」"; }
+      return String(id || "");
+    }
+    function checkRefs(srcT, srcId, srcLabel, srcPub, refs) {
+      if (!Array.isArray(refs)) return;
+      for (var i = 0; i < refs.length; i++) {
+        var r = refs[i];
+        if (!r || !r.id) continue;
+        if (!exists(r.t, r.id)) {
+          issues.push({
+            level: "err", code: "dangling_ref", srcT: srcT, srcId: srcId,
+            msg: srcLabel + " 挂接了一条已删除的失效引用（" + r.t + ":" + r.id + "）"
+          });
+        } else if (srcPub && r.pub !== false && !targetIsPub(r.t, r.id)) {
+          issues.push({
+            level: "warn", code: "unpub_ref_target", srcT: srcT, srcId: srcId,
+            msg: srcLabel + " 已公开，其公开引用指向的 " + targetName(r.t, r.id) + " 尚未公开（PL 暂不可见）"
+          });
+        }
+      }
+    }
+
+    for (var i = 0; i < npcs.length; i++) {
+      var n = npcs[i];
+      if (!n) continue;
+      if (!Array.isArray(n.appear) || !n.appear.length) {
+        issues.push({
+          level: "warn", code: "npc_no_loc", srcT: "n", srcId: n.id,
+          msg: "NPC「" + (n.name || "无名 NPC") + "」尚未分配出场地点，公开时无法直接对玩家露面"
+        });
+      }
+      checkRefs("n", n.id, "NPC「" + (n.name || "无名 NPC") + "」", isNpcPublicInScenario(sc, n), n.refs);
+    }
+    for (var j = 0; j < locs.length; j++) {
+      var l = locs[j];
+      if (!l) continue;
+      var lLbl = "地点「" + (l.name || "无名地点") + "」";
+      checkRefs("l", l.id, lLbl, !!l.revealed, l.refs);
+      if (l.map && Array.isArray(l.map.pins)) {
+        for (var p = 0; p < l.map.pins.length; p++) {
+          var pin = l.map.pins[p];
+          if (!pin) continue;
+          if ((pin.kind === "loc" || pin.kind === "clue" || pin.kind === "npc") && pin.refId) {
+            var pt = pin.kind === "loc" ? "l" : pin.kind === "clue" ? "c" : "n";
+            if (!exists(pt, pin.refId)) {
+              issues.push({
+                level: "err", code: "dangling_pin", srcT: "map", srcId: l.id,
+                msg: lLbl + " 的地图上存在指向已删除条目的图钉「" + (pin.label || pin.kind) + "」"
+              });
+            }
+          }
+          checkRefs("map", l.id, lLbl + " 地图图钉「" + (pin.label || pin.kind) + "」", !!(l.revealed && !pin.hidden), pin.refs);
+        }
+      }
+    }
+    for (var k = 0; k < clues.length; k++) {
+      var c = clues[k];
+      if (!c) continue;
+      checkRefs("c", c.id, "线索《" + (c.title || "无名线索") + "》", !!c.revealed, c.refs);
+    }
+    for (var f = 0; f < formulas.length; f++) {
+      var fm = formulas[f];
+      if (!fm) continue;
+      var fmItems = Array.isArray(fm.items) ? fm.items : [];
+      for (var fi = 0; fi < fmItems.length; fi++) {
+        var it = fmItems[fi];
+        if (it && it.id && !exists(it.t, it.id)) {
+          issues.push({
+            level: "err", code: "dangling_formula_item", srcT: "pf", srcId: fm.id,
+            msg: "公开公式「" + (fm.name || "未命名公式") + "」包含已删除条目"
+          });
+        }
+      }
+      var plan = planPubFormula(sc, fm);
+      for (var sn = 0; sn < plan.skippedNpcs.length; sn++) {
+        issues.push({
+          level: "warn", code: "formula_npc_noloc", srcT: "pf", srcId: fm.id,
+          msg: "公开公式「" + (fm.name || "未命名公式") + "」中的 NPC「" + plan.skippedNpcs[sn].name + "」缺少已公开或公式内的出场地点"
+        });
+      }
+    }
+
+    return {
+      ok: issues.length === 0,
+      summary: {
+        locations: locs.length,
+        clues: clues.length,
+        npcs: npcs.length,
+        formulas: formulas.length,
+        errors: issues.filter(function (x) { return x.level === "err"; }).length,
+        warnings: issues.filter(function (x) { return x.level === "warn"; }).length
+      },
+      issues: issues
+    };
+  }
+
   var api = {
     PROP_PRESETS: PROP_PRESETS,
     normalizeMap: normalizeMap,
@@ -1385,6 +1505,7 @@
     collectRefCascade: collectRefCascade,
     planPubFormula: planPubFormula,
     applyFormulaLinks: applyFormulaLinks,
+    auditScenarioHealth: auditScenarioHealth,
     createBoard: createBoard
   };
 

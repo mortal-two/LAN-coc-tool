@@ -44,6 +44,10 @@ test('runtime role selects the matching legacy storage prefix and console is mod
   assert.match(html, /<script src="js\/rules\.js"><\/script>/);
   assert.match(html, /<script src="js\/map-board\.js"><\/script>/);
   assert.match(html, /<script src="js\/console-app\.js"><\/script>/);
+  assert.match(html, /<script src="js\/scenario-tools\.js"><\/script>/);
+  assert.match(html, /<script src="js\/ob-ui\.js"><\/script>/);
+  assert.match(html, /<script src="js\/map-ui\.js"><\/script>/);
+  assert.match(html, /<script src="js\/cloud-ui\.js"><\/script>/);
   assert.match(appJs, /function ls\(suffix\)\{ return "coc_" \+ PKG \+ "_" \+ suffix; \}/);
   assert.doesNotMatch(appJs, /var PKG = "kp"/);
 });
@@ -365,6 +369,45 @@ test('publish formula plans exact reveals without external cascade and applies f
   assert.equal(sc.clues[0].refs.some(r => r.t === 'l' && r.id === 'l_in' && r.pub === true), true);
   assert.equal(sc.clues[0].refs.some(r => r.t === 'n' && r.id === 'n_in' && r.pub === false), true);
   assert.equal(mapBoard.applyFormulaLinks(sc, formula), 0);
+});
+
+test('scenario health check flags unassigned NPCs, dangling refs/pins, and unrevealed public ref targets', () => {
+  const sc = {
+    locations: [
+      {
+        id: 'l1', name: '教堂', revealed: true,
+        refs: [{ t: 'c', id: 'c_missing', pub: true }, { t: 'c', id: 'c_sec', pub: true }],
+        map: { pins: [{ id: 'p1', kind: 'npc', refId: 'n_deleted', label: '鬼影', hidden: false }] }
+      },
+      { id: 'l2', name: '墓穴', revealed: false, refs: [] }
+    ],
+    clues: [{ id: 'c_sec', title: '未公开密信', revealed: false, refs: [] }],
+    npcs: [
+      { id: 'n1', name: '流浪汉', appear: [], refs: [] },
+      { id: 'n2', name: '守墓人', appear: [{ loc: 'l2', visible: false }], refs: [] }
+    ],
+    pubFormulas: [
+      { id: 'pf1', name: '孤立NPC公式', items: [{ t: 'n', id: 'n2' }, { t: 'c', id: 'c_deleted' }], links: [] }
+    ]
+  };
+  const report = mapBoard.auditScenarioHealth(sc);
+  assert.equal(report.ok, false);
+  const codes = report.issues.map(x => x.code);
+  assert.ok(codes.includes('npc_no_loc'));
+  assert.ok(codes.includes('dangling_ref'));
+  assert.ok(codes.includes('unpub_ref_target'));
+  assert.ok(codes.includes('dangling_pin'));
+  assert.ok(codes.includes('dangling_formula_item'));
+  assert.ok(codes.includes('formula_npc_noloc'));
+
+  const clean = mapBoard.auditScenarioHealth({
+    locations: [{ id: 'l1', name: '大厅', revealed: true, refs: [] }],
+    clues: [{ id: 'c1', title: '纸条', revealed: true, refs: [{ t: 'l', id: 'l1', pub: true }] }],
+    npcs: [{ id: 'n1', name: '管家', appear: [{ loc: 'l1', visible: true }], refs: [] }],
+    pubFormulas: []
+  });
+  assert.equal(clean.ok, true);
+  assert.equal(clean.issues.length, 0);
 });
 
 test('embedded server enforces tokens, streams SSE, isolates private views/whispers, serves audio & web client', async () => {

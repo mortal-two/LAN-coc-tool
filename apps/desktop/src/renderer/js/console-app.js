@@ -1378,6 +1378,7 @@ function renderPool(){
   if(!host) return;
   var dice = state.log.filter(function(l){return l.kind==="dice"||l.kind==="san";}).slice(0,10);
   host.innerHTML = dice.length ? dice.map(function(l){ return '<div class="li '+l.kind+'"><span class="t">'+l.t+'</span>'+vtTag(l)+'<span>'+l.text+'</span></div>'; }).join("") : '<div class="empty">本轮还没有骰点</div>';
+  renderObWatch();
 }
 
 /* ============================================================
@@ -1526,6 +1527,37 @@ app.dropFromRoster = function(id){
 function updateActiveChip(){ $("activeChip").textContent = state.active? ("当前："+nameOf(state.active)) : "未选调查员"; }
 
 var charFilter = false;
+var CHAR_SKILL_UI = { mode: "all", q: "" };
+var DEFAULT_SKILL_MAP = (function () {
+  var m = {};
+  DEFAULT_SKILLS.forEach(function (pair) { m[pair[0]] = pair[1]; });
+  return m;
+})();
+function isSkillTrained(inv, name, val) {
+  var v = +val || 0;
+  if (name.indexOf("闪避") === 0) return v > Math.floor((+((inv.attributes || {}).dex) || 0) / 2);
+  if (name === "语言(母语)") return v > (+((inv.attributes || {}).edu) || 0);
+  if (Object.prototype.hasOwnProperty.call(DEFAULT_SKILL_MAP, name)) return v > DEFAULT_SKILL_MAP[name];
+  return v > 0;
+}
+app.setCharSkillFilter = function (mode) {
+  CHAR_SKILL_UI.mode = (mode === "trained" || mode === "fav") ? mode : "all";
+  renderChars();
+};
+app.setCharSkillQ = function (q) {
+  CHAR_SKILL_UI.q = String(q || "");
+  renderChars();
+  var el = $("charSkillQ");
+  if (el) { el.focus(); try { el.selectionStart = el.selectionEnd = el.value.length; } catch (e) {} }
+};
+app.toggleSkillFav = function (invId, skillName) {
+  var inv = findInv(invId); if (!inv) return;
+  if (MODE !== "kp" && !isLocalInv(inv)) { flashChip("队友的卡只读", true); return; }
+  inv.favSkills = (inv.favSkills && typeof inv.favSkills === "object") ? inv.favSkills : {};
+  if (inv.favSkills[skillName]) delete inv.favSkills[skillName];
+  else inv.favSkills[skillName] = true;
+  save(); renderChars();
+};
 app.viewChar = function(id){ state.active=id; charFilter=false; save(); renderChars(); fillInvestigatorSelects(); renderSanPanel(); updateActiveChip(); flashChip("查看："+nameOf(id)); };
 app.toggleAllChars = function(){ charFilter=!charFilter; renderChars(); };
 function renderCharNav(){
@@ -1585,16 +1617,40 @@ function renderChars(){
         ' onchange="app.charAttr(\''+inv.id+'\',\''+a[0]+'\',this.value)"></div>';
     }).join("");
     var growthMap = inv.growth || {};
+    var favMap = (inv.favSkills && typeof inv.favSkills === "object") ? inv.favSkills : {};
     var canGrow = kpMode || isMine;
-    var skills = Object.keys(inv.skills).map(function(s){
+    var allSkillNames = Object.keys(inv.skills || {});
+    var qSkill = String(CHAR_SKILL_UI.q || "").trim().toLowerCase();
+    var trainedCount = allSkillNames.filter(function (s) { return isSkillTrained(inv, s, inv.skills[s]); }).length;
+    var favCount = allSkillNames.filter(function (s) { return !!favMap[s]; }).length;
+    var filteredSkills = allSkillNames.filter(function (s) {
+      if (CHAR_SKILL_UI.mode === "trained" && !isSkillTrained(inv, s, inv.skills[s]) && !favMap[s]) return false;
+      if (CHAR_SKILL_UI.mode === "fav" && !favMap[s]) return false;
+      if (qSkill && s.toLowerCase().indexOf(qSkill) < 0) return false;
+      return true;
+    });
+    // Pin favorited skills to the top while preserving original order within each group
+    filteredSkills.sort(function (a, b) {
+      var fa = favMap[a] ? 1 : 0, fb = favMap[b] ? 1 : 0;
+      return fb - fa;
+    });
+    var skillFilterHtml = '<div class="skill-filter-bar">' +
+      '<span class="chip' + (CHAR_SKILL_UI.mode === "all" ? " on" : "") + '" style="cursor:pointer" onclick="app.setCharSkillFilter(\'all\')">全部 (' + allSkillNames.length + ')</span>' +
+      '<span class="chip' + (CHAR_SKILL_UI.mode === "trained" ? " on" : "") + '" style="cursor:pointer" onclick="app.setCharSkillFilter(\'trained\')" title="只显示已加点（高于初始值）及收藏的技能">📈 仅看已加点 (' + trainedCount + ')</span>' +
+      '<span class="chip' + (CHAR_SKILL_UI.mode === "fav" ? " on" : "") + '" style="cursor:pointer" onclick="app.setCharSkillFilter(\'fav\')" title="只显示点亮星标 ⭐ 的常用技能">⭐ 常用收藏 (' + favCount + ')</span>' +
+      '<input id="charSkillQ" style="flex:1;min-width:120px;max-width:220px;min-height:28px;padding:2px 8px;font-size:12.5px" placeholder="🔍 筛技能名…" value="' + esc(CHAR_SKILL_UI.q) + '" oninput="app.setCharSkillQ(this.value)">' +
+    '</div>';
+    var skills = filteredSkills.length ? filteredSkills.map(function(s){
       var grown = !!growthMap[s];
+      var isFav = !!favMap[s];
       return '<div class="skillrow">'+
+        '<button type="button" class="skill-star-btn'+(isFav?' on':'')+'"'+(canGrow?'':' disabled')+' title="'+(isFav?'取消常用置顶':'点亮 ⭐ 置顶为常用技能')+'" onclick="app.toggleSkillFav(\''+inv.id+'\',\''+esc(s)+'\')">'+(isFav?'★':'☆')+'</button>'+
         '<input type="checkbox" class="grow-cb" '+(grown?'checked':'')+(canGrow?'':' disabled')+' title="技能成长勾（检定成功会自动打勾，幕间成长统一结算）" onchange="app.toggleSkillGrowth(\''+inv.id+'\',\''+esc(s)+'\',this.checked)">'+
         '<input value="'+esc(s)+'"'+roAttr+' onchange="app.renameSkill(\''+inv.id+'\',\''+esc(s)+'\',this.value)">'+
         '<input type="number" value="'+inv.skills[s]+'"'+roAttr+' onchange="app.charSkill(\''+inv.id+'\',\''+esc(s)+'\',this.value)">'+
-        (kpMode ? '' : '<button class="sm ghost" title="带到检定页掷这把技能" onclick="app.checkSkillInline(\''+inv.id+'\',\''+esc(s)+'\')">检定 ▸</button>')+
-        '<button class="sm danger"'+disBtn+' title="删除这条技能" onclick="app.charDelSkill(\''+inv.id+'\',\''+esc(s)+'\')">×</button></div>';
-    }).join("");
+        (kpMode ? '' : '<button class="sm ghost ob-hide" title="带到检定页掷这把技能" onclick="app.checkSkillInline(\''+inv.id+'\',\''+esc(s)+'\')">检定 ▸</button>')+
+        '<button class="sm danger ob-hide"'+disBtn+' title="删除这条技能" onclick="app.charDelSkill(\''+inv.id+'\',\''+esc(s)+'\')">×</button></div>';
+    }).join("") : '<div class="dim" style="padding:8px 4px">当前筛选下没有匹配的技能（点「全部」查看全部 ' + allSkillNames.length + ' 项技能）。</div>';
     var weapons = (Array.isArray(inv.weapons) ? inv.weapons : []).map(function(w){
       return '<div class="weapon-row">'+
         '<input value="'+esc(w.name||"")+'"'+roItm+' placeholder="武器名（如 左轮手枪）" onchange="app.updWeapon(\''+inv.id+'\',\''+w.id+'\',\'name\',this.value)">'+
@@ -1633,10 +1689,11 @@ function renderChars(){
       '</div>'+
       '<div class="attrgrid">'+attrs+'</div>'+
       '<div class="statline" style="margin-bottom:12px"><span>衍生 → HP '+dv.hpMax+'（重伤≥'+dv.majorWound+'） · MP '+dv.mpMax+' · 灵感 '+dv.idea+' · 知识 '+dv.know+' · 体格 '+dv.build+' · DB '+dv.db+' · 建议MOV '+dv.movSuggest+'</span></div>'+
-      '<div class="row" style="margin-bottom:12px">'+
-        '<div style="flex:2"><label>技能表 <span class="dim">（左侧勾选 = 成长勾 ✓，共 '+Object.keys(growthMap).filter(function(k){return growthMap[k];}).length+' 项待成长）</span></label></div>'+
+      '<div class="row" style="margin-bottom:8px">'+
+        '<div style="flex:2"><label>技能表 <span class="dim">（⭐ 常用置顶 · 勾选 = 成长勾 ✓，共 '+Object.keys(growthMap).filter(function(k){return growthMap[k];}).length+' 项待成长）</span></label></div>'+
         cardBtns+
       '</div>'+
+      skillFilterHtml+
       '<div style="margin-bottom:12px">'+skills+'</div>'+
       '<div class="row" style="margin-bottom:6px;align-items:center"><div style="flex:2"><label>自定义武器栏 <span class="dim">（自动出现在「掷骰·检定」页的战斗伤害快捷区，区分近战 DB / 远程无 DB）</span></label></div><div><button class="sm ghost"'+(canEditItems?'':' disabled')+' onclick="app.addWeapon(\''+inv.id+'\')">+ 添加武器</button></div></div>'+
       '<div style="margin-bottom:12px">'+(weapons || '<div class="dim">暂无自定义武器（可使用战斗快捷区默认武器，或点「+ 添加武器」）</div>')+'</div>'+
@@ -1829,6 +1886,7 @@ function findInv(id){ return state.investigators.filter(function(a){return a.id=
 function curEditable(inv){ return MODE === "kp" || (!state.running && inv.owner === NET.id); }
 function curLockTip(){ return "跑团中数值由 KP 落账；理智与幸运只随 SanCheck / 🔥 燃运 自动变动"; }
 function renderSanPanel(){
+  renderObSanFocusBar();
   var host = $("sanPanel"); var inv = activeInv();
   if(!inv){ host.innerHTML='<div class="empty">尚未选择当前调查员。</div>'; return; }
   var dv = derived(inv);
@@ -1893,320 +1951,8 @@ app.recalcSan = function(){
 app.setMod = function(field){ state.scenario.title=$("scTitle").value; save(); flashChip("已保存"); logShow("剧本标题："+esc($("scTitle").value)); };
 function renderScenario(){ $("scTitle").value = state.scenario.title||""; renderPubFormulas(); renderLocations(); renderClues(); renderNpcs(); }
 
-/* ============================================================
-   KP 公开公式（一键成组精确公开 + 预设内部关联，绝不额外公开公式外内容）
-   ============================================================ */
-var PF_UI = { open: false };
-function pfEnsure() {
-  state.scenario = state.scenario || {};
-  if (!Array.isArray(state.scenario.pubFormulas)) state.scenario.pubFormulas = [];
-  return state.scenario.pubFormulas;
-}
-function pfFind(fid) {
-  return pfEnsure().filter(function (f) { return f && f.id === fid; })[0] || null;
-}
-function pfItemInfo(it) {
-  if (!it || !it.id) return { ok: false, kind: "条目", icon: "•", name: "（已删除）", isPub: false };
-  var sc = state.scenario || {};
-  if (it.t === "l") {
-    var l = findIn(sc.locations || [], it.id);
-    return { ok: !!l, kind: "地点", icon: "📍", name: (l && l.name) || "（已删除地点）", isPub: !!(l && l.revealed) };
-  }
-  if (it.t === "c") {
-    var c = findIn(sc.clues || [], it.id);
-    return { ok: !!c, kind: "线索", icon: "🔎", name: (c && c.title) || "（已删除线索）", isPub: !!(c && c.revealed) };
-  }
-  if (it.t === "n") {
-    var n = findIn(sc.npcs || [], it.id);
-    var st = kpRefTargetStatus("n", it.id);
-    return { ok: !!n, kind: "NPC", icon: "👤", name: n ? ((n.name || "无名 NPC") + npcHtag(n)) : "（已删除 NPC）", isPub: !!(n && st.isPub) };
-  }
-  return { ok: false, kind: "条目", icon: "•", name: "（已删除）", isPub: false };
-}
-function pfPlanFor(f) {
-  if (window.COC_MAP && typeof window.COC_MAP.planPubFormula === "function") {
-    return window.COC_MAP.planPubFormula(state.scenario || {}, f);
-  }
-  return { locsToReveal: [], cluesToReveal: [], npcsToReveal: [], skippedNpcs: [], alreadyPublicCount: 0 };
-}
-function pfEligibleLocsForFormula(f) {
-  var sc = state.scenario || {};
-  var inFormula = {};
-  (f.items || []).forEach(function (it) { if (it && it.t === "l" && it.id) inFormula[it.id] = true; });
-  return (sc.locations || []).filter(function (l) { return l && (l.revealed || inFormula[l.id]); }).map(function (l) {
-    return { id: l.id, name: l.name || "无名地点", tag: l.revealed ? "已公开" : "本公式内" };
-  });
-}
-function renderPubFormulas() {
-  var card = $("pubFormulaCard");
-  if (!card) return;
-  if (!isKpSide()) { card.style.display = "none"; return; }
-  card.style.display = "";
-  var list = pfEnsure();
-  var qbar = $("pfQuickBar");
-  var wrap = $("pfEditorWrap");
-  var btn = $("pfToggleEditBtn");
-  if (btn) btn.textContent = PF_UI.open ? "收起编辑" : ("展开编辑" + (list.length ? " (" + list.length + ")" : ""));
-  if (wrap) wrap.style.display = PF_UI.open ? "" : "none";
-
-  if (qbar) {
-    if (!list.length) {
-      qbar.innerHTML = '<span class="dim" style="font-size:12px">还没有公开公式。点击右上角「+ 新建公式」，把常用的一组地点/线索/NPC 和它们之间的跳转关系打包，跑团时点一次即可全部精确公开（绝不额外公开公式外条目）。</span>';
-    } else {
-      qbar.innerHTML = '<span class="dim" style="font-size:12px">一键执行：</span>' + list.map(function (f) {
-        var plan = pfPlanFor(f);
-        var pending = plan.locsToReveal.length + plan.cluesToReveal.length + plan.npcsToReveal.length;
-        var total = (f.items || []).length;
-        var linksN = (f.links || []).length;
-        var allDone = total > 0 && pending === 0 && !plan.skippedNpcs.length;
-        var stat = total === 0
-          ? "空公式"
-          : allDone
-            ? ("✓ 已全公开" + (linksN ? " · " + linksN + "关联" : ""))
-            : ("待公开 " + pending + "/" + total + (linksN ? " · " + linksN + "关联" : ""));
-        var tip = (f.note ? ("备注：" + f.note + "\n") : "") + "点击立即按此公式公开其中未公开项并建立公式内关联（不额外公开其他条目）";
-        return '<button type="button" class="pf-run-btn' + (allDone ? " done" : "") + '" title="' + esc(tip) + '" onclick="app.pfRun(\'' + f.id + '\')">' +
-          (allDone ? "✓ " : "⚡ ") + esc(f.name || "未命名公式") + ' <span style="opacity:.8;font-size:11px">(' + esc(stat) + ')</span></button>';
-      }).join("");
-    }
-  }
-
-  var host = $("pfList");
-  if (!host || !PF_UI.open) return;
-  if (!list.length) {
-    host.innerHTML = '<div class="empty">暂无公开公式，点击上方「+ 新建公式」开始配置。</div>';
-    return;
-  }
-  var pick = pickProj(null);
-  host.innerHTML = list.map(function (f) {
-    var items = Array.isArray(f.items) ? f.items : [];
-    var links = Array.isArray(f.links) ? f.links : [];
-    var plan = pfPlanFor(f);
-    var pending = plan.locsToReveal.length + plan.cluesToReveal.length + plan.npcsToReveal.length;
-    var eligibleLocs = pfEligibleLocsForFormula(f);
-    var isOpen = f.open !== false;
-
-    var itemsHtml = items.length ? items.map(function (it, idx) {
-      var info = pfItemInfo(it);
-      var npcLocSel = "";
-      if (it.t === "n" && info.ok) {
-        npcLocSel = '<select title="指定此 NPC 露面地点（仅可选已公开或本公式内地点，绝不额外公开其他地点）" onchange="app.pfSetNpcLoc(\'' + f.id + '\',' + idx + ',this.value)">' +
-          '<option value="">露面地点：自动</option>' +
-          eligibleLocs.map(function (el) {
-            return '<option value="' + el.id + '"' + (it.locId === el.id ? " selected" : "") + '>' + esc(el.name) + ' (' + el.tag + ')</option>';
-          }).join("") +
-        '</select>';
-      }
-      return '<span class="pf-item-chip ' + (info.isPub ? "pub" : "unpub") + '">' +
-        '<span>' + info.icon + ' ' + esc(info.kind + "：" + info.name) + '</span>' +
-        '<span class="dim" style="font-size:11px">' + (info.ok ? (info.isPub ? "已公开" : "未公开") : "已删除") + '</span>' +
-        npcLocSel +
-        '<button type="button" class="sm ghost" style="padding:0 5px;min-height:20px" title="从公式移除" onclick="app.pfDelItem(\'' + f.id + '\',' + idx + ')">×</button>' +
-      '</span>';
-    }).join("") : '<span class="dim" style="font-size:12px">还没有添加条目，请在下方选择要打包公开的地点 / 线索 / NPC。</span>';
-
-    var formulaOptHtml = items.map(function (it) {
-      var info = pfItemInfo(it);
-      if (!info.ok) return "";
-      return '<option value="' + it.t + ':' + it.id + '">' + info.icon + ' ' + esc(info.kind + "：" + info.name) + '</option>';
-    }).join("");
-
-    var linksHtml = links.length ? links.map(function (lk, idx) {
-      var fi = pfItemInfo({ t: lk.fromT, id: lk.fromId });
-      var ti = pfItemInfo({ t: lk.toT, id: lk.toId });
-      var isPriv = lk.pub === false;
-      var arrow = lk.bidir ? " ⇄ " : " → ";
-      return '<span class="pf-link-chip' + (isPriv ? " priv" : "") + '">' +
-        '<span>' + (isPriv ? "🔒 " : "👁 ") + esc(fi.name) + arrow + esc(ti.name) + '</span>' +
-        '<button type="button" class="sm ghost" style="padding:0 5px;min-height:20px" title="切换单向 / 双向关联" onclick="app.pfToggleLinkBidir(\'' + f.id + '\',' + idx + ')">' + (lk.bidir ? "⇄" : "→") + '</button>' +
-        '<button type="button" class="sm ghost" style="padding:0 5px;min-height:20px" title="' + (isPriv ? "改为公开给 PL" : "改为仅 KP 可见") + '" onclick="app.pfToggleLinkPub(\'' + f.id + '\',' + idx + ')">' + (isPriv ? "👁" : "🔒") + '</button>' +
-        '<button type="button" class="sm ghost" style="padding:0 5px;min-height:20px" title="移除关联" onclick="app.pfDelLink(\'' + f.id + '\',' + idx + ')">×</button>' +
-      '</span>';
-    }).join("") : '<span class="dim" style="font-size:12px">（未设置公式内关联；可按需添加条目之间的跳转引用）</span>';
-
-    var linkAdderHtml = items.length >= 2
-      ? '<div class="pf-link-add">' +
-          '<select id="pf_from_' + f.id + '"><option value="">— 起点条目 —</option>' + formulaOptHtml + '</select>' +
-          '<select id="pf_dir_' + f.id + '" style="min-width:92px"><option value="one">→ 单向</option><option value="both">⇄ 双向</option></select>' +
-          '<select id="pf_to_' + f.id + '"><option value="">— 终点条目 —</option>' + formulaOptHtml + '</select>' +
-          '<select id="pf_pub_' + f.id + '" style="min-width:110px"><option value="1">👁 公开给PL</option><option value="0">🔒 仅KP可见</option></select>' +
-          '<button type="button" class="sm ghost" onclick="app.pfAddLink(\'' + f.id + '\')">+ 添加关联</button>' +
-        '</div>'
-      : '<div class="dim" style="font-size:11.5px;margin-top:6px">公式内至少加入 2 个条目后，即可设置它们之间的跳转关联性。</div>';
-
-    var skipWarn = plan.skippedNpcs.length
-      ? '<div class="dim" style="font-size:11.5px;color:#f3c37b;margin-top:6px">⚠ 提示：' + plan.skippedNpcs.map(function (x) { return "NPC「" + esc(x.name) + "」"; }).join("、") + ' 当前没有已公开或在本公式内的出场地点；为避免额外公开公式外地点，执行时会跳过它，请把对应地点也加入本公式。</div>'
-      : '';
-
-    return '<div class="pf-card" id="pfcard_' + f.id + '">' +
-      '<div class="row" style="align-items:center;gap:6px;flex-wrap:wrap">' +
-        '<input class="row-name" style="flex:1.4;min-width:160px;min-height:30px;padding:4px 8px" value="' + esc(f.name || "") + '" placeholder="公式名称，如：书房暗格发现" onchange="app.pfField(\'' + f.id + '\',\'name\',this.value)">' +
-        '<input style="flex:1.6;min-width:160px;min-height:30px;padding:4px 8px" value="' + esc(f.note || "") + '" placeholder="备注/触发时机（仅KP看，如：侦查成功时）" onchange="app.pfField(\'' + f.id + '\',\'note\',this.value)">' +
-        '<button type="button" class="sm" onclick="app.pfRun(\'' + f.id + '\')">⚡ 一键公开' + (pending ? ' (' + pending + ')' : '') + '</button>' +
-        '<button type="button" class="sm ghost" onclick="app.pfToggleOpen(\'' + f.id + '\')">' + (isOpen ? "收起" : "展开") + '</button>' +
-        '<button type="button" class="sm danger ghost" onclick="app.pfDel(\'' + f.id + '\')">删</button>' +
-      '</div>' +
-      (isOpen ? (
-        '<div class="pf-sec">' +
-          '<div class="dim" style="font-size:12px">1. 公式包含的条目（执行时仅公开其中未公开项，绝不额外公开公式外条目）：</div>' +
-          '<div class="pf-chip-row">' + itemsHtml + '</div>' +
-          '<div class="row" style="margin-top:7px;align-items:center">' +
-            '<select style="max-width:340px;min-height:28px;padding:2px 8px;font-size:12px" onchange="app.pfAddItem(\'' + f.id + '\',this.value);this.value=\'\'">' +
-              pickOptHtml(pick, '<option value="">+ 添加 地点 / 线索 / NPC 到本公式…</option>') +
-            '</select>' +
-          '</div>' + skipWarn +
-        '</div>' +
-        '<div class="pf-sec">' +
-          '<div class="dim" style="font-size:12px">2. 条目之间的关联性（执行公式时自动建立/同步以下跳转引用）：</div>' +
-          '<div class="pf-chip-row">' + linksHtml + '</div>' +
-          linkAdderHtml +
-        '</div>'
-      ) : '') +
-    '</div>';
-  }).join("");
-}
-app.pfTogglePanel = function () {
-  if (!isKpSide()) return;
-  PF_UI.open = !PF_UI.open;
-  renderPubFormulas();
-};
-app.pfAdd = function () {
-  if (!isKpSide()) return;
-  var list = pfEnsure();
-  var f = { id: "pf_" + uid(), name: "公开公式 " + (list.length + 1), note: "", open: true, items: [], links: [] };
-  list.push(f);
-  PF_UI.open = true;
-  save(); renderPubFormulas();
-  focusRowName("pfcard_" + f.id);
-};
-app.pfDel = function (fid) {
-  if (!isKpSide()) return;
-  var f = pfFind(fid); if (!f) return;
-  ui.ask("删除公开公式「" + (f.name || "未命名公式") + "」？", { title: "删除公开公式", icon: "🗑", ok: "删除", danger: true,
-    tip: "仅删除这条公式配置，不会影响剧本里已有的地点、线索、NPC 与引用。" }).then(function (yes) {
-    if (!yes) return;
-    state.scenario.pubFormulas = pfEnsure().filter(function (x) { return x && x.id !== fid; });
-    save(); renderPubFormulas();
-    flashChip("已删除公开公式");
-  });
-};
-app.pfToggleOpen = function (fid) {
-  if (!isKpSide()) return;
-  var f = pfFind(fid); if (!f) return;
-  f.open = (f.open === false);
-  save(); renderPubFormulas();
-};
-app.pfField = function (fid, k, v) {
-  if (!isKpSide()) return;
-  var f = pfFind(fid); if (!f) return;
-  f[k] = String(v || "");
-  save(); renderPubFormulas();
-};
-app.pfAddItem = function (fid, rawVal) {
-  if (!isKpSide() || !rawVal) return;
-  var f = pfFind(fid); if (!f) return;
-  var p = String(rawVal).split(":");
-  var t = p[0], id = p[1];
-  if (!/^(l|c|n)$/.test(t) || !id) return;
-  f.items = Array.isArray(f.items) ? f.items : [];
-  if (f.items.some(function (x) { return x && x.t === t && x.id === id; })) {
-    flashChip("该条目已在公式中");
-    return;
-  }
-  f.items.push(t === "n" ? { t: t, id: id, locId: "" } : { t: t, id: id });
-  save(); renderPubFormulas();
-};
-app.pfDelItem = function (fid, idx) {
-  if (!isKpSide()) return;
-  var f = pfFind(fid); if (!f || !Array.isArray(f.items) || !f.items[idx]) return;
-  var rem = f.items.splice(idx, 1)[0];
-  if (rem && Array.isArray(f.links)) {
-    f.links = f.links.filter(function (lk) {
-      if (!lk) return false;
-      var hitFrom = (lk.fromT === rem.t && lk.fromId === rem.id);
-      var hitTo = (lk.toT === rem.t && lk.toId === rem.id);
-      return !hitFrom && !hitTo;
-    });
-  }
-  save(); renderPubFormulas();
-};
-app.pfSetNpcLoc = function (fid, idx, locId) {
-  if (!isKpSide()) return;
-  var f = pfFind(fid); if (!f || !Array.isArray(f.items) || !f.items[idx]) return;
-  f.items[idx].locId = String(locId || "");
-  save(); renderPubFormulas();
-};
-app.pfAddLink = function (fid) {
-  if (!isKpSide()) return;
-  var f = pfFind(fid); if (!f) return;
-  var fromVal = ($("pf_from_" + fid) || {}).value || "";
-  var toVal = ($("pf_to_" + fid) || {}).value || "";
-  var dirVal = ($("pf_dir_" + fid) || {}).value || "one";
-  var pubVal = ($("pf_pub_" + fid) || {}).value !== "0";
-  if (!fromVal || !toVal) { flashChip("请先选择起点条目和终点条目", true); return; }
-  if (fromVal === toVal) { flashChip("起点和终点不能是同一个条目", true); return; }
-  var fa = fromVal.split(":"), ta = toVal.split(":");
-  f.links = Array.isArray(f.links) ? f.links : [];
-  var dup = f.links.some(function (lk) {
-    return lk && lk.fromT === fa[0] && lk.fromId === fa[1] && lk.toT === ta[0] && lk.toId === ta[1];
-  });
-  if (dup) { flashChip("该条关联已在公式中", true); return; }
-  f.links.push({ fromT: fa[0], fromId: fa[1], toT: ta[0], toId: ta[1], pub: pubVal, bidir: dirVal === "both" });
-  save(); renderPubFormulas();
-  flashChip("已添加公式内关联");
-};
-app.pfToggleLinkPub = function (fid, idx) {
-  if (!isKpSide()) return;
-  var f = pfFind(fid); if (!f || !Array.isArray(f.links) || !f.links[idx]) return;
-  f.links[idx].pub = (f.links[idx].pub === false);
-  save(); renderPubFormulas();
-};
-app.pfToggleLinkBidir = function (fid, idx) {
-  if (!isKpSide()) return;
-  var f = pfFind(fid); if (!f || !Array.isArray(f.links) || !f.links[idx]) return;
-  f.links[idx].bidir = !f.links[idx].bidir;
-  save(); renderPubFormulas();
-};
-app.pfDelLink = function (fid, idx) {
-  if (!isKpSide()) return;
-  var f = pfFind(fid); if (!f || !Array.isArray(f.links)) return;
-  f.links.splice(idx, 1);
-  save(); renderPubFormulas();
-};
-app.pfRun = function (fid) {
-  if (!isKpSide()) return;
-  var f = pfFind(fid); if (!f) return;
-  var plan = pfPlanFor(f);
-  var revCount = 0;
-  plan.locsToReveal.forEach(function (x) { if (revealLocCore(x.id, { silent: true })) revCount += 1; });
-  plan.cluesToReveal.forEach(function (x) { if (revealClueCore(x.id, { silent: true })) revCount += 1; });
-  plan.npcsToReveal.forEach(function (x) {
-    if (x.locId) {
-      publishNpcAtCore(x.id, x.locId, { silent: true });
-      revCount += 1;
-    }
-  });
-  var linkCount = (window.COC_MAP && typeof window.COC_MAP.applyFormulaLinks === "function")
-    ? window.COC_MAP.applyFormulaLinks(state.scenario || {}, f)
-    : 0;
-  if (revCount || linkCount) {
-    save(); renderAll(); publishNow();
-  }
-  var nm = f.name || "公开公式";
-  var warn = plan.skippedNpcs.length
-    ? ("（跳过 " + plan.skippedNpcs.length + " 名无可用地点的 NPC，避免额外公开公式外地点）")
-    : "";
-  if (revCount || linkCount) {
-    var parts = [];
-    if (revCount) parts.push("新公开 " + revCount + " 项");
-    if (linkCount) parts.push("建立/同步 " + linkCount + " 条关联");
-    flashChip("⚡ 公式「" + nm + "」已执行：" + parts.join("、") + warn);
-  } else if (plan.skippedNpcs.length) {
-    flashChip("公式「" + nm + "」未公开新条目：" + plan.skippedNpcs.map(function (x) { return x.name; }).join("、") + " 所在地点不在公式内且未公开", true);
-  } else {
-    flashChip("⚡ 公式「" + nm + "」中的内容与关联均已生效");
-  }
-};
+/* Publish formulas & scenario health check moved to js/scenario-tools.js */
+function renderPubFormulas() { if (window.__COC_RT && window.__COC_RT.scenarioTools) window.__COC_RT.scenarioTools.renderPubFormulas(); }
 function scnProj(){ var sc=state.scenario||{}; return { clues: sc.clues||[], locations: sc.locations||[], npcs: sc.npcs||[] };
 }
 /* ---- 下拉框候选的公开状态 ----
@@ -2788,8 +2534,8 @@ function applyMode(){ document.body.className="mode-"+MODE;
   document.title=PRODUCT+" · "+role;
   var f=$("foot"); if(f) f.textContent=PRODUCT+" · "+role+" · "+VER+"（"+BUILD_DATE+"）· 数据只存本机 · 一切掷骰仅供桌面跑团娱乐";
   var jw=$("joinWho"); if(jw) jw.textContent=(MODE==="ob"?"观察者 OB":"玩家 PL");
-  if(MODE==="ob"){ var nl=$("namePlLabel"); if(nl) nl.textContent="你的显示名（只用于房间在线名单和场外聊天署名：旁观不往跑团记录里写字）"; var np=$("netNamePl"); if(np) np.placeholder="如：路过的朋友（留空即「观察者」）"; }
-  if(MODE!=="kp"){ var cur=document.querySelector(".tab.active"); if(cur && cur.classList.contains("kp-only")) switchTab("dice"); } }
+  if(MODE==="ob"){ var nl=$("namePlLabel"); if(nl) nl.textContent="你的显示名（只用于房间在线名单和场外聊天署名：旁观不往跑团记录里写字）"; var np=$("netNamePl"); if(np) np.placeholder="如：路过的朋友（留空即「观察者」）"; switchTab("obwatch"); }
+  else if(MODE!=="kp"){ var cur=document.querySelector(".tab.active"); if(cur && (cur.classList.contains("kp-only") || cur.classList.contains("only-ob"))) switchTab("dice"); } }
 app.switchRole = function(){
   save();
   if(NET.online) app.netDisconnect();
@@ -3775,17 +3521,47 @@ function expJumpNpc(id) {
   if (!light($("expmet_" + id))) flashChip("该 NPC 当前不可见", true);
   else flashChip("这个 NPC 现在没在任何公开地点，已带你回到“已遇见过的 NPC”里的那条");
 }
+var EXP_CLUE_UI = { q: "", filter: "all" };
+app.expSetClueQ = function (v) {
+  EXP_CLUE_UI.q = String(v || "");
+  renderExplore();
+  var el = $("expClueQ");
+  if (el) { el.focus(); try { el.selectionStart = el.selectionEnd = el.value.length; } catch (e) {} }
+};
+app.expSetClueFilter = function (f) {
+  EXP_CLUE_UI.filter = (f === "img" || f === "ref") ? f : "all";
+  renderExplore();
+};
 function renderExplore() {
   var host = $("view-explore"); if (!host) return;
   var p = publicProject();
   var inv = activeInv();
   encAutoMeet(p, inv);
   var elInv = $("expSelInv"); if (elInv) elInv.textContent = inv ? ("当前角色：" + invPlain(inv)) : "（请先在“调查员”里选择当前角色，才能写下与该 NPC 的记录）";
-  $("expClues").innerHTML = p.clues.length ? p.clues.map(function (c) {
+  ["all", "img", "ref"].forEach(function (k) {
+    var b = $("expClueF_" + k);
+    if (b) b.classList.toggle("on", EXP_CLUE_UI.filter === k);
+  });
+  var cq = String(EXP_CLUE_UI.q || "").trim().toLowerCase();
+  var cqWords = cq ? cq.split(/\s+/).filter(Boolean) : [];
+  var shownClues = (p.clues || []).filter(function (c) {
+    if (EXP_CLUE_UI.filter === "img" && !(c.imgs && c.imgs.length)) return false;
+    if (EXP_CLUE_UI.filter === "ref" && !(c.refs && c.refs.length)) return false;
+    if (cqWords.length) {
+      var hay = (String(c.title || "") + " " + String(c.text || "")).toLowerCase();
+      for (var wi = 0; wi < cqWords.length; wi++) if (hay.indexOf(cqWords[wi]) < 0) return false;
+    }
+    return true;
+  });
+  var ccBadge = $("expCluesCount");
+  if (ccBadge) ccBadge.textContent = (cqWords.length || EXP_CLUE_UI.filter !== "all")
+    ? ("筛出 " + shownClues.length + " / " + (p.clues || []).length)
+    : ("共 " + (p.clues || []).length + " 条");
+  $("expClues").innerHTML = shownClues.length ? shownClues.map(function (c) {
     return '<div class="list-item" id="expclue_' + c.id + '"><div class="head"><b>' + esc(c.title) + "</b></div>" +
       '<div class="dim" style="white-space:pre-wrap;margin-top:4px">' + esc(c.text || "") + "</div>" +
       imgBlock("clue", c.id, c.imgs, false) + refChips(c.id, c.refs, p, null, "exp") + "</div>";
-  }).join("") : '<div class="empty">暂无公开线索</div>';
+  }).join("") : '<div class="empty">' + ((p.clues || []).length ? "没有匹配的公开线索（清空搜索词或切回「全部」查看）" : "暂无公开线索") + "</div>";
   var sel = $("expLoc");
   var selLoc = "";
   if (sel) {
@@ -4589,11 +4365,13 @@ function renderAll(){
   syncSticky();
   adoptMyInv(); syncRosterActive();
   fillInvestigatorSelects(); fillNpcCheckSelect(); fillSkillSelect(); renderDmgQuick(); renderRuleMode();
-  renderChars(); renderSanPanel(); renderScenario(); renderLogView(); renderLf(); renderPool(); renderSlots(); renderBk(); renderLs(); updateActiveChip(); renderCampaignUI(); renderExplore(); renderNlComposer(); renderWhisperTargets(); renderBurnUi(); renderCombat(); renderBroadcast(); renderClock(); renderAudioUi(); renderMapView();
+  renderChars(); renderSanPanel(); renderScenario(); renderLogView(); renderLf(); renderPool(); renderSlots(); renderBk(); renderLs(); updateActiveChip(); renderCampaignUI(); renderExplore(); renderNlComposer(); renderWhisperTargets(); renderBurnUi(); renderCombat(); renderBroadcast(); renderClock(); renderAudioUi(); renderMapView(); renderObWatch();
   modSync();   /* 换了团本就把右侧“团本原文”跟着换成这个团本记着的那份文件 */
 }
 
 function init(){
+  applyObGuard();
+  if (window.__COC_RT && window.__COC_RT.ob) window.__COC_RT.ob.initMobilePane();
   // storage availability check
   try{ localStorage.setItem("__t","1"); localStorage.removeItem("__t"); STORAGE_OK = true; }
   catch(e){ STORAGE_OK = false; flashChip("⚠ 浏览器存储受限（可能为无痕模式）",true); }
@@ -4643,14 +4421,7 @@ function init(){
     if (pendingProf && pendingProf.__type === "coc-pl-profile") {
       applyPlProfileBundle(pendingProf, { silent: true });
     }
-    if (pendingCloud && pendingCloud.account && pendingCloud.pin) {
-      CLOUD.account = pendingCloud.account;
-      CLOUD.pin = pendingCloud.pin;
-      CLOUD.enabled = true;
-      CLOUD.lastSyncAt = Date.now();
-      cloudSaveCred();
-      renderCloudUi();
-    }
+    if (pendingCloud && window.__COC_RT && window.__COC_RT.cloud) window.__COC_RT.cloud.applyPendingCloud(pendingCloud);
   }
   renderAll();
   /* 手机/平板/浏览器直连 KP 7788 端口：自动填入当前来源地址，并支持从快捷进房页自动加入 */
@@ -6071,6 +5842,7 @@ function bcSig(b) {
   if (!b) return "-";
   var done = b.answers ? Object.keys(b.answers) : (b.answered || []);
   return [b.id, (b.opts || []).map(function (o) { return o.k; }).join(","), (b.targets || []).join(","),
+    b.sanSucc || "", b.sanFail || "",
     done.slice().sort().join("|"), b.closed ? 1 : 0].join("/");
 }
 /* 下发给玩家的那一份：closed 之后一律不再下发，弹窗自然消失 */
@@ -6078,6 +5850,7 @@ function bcView() {
   var b = state.bcast;
   if (!b || b.closed) return null;
   return { id: b.id, at: +b.at || 0, note: b.note || "", targets: (b.targets || []).slice(),
+    sanSucc: b.sanSucc || "", sanFail: b.sanFail || "",
     opts: (b.opts || []).map(function (o) { return { k: o.k, name: o.name }; }), answered: Object.keys(b.answers || {}) };
 }
 function bcDoneN(b) { return b ? Object.keys(b.answers || {}).length : 0; }
@@ -6087,17 +5860,24 @@ function bcWho(b, id) { var inv = findInv(id); return inv ? invLabel(inv) : "（
 function bcSummary(b) {
   return (b.targets || []).map(function (id) {
     var a = (b.answers || {})[id];
-    return bcWho(b, id) + "：" + (a ? a.name + " " + a.roll + "/" + a.target + " " + (a.verdict || "") : "没交");
+    var lossTxt = (a && typeof a.sanLoss === "number") ? (" −" + a.sanLoss + "SAN") : "";
+    return bcWho(b, id) + "：" + (a ? a.name + " " + a.roll + "/" + a.target + " " + (a.verdict || "") + lossTxt : "没交");
   }).join("；");
 }
-function bcStart(opts, targets, note) {
+function bcStart(opts, targets, note, sanCfg) {
   var os = (opts || []).filter(function (o) { return o && o.k && o.name; });
   var ts = (targets || []).filter(function (id) { return !!findInv(id); });
   if (!os.length || !ts.length) return null;
-  state.bcast = { id: uid(), at: Date.now(), note: String(note || "").trim(), opts: os, targets: ts, answers: {}, closed: 0 };
+  var hasSan = os.some(function (o) { return o.k === "__san"; });
+  var sanSucc = hasSan ? (String((sanCfg && sanCfg.succ) || "1").trim() || "1") : "";
+  var sanFail = hasSan ? (String((sanCfg && sanCfg.fail) || "1d6").trim() || "1d6") : "";
+  state.bcast = { id: uid(), at: Date.now(), note: String(note || "").trim(), opts: os, targets: ts,
+    sanSucc: sanSucc, sanFail: sanFail, answers: {}, closed: 0 };
   var b = state.bcast;
-  logShow("📢 守密人发起了检定广播：" + os.map(function (o) { return o.name; }).join("、") +
-    " · " + ts.length + " 名调查员各选一项（" + ts.map(function (id) { return bcWho(b, id); }).join("、") + "）");
+  var titleTxt = (hasSan && os.length === 1)
+    ? ("🧠 守密人发起了群体 SanCheck 广播（成功扣 " + sanSucc + " / 失败扣 " + sanFail + "）")
+    : ("📢 守密人发起了检定广播：" + os.map(function (o) { return o.name; }).join("、") + (hasSan ? ("（SC " + sanSucc + "/" + sanFail + "）") : ""));
+  logShow(titleTxt + " · " + ts.length + " 名调查员（" + ts.map(function (id) { return bcWho(b, id); }).join("、") + "）");
   save(); publishNow();
   return b;
 }
@@ -6126,7 +5906,9 @@ function bcPlEvent(from, p) {
   var o = (b.opts || []).filter(function (x) { return x.k === p.k; })[0];
   if (!o) return false;
   b.answers[inv.id] = { k: o.k, name: o.name, roll: Math.round(+p.roll || 0), target: clamp(Math.round(+p.target || 0), 1, 99),
-    verdict: String(p.verdict || "").slice(0, 24), at: Date.now() };
+    verdict: String(p.verdict || "").slice(0, 24),
+    sanLoss: (typeof p.sanLoss === "number" && isFinite(p.sanLoss)) ? Math.max(0, Math.round(p.sanLoss)) : undefined,
+    at: Date.now() };
   var full = bcFull(b);
   if (full) b.closed = 1;
   save();
@@ -6158,7 +5940,7 @@ function bcRelease() {
 /* ---------- KP 那一扇：常驻悬浮的工作窗（按住金色标题行拖，拽右下角改大小） ---------- */
 var BC_UI_KEY = ls("bcast_ui_v1");
 var BC_UI = { float: true, x: 0, y: 0, w: 0, h: 0 };
-var BC_SEL = { t: {}, o: {}, note: "", q: "" };   /* 勾了谁 / 勾了哪些项目 / 备注 / 项目筛选 */
+var BC_SEL = { t: {}, o: {}, note: "", q: "", sanSucc: "1", sanFail: "1d6" };   /* 勾了谁 / 勾了哪些项目 / 备注 / 项目筛选 / 群体SC扣值 */
 var BC_POOL = [], BC_ROWS = [];                   /* 画出来的两列：onclick 只传下标，技能名不进属性 */
 var BC_POP = [];                                  /* 玩家弹窗上那几行 */
 var BCPOP_UI_KEY = ls("bcast_pop_ui_v1");
@@ -6181,7 +5963,7 @@ function bcPruneSel() {
 /* 整块重画会把打字那栏的光标顶回头：画之前记住位置，画完原样还回去 */
 function bcKeepFocus(paint) {
   var ae = document.activeElement, id = ae && ae.id, pos = null;
-  if (id === "bcNote" || id === "bcSearch") { try { pos = ae.selectionStart; } catch (e) {} }
+  if (id === "bcNote" || id === "bcSearch" || id === "bcSanSuccIn" || id === "bcSanFailIn") { try { pos = ae.selectionStart; } catch (e) {} }
   paint();
   var el = id ? $(id) : null;
   if (el && el.focus) { try { el.focus(); if (pos != null) { el.selectionStart = pos; el.selectionEnd = pos; } } catch (e) {} }
@@ -6202,20 +5984,41 @@ function bcFormKp() {
   var opts = shown.length ? shown.map(function (o, idx) {
     return '<span class="chip' + (BC_SEL.o[o.k] ? " on" : "") + '" onclick="app.bcSelOpt(' + idx + ')">' + esc(o.name) + "</span>";
   }).join("") : '<span class="dim">没有匹配的项目。</span>';
+  var sanOn = !!BC_SEL.o["__san"];
+  var sanBox = sanOn
+    ? '<div class="subpanel" style="margin:8px 0;padding:8px 10px;border-color:rgba(200,162,75,0.65)">' +
+        '<div style="font-size:12px;color:var(--gold2);margin-bottom:6px">🧠 群体 SanCheck 扣值公式（玩家点一下自动按此公式扣 SAN 并同步）</div>' +
+        '<div class="row tight">' +
+          '<div><label>成功扣理智</label><input id="bcSanSuccIn" value="' + esc(BC_SEL.sanSucc || "1") + '" placeholder="如 0 / 1 / 1d3" oninput="app.bcSanSucc(this.value)"></div>' +
+          '<div><label>失败扣理智</label><input id="bcSanFailIn" value="' + esc(BC_SEL.sanFail || "1d6") + '" placeholder="如 1d6 / 1d10" oninput="app.bcSanFail(this.value)"></div>' +
+        '</div>' +
+        '<div class="chips" style="margin-top:6px">' +
+          '<span class="dim" style="font-size:11px">常用：</span>' +
+          [["0", "1d3"], ["0", "1d6"], ["1", "1d6"], ["1", "1d10"], ["1d3", "1d10"], ["1d10", "1d100"]].map(function (pr) {
+            return '<span class="chip" style="cursor:pointer" onclick="app.bcSanPreset(\'' + pr[0] + '\',\'' + pr[1] + '\')">' + pr[0] + '/' + pr[1] + '</span>';
+          }).join("") +
+        '</div>' +
+      '</div>'
+    : '';
   return '<h3>① 谁来掷 <span class="tag">已选 ' + Object.keys(BC_SEL.t).length + " / " + list.length + " 人</span></h3>" + people +
     '<h3>② 摊什么 <span class="tag">已选 ' + Object.keys(BC_SEL.o).length + " 项 · 每人挑其中一项</span></h3>" +
-    '<div class="row tight" style="margin-bottom:8px"><input id="bcSearch" style="flex:1" placeholder="筛一下，如 侦查 / SAN / 幸运" value="' + esc(BC_SEL.q) + '" oninput="app.bcSearch(this.value)"></div>' +
+    '<div class="row tight" style="margin-bottom:8px;align-items:center">' +
+      '<button type="button" class="sm' + (sanOn && Object.keys(BC_SEL.o).length === 1 ? '' : ' ghost') + '" onclick="app.bcQuickSan()" title="一键勾选全员并选中 SanCheck 理智检定">🧠 一键群体 SanCheck</button>' +
+      '<input id="bcSearch" style="flex:1" placeholder="筛一下，如 侦查 / SAN / 幸运" value="' + esc(BC_SEL.q) + '" oninput="app.bcSearch(this.value)">' +
+    '</div>' + sanBox +
     '<div class="chips">' + opts + "</div>" +
     '<h3>③ 说明（可选，写在玩家的弹窗与那条掷骰记录里）</h3>' +
-    '<input id="bcNote" style="width:100%" placeholder="如：谁听到楼上的响动" value="' + esc(BC_SEL.note) + '" oninput="app.bcNote(this.value)">';
+    '<input id="bcNote" style="width:100%" placeholder="如：目击祭坛上的异形 / 谁听到楼上的响动" value="' + esc(BC_SEL.note) + '" oninput="app.bcNote(this.value)">';
 }
 function bcProgKp(b, live) {
-  var head = '<div class="hint" style="margin-top:0">项目：' + (b.opts || []).map(function (o) { return esc(o.name); }).join("、") +
+  var scTxt = (b.sanSucc || b.sanFail) ? (" · SC 扣值 " + esc(b.sanSucc || "1") + "/" + esc(b.sanFail || "1d6")) : "";
+  var head = '<div class="hint" style="margin-top:0">项目：' + (b.opts || []).map(function (o) { return esc(o.name); }).join("、") + scTxt +
     (b.note ? " · 说明：" + esc(b.note) : "") + " · " + (b.targets || []).length + " 人</div>";
   var rows = (b.targets || []).map(function (id) {
     var a = (b.answers || {})[id];
+    var lossTxt = (a && typeof a.sanLoss === "number") ? (" · −" + a.sanLoss + " SAN") : "";
     return '<div class="bc-row static"><span class="nm">' + esc(bcWho(b, id)) + "</span>" +
-      (a ? '<span class="dim">' + esc(a.name) + " 掷 " + a.roll + "/" + a.target + " " + esc(a.verdict || "") + '</span><span class="bc-ok">已交</span>'
+      (a ? '<span class="dim">' + esc(a.name) + " 掷 " + a.roll + "/" + a.target + " " + esc(a.verdict || "") + lossTxt + '</span><span class="bc-ok">已交</span>'
          : '<span class="dim">在他自己那端挑一项点了就掷</span><span class="bc-wait">' + (live ? "还没掷" : "没交") + "</span>") + "</div>";
   }).join("");
   return head + rows;
@@ -6273,12 +6076,21 @@ app.bcNoInv = function () { BC_SEL.t = {}; renderBroadcast(); };
 app.bcNoOpt = function () { BC_SEL.o = {}; renderBroadcast(); };
 app.bcSearch = function (v) { BC_SEL.q = String(v || ""); renderBroadcast(); };
 app.bcNote = function (v) { BC_SEL.note = String(v || ""); };
+app.bcSanSucc = function (v) { BC_SEL.sanSucc = String(v || ""); };
+app.bcSanFail = function (v) { BC_SEL.sanFail = String(v || ""); };
+app.bcSanPreset = function (s, f) { BC_SEL.sanSucc = s; BC_SEL.sanFail = f; renderBroadcast(); };
+app.bcQuickSan = function () {
+  if (!Object.keys(BC_SEL.t).length) BC_ROWS.forEach(function (i) { BC_SEL.t[i.id] = 1; });
+  BC_SEL.o = { __san: 1 };
+  renderBroadcast();
+  var el = $("bcSanFailIn"); if (el) { el.focus(); el.select(); }
+};
 app.bcGo = function () {
   if (!NET.online) { flashChip("广播是给玩家收的：先在「联机」页把房间开起来", true); return; }
   var ts = Object.keys(BC_SEL.t), os = bcPool().filter(function (o) { return BC_SEL.o[o.k]; });
   if (!ts.length) { flashChip("先勾上至少一个调查员", true); return; }
   if (!os.length) { flashChip("至少选一个检定项目", true); return; }
-  var b = bcStart(os, ts, BC_SEL.note);
+  var b = bcStart(os, ts, BC_SEL.note, { succ: BC_SEL.sanSucc, fail: BC_SEL.sanFail });
   if (!b) { flashChip("发不出去：这些人或项目刚不在册了", true); bcClear(); renderBroadcast(); return; }
   BC_SEL.o = {}; BC_SEL.note = "";
   renderBroadcast(); flashChip("已广播给 " + b.targets.length + " 人");
@@ -6289,6 +6101,8 @@ app.bcAgain = function () {
   BC_SEL.t = {}; b.targets.forEach(function (id) { BC_SEL.t[id] = 1; });
   BC_SEL.o = {}; b.opts.forEach(function (o) { BC_SEL.o[o.k] = 1; });
   BC_SEL.note = b.note || "";
+  if (b.sanSucc) BC_SEL.sanSucc = b.sanSucc;
+  if (b.sanFail) BC_SEL.sanFail = b.sanFail;
   bcClear(); renderBroadcast();
 };
 app.bcWipe = function () { bcClear(); renderBroadcast(); flashChip("已清除这轮的记录"); };
@@ -6304,13 +6118,19 @@ function bcRenderPl() {
   BC_POP = (b.opts || []).map(function (o) { return { k: o.k, name: o.name, num: own[o.k] ? own[o.k].num : null }; });
   var rows = BC_POP.map(function (o, i) {
     if (o.num == null) return '<div class="bc-opt none"><span>' + esc(o.name) + "</span><b>卡上没有</b></div>";
-    return '<button class="bc-opt" onclick="app.bcRoll(' + i + ')"><span>' + esc(o.name) + "</span><b>" + o.num + "%</b></button>";
+    var extra = (o.k === "__san" && (b.sanSucc || b.sanFail))
+      ? (' <small style="opacity:.85">(成功扣 ' + esc(b.sanSucc || "1") + ' / 失败扣 ' + esc(b.sanFail || "1d6") + ')</small>')
+      : "";
+    return '<button class="bc-opt" onclick="app.bcRoll(' + i + ')"><span>' + esc(o.name) + extra + "</span><b>" + o.num + "%</b></button>";
   }).join("");
-  pop.innerHTML = '<div class="mod-hd" title="按住这里拖动；挪开后拽右下角可改大小，位置大小记到下次广播" onmousedown="return app.bcPopGrab(event)"><b>📢 检定广播</b><span class="dim">' + (b.targets || []).length +
+  var isPureSan = BC_POP.length === 1 && BC_POP[0].k === "__san";
+  pop.innerHTML = '<div class="mod-hd" title="按住这里拖动；挪开后拽右下角可改大小，位置大小记到下次广播" onmousedown="return app.bcPopGrab(event)"><b>' + (isPureSan ? "🧠 群体 SanCheck 广播" : "📢 检定广播") + '</b><span class="dim">' + (b.targets || []).length +
     " 人 · 已交 " + (b.answered || []).length + ' 人</span></div><div id="bcPopBody">' +
     (b.note ? '<div class="hint" style="margin-top:0">' + esc(b.note) + "</div>" : "") +
-    '<div class="dim" style="margin:0 0 9px;line-height:1.7">守密人摊了几项检定，挑一项点一下就掷——用的都是<b>你自己卡上的数值</b>。' +
-    "掷完自动交回去，跑团记录里留下你那一条。没掷完切不了页，但右下角的「聊天」和「笔记」照常能用。</div>" + rows + "</div>";
+    '<div class="dim" style="margin:0 0 9px;line-height:1.7">' + (isPureSan
+      ? ("守密人发起了群体理智检定（成功扣 <b>" + esc(b.sanSucc || "1") + "</b> / 失败扣 <b>" + esc(b.sanFail || "1d6") + "</b>），点击下方按钮直接按你当前 SAN 掷骰并自动结算。")
+      : '守密人摊了几项检定，挑一项点一下就掷——用的都是<b>你自己卡上的数值</b>。掷完自动交回去，跑团记录里留下你那一条。') +
+    "没掷完切不了页，但右下角的「聊天」和「笔记」照常能用。</div>" + rows + "</div>";
   mask.classList.add("open"); pop.classList.add("open");
   bcPopApply();
 }
@@ -6331,15 +6151,20 @@ app.bcRoll = function (i) {
   if (!inv) { flashChip("先建卡并提交本团上阵，才接得住这轮广播", true); return; }
   if (o.num == null) { flashChip("「" + o.name + "」在你这张卡上没有数值", true); return; }
   var opt = { inv: inv, base: +o.num, label: o.name, desc: b.note || "", bp: "normal" };
-  if (o.k === "__san") { opt.san = true; opt.sanSucc = bcSanExpr("dcSanSucc", "1"); opt.sanFail = bcSanExpr("dcSanFail", "1d6"); }
+  if (o.k === "__san") {
+    opt.san = true;
+    opt.sanSucc = String(b.sanSucc || "").trim() || bcSanExpr("dcSanSucc", "1");
+    opt.sanFail = String(b.sanFail || "").trim() || bcSanExpr("dcSanFail", "1d6");
+  }
   var res = rollCheck(opt);
   if (!res) { flashChip("这一项没有可用的目标值", true); return; }
   /* 就地认交：不等那 1.5 秒的快照回来，免得连着点两下掷两条 */
   if ((BC_PUB.answered || []).indexOf(inv.id) < 0) BC_PUB.answered = (BC_PUB.answered || []).concat([inv.id]);
-  netPost("/event", { room: NET.room, from: NET.id, type: "bcast",
-    payload: { bId: b.id, invId: inv.id, k: o.k, roll: res.roll.val, target: res.target, verdict: res.j.label } }).catch(function () {});
+  var payload = { bId: b.id, invId: inv.id, k: o.k, roll: res.roll.val, target: res.target, verdict: res.j.label };
+  if (res.san && typeof res.san.deduct === "number") payload.sanLoss = res.san.deduct;
+  netPost("/event", { room: NET.room, from: NET.id, type: "bcast", payload: payload }).catch(function () {});
   renderBroadcast();
-  flashChip("已交：" + o.name + " " + res.roll.val + "/" + res.target + " " + res.j.label);
+  flashChip("已交：" + o.name + " " + res.roll.val + "/" + res.target + " " + res.j.label + (res.san ? ("（−" + res.san.deduct + " SAN）") : ""));
 };
 
 /* 两端各画各的：KP 画工作窗，玩家画弹窗 */
@@ -7433,6 +7258,9 @@ app.exportReplayMd = function () {
   download("coc-replay-" + stamp() + ".md", md);
   flashChip("已导出 Markdown 战报");
 };
+/* OB watch dashboard, public replay & mobile pane moved to js/ob-ui.js */
+function renderObWatch() { if (window.__COC_RT && window.__COC_RT.ob) window.__COC_RT.ob.renderObWatch(); }
+function renderObSanFocusBar() { if (window.__COC_RT && window.__COC_RT.ob) window.__COC_RT.ob.renderObSanFocusBar(); }
 
 /* ---- Desktop LAN IP Auto-Detect & Port Restart ---- */
 app.refreshDesktopNetInfo = function () {
@@ -7608,1826 +7436,23 @@ function renderAudioUi() {
     trHtml;
 }
 
-/* ============================================================
-   Map & Scene Pinboard Controller (大地图 · 场景定位画布)
-   - Dual-layer LAN sync: static base map (via COC_MEDIA + imgdata) + lightweight JSON overlay
-   - Linked directly to state.scenario.locations hierarchy (大地图 ↔ 场景内部图)
-   - KP edits variable elements, Fog of War, Spotlight Ping; PL/OB get zero-extension read-only canvas
-   ============================================================ */
-var MAP_UI = { locId: null, tool: "select", board: null, selectedPinId: null, hoverPinId: null, parentStack: [] };
-
-/* PL-only private map-pin jump references: stored strictly in local ENC_KEY (never sent over network, only visible to this PL) */
-function plPinRefsKey(locId, pinId) {
-  var slug = (typeof CUR !== "undefined" && CUR && CUR.slug) ? CUR.slug : "_default";
-  return slug + "|" + String(locId || "") + "|" + String(pinId || "");
-}
-function plPinRefsGet(locId, pinId) {
-  if (isKpSide() || !canAct() || !locId || !pinId) return [];
-  var o = encLoad();
-  var bag = o.__mapPinRefs;
-  if (!bag || typeof bag !== "object") return [];
-  var list = bag[plPinRefsKey(locId, pinId)];
-  return Array.isArray(list) ? list : [];
-}
-function plPinRefsAdd(locId, pinId, t, id) {
-  if (isKpSide() || !canAct() || !locId || !pinId || !/^(c|l|n)$/.test(t) || !id) return false;
-  var o = encLoad();
-  o.__mapPinRefs = (o.__mapPinRefs && typeof o.__mapPinRefs === "object") ? o.__mapPinRefs : {};
-  var k = plPinRefsKey(locId, pinId);
-  var list = Array.isArray(o.__mapPinRefs[k]) ? o.__mapPinRefs[k] : [];
-  if (!list.some(function (r) { return r && r.t === t && r.id === id; })) {
-    list.push({ t: t, id: id });
-    if (list.length > 16) list = list.slice(-16);
-    o.__mapPinRefs[k] = list;
-    encSave(o);
-  }
-  return true;
-}
-function plPinRefsDel(locId, pinId, idx) {
-  if (isKpSide() || !canAct() || !locId || !pinId) return false;
-  var o = encLoad();
-  var bag = o.__mapPinRefs;
-  var k = plPinRefsKey(locId, pinId);
-  if (!bag || !Array.isArray(bag[k])) return false;
-  bag[k].splice(idx, 1);
-  if (!bag[k].length) delete bag[k];
-  encSave(o);
-  return true;
-}
-
-function mapResolveParentLoc(curLoc) {
-  if (!curLoc) return null;
-  // 1. Prefer nearest accessible ancestor in the location tree (parent -> grandparent...)
-  var chain = locChain(curLoc.id);
-  for (var i = chain.length - 2; i >= 0; i--) {
-    var anc = chain[i];
-    if (!anc || anc.id === curLoc.id) continue;
-    if (isKpSide() || (anc.map && anc.map.imgId)) return anc;
-  }
-  // 2. Fallback to drill-down navigation history stack (handles sibling/cross-tree drill-down)
-  var stack = MAP_UI.parentStack || [];
-  for (var j = stack.length - 1; j >= 0; j--) {
-    var prev = mapFindLoc(stack[j]);
-    if (prev && prev.id !== curLoc.id && (isKpSide() || (prev.map && prev.map.imgId))) return prev;
-  }
-  return null;
-}
-
-function mapEnterSubLoc(targetId) {
-  if (!targetId) return;
-  if (MAP_UI.locId && MAP_UI.locId !== targetId) {
-    MAP_UI.parentStack = (MAP_UI.parentStack || []).filter(function (id) { return id !== targetId; });
-    MAP_UI.parentStack.push(MAP_UI.locId);
-    if (MAP_UI.parentStack.length > 20) MAP_UI.parentStack.shift();
-  }
-  MAP_UI.locId = targetId;
-  MAP_UI.selectedPinId = null;
-  MAP_UI.hoverPinId = null;
-  renderMapView(true);
-}
-
-function mapVisibleLocations() {
-  var sc = state.scenario || {};
-  var list = sc.locations || [];
-  if (isKpSide()) return list;
-  return list.filter(function (l) { return !!(l && l.map && l.map.imgId); });
-}
-
-function mapFindLoc(id) {
-  if (!id) return null;
-  var sc = state.scenario || {};
-  return findIn(sc.locations || [], id);
-}
-
-function mapEnsureSelection() {
-  var locs = mapVisibleLocations();
-  if (MAP_UI.locId && locs.some(function (l) { return l.id === MAP_UI.locId; })) return mapFindLoc(MAP_UI.locId);
-  var sc = state.scenario || {};
-  if (sc.activeMapLocId && locs.some(function (l) { return l.id === sc.activeMapLocId; })) {
-    MAP_UI.locId = sc.activeMapLocId;
-    return mapFindLoc(MAP_UI.locId);
-  }
-  var withMap = locs.filter(function (l) { return l.map && l.map.imgId; })[0];
-  var pick = withMap || locs[0] || null;
-  MAP_UI.locId = pick ? pick.id : null;
-  return pick;
-}
-
-function mapResolvePinMeta(p) {
-  if (!p) return { text: "", hidden: false, dead: false, hasMap: false };
-  var sc = state.scenario || {};
-  if (isKpSide()) {
-    var revLoc = {};
-    (sc.locations || []).forEach(function (l) { if (l.revealed) revLoc[l.id] = 1; });
-    if (p.kind === "pc") {
-      var inv = p.refId ? findInv(p.refId) : null;
-      return {
-        text: p.label || (inv ? invPlain(inv) : "调查员"),
-        hidden: !!p.hidden,
-        dead: !!(inv && inv.status && inv.status.dead)
-      };
-    }
-    if (p.kind === "npc") {
-      var n = p.refId ? findIn(sc.npcs || [], p.refId) : null;
-      var pubNpc = !!(n && (n.appear || []).some(function (a) { return a.visible && revLoc[a.loc]; }));
-      return {
-        text: p.label || (n ? ((n.name || "NPC") + npcHtag(n)) : "NPC"),
-        hidden: !!p.hidden || !pubNpc
-      };
-    }
-    if (p.kind === "loc") {
-      var l = p.refId ? findIn(sc.locations || [], p.refId) : null;
-      return {
-        text: p.label || (l ? (l.name || "地点") : "地点"),
-        hidden: !!p.hidden || !(l && l.revealed),
-        hasMap: !!(l && l.map && l.map.imgId)
-      };
-    }
-    if (p.kind === "clue") {
-      var c = p.refId ? findIn(sc.clues || [], p.refId) : null;
-      return {
-        text: p.label || (c ? (c.title || "线索") : "线索"),
-        hidden: !!p.hidden || !(c && c.revealed)
-      };
-    }
-    return { text: p.label || "物件", hidden: !!p.hidden };
-  }
-  /* PL / OB read-only view */
-  if (p.kind === "pc") {
-    var pi = p.refId ? findInv(p.refId) : null;
-    return {
-      text: p.label || p.liveName || (pi ? invPlain(pi) : "调查员"),
-      hidden: false,
-      dead: !!(p.dead || (pi && pi.status && pi.status.dead))
-    };
-  }
-  if (p.kind === "loc") {
-    var pl = p.refId ? findIn(sc.locations || [], p.refId) : null;
-    return {
-      text: p.label || p.liveName || (pl ? pl.name : "地点"),
-      hidden: false,
-      hasMap: !!(p.hasMap || (pl && pl.map && pl.map.imgId))
-    };
-  }
-  return { text: p.label || p.liveName || "", hidden: false, dead: !!p.dead };
-}
-
-function handleMapDrillDown(pin, overlay) {
-  if (!window.COC_MAP || typeof window.COC_MAP.resolveDrillTarget !== "function") return;
-  var curLoc = mapFindLoc(MAP_UI.locId);
-  var sc = state.scenario || {};
-  var res = window.COC_MAP.resolveDrillTarget({
-    curLoc: curLoc,
-    locations: sc.locations || [],
-    pin: pin || null,
-    overlay: overlay || null,
-    isKp: isKpSide()
-  });
-  if (!res || res.action === "ignore") return;
-  if (res.action === "enter" && res.loc) {
-    mapEnterSubLoc(res.loc.id);
-    flashChip("🗺 已进入「" + (res.loc.name || "内部地图") + "」内部地图（点左上角「⬅ 返回父图」可退回）");
-    return;
-  }
-  if (res.action === "enter_empty_kp" && res.loc) {
-    mapEnterSubLoc(res.loc.id);
-    flashChip("已切换至「" + (res.loc.name || "子地点") + "」（尚未导入内部底图）");
-    return;
-  }
-  if (res.action === "choose" && Array.isArray(res.locs) && res.locs.length) {
-    var names = res.locs.map(function (l) { return "· " + (l.name || "未命名地点"); }).join("\n");
-    ui.tell("当前地图下有多个已下发的内部地图，请双击图上对应地点标记，或点击右上角下拉列表切换进入：\n\n" + names, {
-      title: "选择要进入的内部地图",
-      icon: "🗺"
-    });
-    return;
-  }
-  if (res.action === "no_map") {
-    if (!isKpSide()) {
-      var msg = res.isBlank
-        ? ("「" + res.name + "」暂未下发可进入的内部地图。\n\n守密人尚未下发该地图的下级内部地图；如后续下发，双击对应地点或地图即可进入。")
-        : ("「" + res.name + "」暂未开放内部地图。\n\n守密人尚未下发该地点的内部地图。");
-      ui.tell(msg, { title: "暂无内部地图", icon: "🗺" });
-    } else {
-      flashChip("「" + res.name + "」尚未导入或关联内部地图", true);
-    }
-  }
-}
-
-function renderMapPinPopover() {
-  var card = $("mapPinCard");
-  if (!card) return;
-  var curLoc = mapFindLoc(MAP_UI.locId);
-  var map = curLoc && curLoc.map && curLoc.map.imgId ? curLoc.map : null;
-  if (!map || !MAP_UI.board) { card.style.display = "none"; return; }
-  var pins = map.pins || [];
-
-  // Hover previews hovered pin; otherwise clicked pin stays pinned ("常驻")!
-  var pinnedId = MAP_UI.selectedPinId;
-  var activeId = MAP_UI.hoverPinId || pinnedId;
-  var pin = activeId ? pins.filter(function (p) { return p && p.id === activeId; })[0] : null;
-  if (!pin) {
-    card.style.display = "none";
-    card.classList.remove("pinned");
-    return;
-  }
-
-  var isPinned = !!(pinnedId && pin.id === pinnedId);
-  var meta = mapResolvePinMeta(pin);
-  var sc = state.scenario || {};
-  var pProj = isKpSide() ? sc : publicProject();
-  var title = (pin.icon || (pin.kind === "pc" ? "🕵️" : pin.kind === "npc" ? "👤" : pin.kind === "loc" ? "📍" : pin.kind === "clue" ? "🔎" : "📌")) +
-    " " + (meta.text || pin.label || "标记");
-
-  var bodyText = "";
-  var extraBtns = "";
-  var collectedRefs = [];
-  var seenRefKey = {};
-  function addRefList(arr) {
-    (arr || []).forEach(function (r) {
-      if (!r || !r.t || !r.id) return;
-      if (!isKpSide() && r.pub === false) return;
-      var k = r.t + ":" + r.id;
-      if (seenRefKey[k]) return;
-      var info = refInfo(r, pProj);
-      if (!info || !info.ok) return;
-      seenRefKey[k] = 1;
-      collectedRefs.push({ t: r.t, id: r.id, kind: info.kind, label: info.label, priv: r.pub === false });
-    });
-  }
-
-  var jmpCtx = isKpSide() ? "scn" : "exp";
-  if (pin.kind === "pc" && pin.refId) {
-    var inv = findInv(pin.refId);
-    if (inv) {
-      var dv = derived(inv);
-      bodyText = (inv.occupation ? ("职业：" + inv.occupation + "\n") : "") +
-        "体力 HP：" + ((inv.hp && inv.hp.cur) || 0) + "/" + dv.hpMax +
-        " · 理智 SAN：" + ((inv.san && inv.san.cur) || 0) +
-        (inv.status && inv.status.dead ? "\n状态：💀 已死亡" : "");
-      if (isPinned) {
-        extraBtns += '<button class="sm ghost" onclick="app.mapJumpInv(\'' + inv.id + '\')">🕵️ 跳转角色卡 ▸</button>';
-      }
-    }
-  } else if (pin.kind === "npc" && pin.refId) {
-    var np = findIn(pProj.npcs || [], pin.refId);
-    if (np) {
-      bodyText = (np.role || "（暂无公开简介）");
-      addRefList(np.refs);
-      if (isPinned) {
-        extraBtns += '<button class="sm ghost" onclick="app.jmp(\'' + jmpCtx + '\',\'n\',\'' + np.id + '\')">👤 跳转 NPC ▸</button>';
-      }
-    }
-  } else if (pin.kind === "clue" && pin.refId) {
-    var cl = findIn(pProj.clues || [], pin.refId);
-    if (cl) {
-      bodyText = cl.text || "（暂无正文）";
-      addRefList(cl.refs);
-      if (isPinned) {
-        extraBtns += '<button class="sm ghost" onclick="app.jmp(\'' + jmpCtx + '\',\'c\',\'' + cl.id + '\')">🔎 跳转线索 ▸</button>';
-      }
-    }
-  } else if (pin.kind === "loc" && pin.refId) {
-    var lc = findIn(pProj.locations || [], pin.refId);
-    if (lc) {
-      var hasSub = !!(lc.map && lc.map.imgId);
-      bodyText = (lc.desc || "（暂无公开描述）") + (hasSub ? "\n🗺 已有内部地图（双击可进入）" : "\n（暂未下发内部地图）");
-      addRefList(lc.refs);
-      if (isPinned) {
-        if (hasSub || isKpSide()) extraBtns += '<button class="sm" onclick="app.mapDrillTo(\'' + lc.id + '\')">🗺 进内部图 ▸</button>';
-        extraBtns += '<button class="sm ghost" onclick="app.jmp(\'' + jmpCtx + '\',\'l\',\'' + lc.id + '\')">📍 跳转地点 ▸</button>';
-      }
-    }
-  } else if (pin.kind === "prop") {
-    bodyText = pin.status ? ("当前状态：" + pin.status) : "场景物件 / 状态标记";
-    var canFlip = isKpSide() && (pin.icon === "🔒" || pin.icon === "🚪" || pin.icon === "🕯️" || pin.icon === "🌑");
-    if (isPinned && canFlip) {
-      extraBtns += '<button class="sm" onclick="app.mapPinToggleProp(\'' + pin.id + '\')">🔄 切换状态</button>';
-    }
-  }
-
-  // Merge custom jump references attached directly to this pin (strictly redacted on PL/OB)
-  addRefList(pin.refs);
-
-  // PL's own private local jump references (different color, strictly visible only to this PL)
-  var ownRefs = [];
-  if (!isKpSide() && canAct()) {
-    plPinRefsGet(curLoc.id, pin.id).forEach(function (r, idx) {
-      if (!r || !r.t || !r.id) return;
-      var info = refInfo(r, pProj);
-      if (!info || !info.ok) return;
-      ownRefs.push({ t: r.t, id: r.id, kind: info.kind, label: info.label, idx: idx });
-    });
-  }
-
-  if (!isPinned && bodyText.length > 110) bodyText = bodyText.slice(0, 110) + "…";
-
-  var refsHtml = collectedRefs.length
-    ? '<div class="map-pin-card-refs"><span class="dim" style="font-size:11px">🔗 KP 引用：</span>' +
-        collectedRefs.map(function (r) {
-          var lbl = r.kind + "：" + r.label;
-          var pCls = r.priv ? " priv" : "";
-          var pre = r.priv ? "🔒 " : "";
-          return '<button type="button" class="map-pin-ref-chip' + pCls + '" onclick="app.jmp(\'' + jmpCtx + '\',\'' + r.t + '\',\'' + r.id + '\')" title="' + esc(lbl + (r.priv ? "（仅KP可见）" : "")) + '">' + pre + esc(lbl) + ' ▸</button>';
-        }).join("") +
-      '</div>'
-    : '';
-
-  var ownRefsHtml = '';
-  if (!isKpSide() && canAct() && (ownRefs.length || isPinned)) {
-    ownRefsHtml = '<div class="map-pin-card-refs"><span class="dim" style="font-size:11px">✎ 我的跳转（仅你可见）：</span>' +
-      ownRefs.map(function (r) {
-        var lbl = r.kind + "：" + r.label;
-        return '<span class="map-pin-ref-chip own" title="仅自己可见的私有跳转">' +
-          '<span onclick="app.jmp(\'exp\',\'' + r.t + '\',\'' + r.id + '\')">✎ ' + esc(lbl) + ' ▸</span>' +
-          (isPinned ? '<button type="button" class="map-pin-ref-del" title="移除我的跳转" onclick="event.stopPropagation();app.mapPlPinDelRef(\'' + pin.id + '\',' + r.idx + ')">×</button>' : '') +
-        '</span>';
-      }).join("") +
-      (isPinned
-        ? '<select style="width:100%;margin-top:4px;min-height:26px;padding:2px 6px;font-size:11.5px;border-style:dashed;border-color:#63c7a6" onchange="app.mapPlPinAddRef(\'' + pin.id + '\',this.value);this.value=\'\'">' +
-            pickOptHtml(pubPick(pProj, null), '<option value="">+ 添加我的跳转（仅自己可见）…</option>') +
-          '</select>'
-        : '') +
-    '</div>';
-  }
-
-  var kpNoteHtml = (isKpSide() && pin.kpNote)
-    ? '<div class="map-pin-card-note">🔒 KP 备注：' + esc(pin.kpNote) + '</div>'
-    : '';
-
-  var badges = '';
-  if (pin.status) badges += '<span class="tag">' + esc(pin.status) + '</span>';
-  if (isKpSide() && meta.hidden) badges += '<span class="tag">🔒 仅KP</span>';
-  if (isPinned) badges += '<span class="tag" style="border-color:#f2cf74;color:#ffe699">📌 常驻</span>';
-
-  var footHtml = isPinned
-    ? '<div class="map-pin-card-foot"><div style="display:flex;gap:5px;flex-wrap:wrap">' + extraBtns + '</div><button class="sm ghost" style="padding:2px 7px;min-height:24px" onclick="app.mapFocusPin(null)">关闭 ✕</button></div>'
-    : '<div class="map-pin-card-foot"><span class="map-pin-card-hint">点击常驻此文字框' + (pin.kind === "loc" ? ' · 双击进入内部图' : '') + '</span></div>';
-
-  card.className = "map-pin-card" + (isPinned ? " pinned" : "");
-  card.innerHTML =
-    '<div class="map-pin-card-head"><b>' + esc(title) + '</b>' + badges + '</div>' +
-    (bodyText ? '<div class="map-pin-card-body">' + esc(bodyText) + '</div>' : '') +
-    refsHtml +
-    ownRefsHtml +
-    kpNoteHtml +
-    footHtml;
-  card.style.display = "block";
-  positionMapPinPopover(pin.id);
-}
-
-function positionMapPinPopover(pinId) {
-  var card = $("mapPinCard");
-  if (!card || card.style.display === "none" || !MAP_UI.board) return;
-  var pos = MAP_UI.board.getPinScreenPos(pinId || MAP_UI.hoverPinId || MAP_UI.selectedPinId);
-  if (!pos) { card.style.display = "none"; return; }
-  var cw = card.offsetWidth || 220;
-  var ch = card.offsetHeight || 90;
-  var pad = 10;
-  // Place right beside the pin (prefer right-top, flip left if near right edge)
-  var left = pos.x + 26;
-  if (left + cw > pos.stageW - pad) left = pos.x - cw - 26;
-  left = Math.max(pad, Math.min(pos.stageW - cw - pad, left));
-  var top = pos.y - ch / 2;
-  top = Math.max(pad, Math.min(pos.stageH - ch - pad - 24, top));
-  card.style.left = Math.round(left) + "px";
-  card.style.top = Math.round(top) + "px";
-}
-
-function bindMapBoard() {
-  var cv = $("mapCanvas");
-  if (!cv || !window.COC_MAP) return;
-  MAP_UI.board = window.COC_MAP.createBoard(cv, {
-    isKp: isKpSide(),
-    getImgData: function (id) {
-      var d = imgGet(id);
-      if (!d && NET.online) requestImgs([id]);
-      return d;
-    },
-    resolvePinMeta: mapResolvePinMeta,
-    onSelectPin: function (pin) {
-      MAP_UI.selectedPinId = pin ? pin.id : null;
-      renderMapInspector();
-      renderMapPinPopover();
-    },
-    onHoverPin: function (pin) {
-      MAP_UI.hoverPinId = pin ? pin.id : null;
-      renderMapPinPopover();
-    },
-    onPinActivate: function (pin) {
-      if (!pin) return;
-      MAP_UI.selectedPinId = pin.id;
-      renderMapInspector();
-      renderMapPinPopover();
-    },
-    onPinDblClick: function (pin) {
-      handleMapDrillDown(pin, null);
-    },
-    onCanvasDblClick: function (_nx, _ny, hitOverlay) {
-      handleMapDrillDown(null, hitOverlay || null);
-    },
-    onViewChange: function () {
-      positionMapPinPopover();
-    },
-    onMapMutate: function () {
-      save();
-      renderMapInspector();
-      publishNow();
-    },
-    onPing: function (nx, ny) {
-      if (!isKpSide() || !MAP_UI.locId) return;
-      var loc = mapFindLoc(MAP_UI.locId);
-      if (NET.online) {
-        netPost("/event", {
-          room: NET.room, from: NET.id, type: "mpping",
-          payload: { locId: MAP_UI.locId, locName: loc ? (loc.name || "") : "", x: nx, y: ny, ts: Date.now() }
-        }).catch(function () {});
-      }
-      if (window.COC_AUDIO) window.COC_AUDIO.playBuiltin("bell");
-      flashChip("🎯 已向全房发送聚光灯定位");
-    }
-  });
-  var chipsBox = $("mapPropChips");
-  if (chipsBox && window.COC_MAP) {
-    chipsBox.innerHTML = window.COC_MAP.PROP_PRESETS.map(function (pr) {
-      return '<span class="chip" onclick="app.mapAddProp(\'' + pr.key + '\')" title="放置「' + esc(pr.label) + '」圆形小图标标记到地图中心">' + pr.icon + " " + esc(pr.label) + "</span>";
-    }).join("") + '<span class="chip" onclick="app.mapAddProp(\'custom\')">📌 自定义</span>';
-  }
-}
-
-function handleMapPingEvent(p) {
-  if (!p || !p.locId) return;
-  if (window.COC_AUDIO) window.COC_AUDIO.playBuiltin("bell");
-  var loc = mapFindLoc(p.locId);
-  var nm = (loc && loc.name) || p.locName || "地图";
-  if (curTab() === "map" && MAP_UI.locId === p.locId && MAP_UI.board) {
-    MAP_UI.board.ping(p.x, p.y, "🎯 守密人指点");
-    return;
-  }
-  flashChip("🎯 守密人在地图「" + nm + "」上指了指某个位置");
-  if (loc && loc.map && loc.map.imgId && curTab() === "map") {
-    MAP_UI.locId = loc.id;
-    renderMapView(true);
-    if (MAP_UI.board) MAP_UI.board.ping(p.x, p.y, "🎯 守密人指点");
-  }
-}
-
-function handleMapPushEvent(p) {
-  if (!isKpSide() || !p || !p.data) return;
-  if (imgUsedBytes() + p.data.length > IMG_BUDGET) {
-    flashChip("图片存储已满，无法接收来自 COC-MAP 的底图", true);
-    return;
-  }
-  var sc = state.scenario || {};
-  sc.locations = sc.locations || [];
-  var createNew = p.locId === "__new__";
-  var loc = createNew ? null : ((p.locId ? findIn(sc.locations, p.locId) : null) || mapFindLoc(MAP_UI.locId) || sc.locations[0]);
-  if (!loc) {
-    loc = { id: uid(), parent: null, refs: [], name: (p.name || "场景地图").replace(/\.[a-z0-9]+$/i, ""), desc: "", secret: "", revealed: false, lines: [] };
-    sc.locations.push(loc);
-  }
-  var iid = uid();
-  if (!imgPut(iid, p.data)) return;
-  var prev = loc.map || { fog: { enabled: false, ops: [] }, pins: [], overlays: [] };
-  if (prev.imgId) imgDrop(prev.imgId);
-  var prevOvById = {};
-  (prev.overlays || []).forEach(function (o) {
-    if (o && o.id) prevOvById[o.id] = !!o.revealed;
-    if (o && o.imgId) imgDrop(o.imgId);
-  });
-  var nextOverlays = [];
-  var revealedOverlayImgIds = [];
-  if (Array.isArray(p.secretAreas) && p.secretAreas.length) {
-    p.secretAreas.forEach(function (sa) {
-      if (!sa || !sa.data) return;
-      var oid = uid();
-      if (!imgPut(oid, sa.data)) return;
-      var wasRevealed = !!prevOvById[sa.id];
-      var ovObj = {
-        id: String(sa.id || uid()),
-        name: String(sa.name || "隐藏区域"),
-        imgId: oid,
-        x: +sa.x || 0,
-        y: +sa.y || 0,
-        w: +sa.w || 0.2,
-        h: +sa.h || 0.2,
-        revealed: wasRevealed
-      };
-      nextOverlays.push(ovObj);
-      if (wasRevealed) revealedOverlayImgIds.push(oid);
-    });
-  }
-  var nextPins = Array.isArray(prev.pins) ? prev.pins.slice() : [];
-  var syncedCount = 0;
-  if (Array.isArray(p.pins) && p.pins.length && window.COC_MAP) {
-    if (p.replacePins) {
-      nextPins = nextPins.filter(function (x) { return !x || String(x.id || "").indexOf("cm_") !== 0; });
-    }
-    p.pins.forEach(function (rawPin) {
-      var np = window.COC_MAP.normalizePin(rawPin);
-      if (!np) return;
-      var idx = -1;
-      for (var i = 0; i < nextPins.length; i++) {
-        if (nextPins[i] && nextPins[i].id === np.id) { idx = i; break; }
-      }
-      if (idx >= 0) nextPins[idx] = np;
-      else nextPins.push(np);
-      syncedCount += 1;
-    });
-  }
-  loc.map = {
-    imgId: iid,
-    w: +p.w || 1600,
-    h: +p.h || 1000,
-    name: p.name || "COC-MAP 底图",
-    fog: prev.fog || { enabled: false, ops: [] },
-    pins: nextPins,
-    overlays: nextOverlays
-  };
-  MAP_UI.locId = loc.id;
-  save(); renderAll(); publishNow();
-  if (NET.online) serveImgs([iid].concat(revealedOverlayImgIds));
-  var bits = [];
-  if (nextOverlays.length) bits.push(nextOverlays.length + " 个隐藏区域开关");
-  if (syncedCount) bits.push(syncedCount + " 个标记");
-  flashChip("🗺 已接收 COC-MAP 推送底图到「" + (loc.name || "地点") + "」" + (bits.length ? "（含 " + bits.join("、") + "）" : ""));
-}
-
-function onProjectedMapChanged(locId) {
-  if (!locId || isKpSide()) return;
-  var loc = mapFindLoc(locId);
-  if (!loc || !loc.map || !loc.map.imgId) return;
-  MAP_UI.locId = locId;
-  if (bcPending()) { flashChip("🗺 KP 投放了地图「" + (loc.name || "地图") + "」（检定结束后可前往查看）"); return; }
-  var ae = document.activeElement;
-  if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName || "")) {
-    flashChip("🗺 KP 投放了地图「" + (loc.name || "地图") + "」（可切到「🗺 地图」页查看）");
-    renderMapView(true);
-    return;
-  }
-  switchTab("map");
-  flashChip("🗺 守密人投放了地图「" + (loc.name || "地图") + "」");
-}
-
-function renderMapCrumb(curLoc) {
-  var box = $("mapCrumb"); if (!box) return;
-  if (!curLoc) {
-    box.innerHTML = '<span class="dim">🗺 尚未选择地点地图</span>';
-    return;
-  }
-  var chain = locChain(curLoc.id);
-  box.innerHTML = chain.map(function (l, idx) {
-    var has = !!(l.map && l.map.imgId);
-    var active = idx === chain.length - 1;
-    var clickable = isKpSide() || has;
-    return (idx > 0 ? '<span class="dim">/</span>' : '') +
-      '<span class="chip' + (active ? ' on' : '') + '" style="' + (clickable ? 'cursor:pointer' : 'opacity:.6') + '"' +
-      (clickable ? (' onclick="app.mapSelectLoc(\'' + l.id + '\')"') : '') + '>' +
-      (has ? '🗺 ' : '') + esc(l.name || "（无名）") + '</span>';
-  }).join("");
-}
-
-function renderMapQuickAdds(curLoc) {
-  if (!isKpSide()) return;
-  var sc = state.scenario || {};
-  var pcSel = $("mapAddPcSel");
-  if (pcSel) {
-    pcSel.innerHTML = '<option value="">+ 调查员</option>' + roster().map(function (i) {
-      return '<option value="' + i.id + '">' + esc(invLabel(i)) + "</option>";
-    }).join("");
-  }
-  var pick = pickProj(null);
-  var npcSel = $("mapAddNpcSel");
-  if (npcSel) {
-    var npcs = pick.n.slice().sort(function (a, b) { return (b.pub ? 1 : 0) - (a.pub ? 1 : 0); });
-    npcSel.innerHTML = '<option value="">+ NPC</option>' + npcs.map(function (n) {
-      return '<option value="' + n.id + '">' + esc(n.name || "无名NPC") + npcHtag(n) + (n.pub ? "" : " ·未公开") + "</option>";
-    }).join("");
-  }
-  var locSel = $("mapAddLocSel");
-  if (locSel) {
-    var locs = (sc.locations || []).filter(function (l) { return !curLoc || l.id !== curLoc.id; });
-    locs.sort(function (a, b) {
-      var ac = (curLoc && a.parent === curLoc.id) ? 1 : 0;
-      var bc = (curLoc && b.parent === curLoc.id) ? 1 : 0;
-      if (ac !== bc) return bc - ac;
-      return (b.revealed ? 1 : 0) - (a.revealed ? 1 : 0);
-    });
-    locSel.innerHTML = '<option value="">+ 子地点</option>' + locs.map(function (l) {
-      var isChild = curLoc && l.parent === curLoc.id;
-      return '<option value="' + l.id + '">' + (isChild ? "↳ " : "") + esc(l.name || "无名地点") + (l.map && l.map.imgId ? " 🗺" : "") + (l.revealed ? "" : " ·未公开") + "</option>";
-    }).join("");
-  }
-  var clueSel = $("mapAddClueSel");
-  if (clueSel) {
-    var clues = pick.c.slice().sort(function (a, b) { return (b.pub ? 1 : 0) - (a.pub ? 1 : 0); });
-    clueSel.innerHTML = '<option value="">+ 线索</option>' + clues.map(function (c) {
-      return '<option value="' + c.id + '">' + esc(c.name || "无名线索") + (c.pub ? "" : " ·未公开") + "</option>";
-    }).join("");
-  }
-}
-
-function renderMapToolButtons(curLoc) {
-  var fogOn = !!(curLoc && curLoc.map && curLoc.map.fog && curLoc.map.fog.enabled);
-  var sw = $("mapFogSw"); if (sw) sw.checked = fogOn;
-  var ft = $("mapFogTools"); if (ft) ft.style.display = fogOn ? "inline-flex" : "none";
-  if (!fogOn && MAP_UI.tool.indexOf("fog_") === 0) {
-    MAP_UI.tool = "select";
-    if (MAP_UI.board) MAP_UI.board.setTool("select");
-  }
-  ["select", "ping", "fog_reveal_rect", "fog_reveal_brush", "fog_hide_rect"].forEach(function (t) {
-    var b = $("mt_" + t);
-    if (b) b.classList.toggle("on", MAP_UI.tool === t);
-  });
-}
-
-function renderMapInspector() {
-  var box = $("mapInspector"); if (!box) return;
-  var curLoc = mapFindLoc(MAP_UI.locId);
-  var map = curLoc && curLoc.map && curLoc.map.imgId ? curLoc.map : null;
-
-  if (!curLoc) {
-    box.innerHTML = isKpSide()
-      ? '<div class="row" style="align-items:center"><span class="dim">还没有任何地点，先建一个顶层地点（例如「阿卡姆大地图」或「旧教堂一层」）再导入底图。</span><button class="sm" onclick="app.mapCreateFirstLoc()">+ 新建「大地图」地点</button></div>'
-      : '<div class="dim">守密人还没有公开带地图的地点。等守密人公开或投放地图后，这里会自动显示。</div>';
-    return;
-  }
-  if (!map) {
-    box.innerHTML = isKpSide()
-      ? '<div class="dim">当前地点「<b>' + esc(curLoc.name || "无名") + '</b>」还没有底图。点右上角 <b>📤 导入底图</b> 即可上传（支持模组原图或 COC-MAP 导出的 PNG），导入后即可摆放角色/NPC/子地点/线索/状态标记并直推给玩家。</div>'
-      : '<div class="dim">该地点暂无互动地图。</div>';
-    return;
-  }
-
-  var pins = map.pins || [];
-  var sel = MAP_UI.selectedPinId ? pins.filter(function (p) { return p.id === MAP_UI.selectedPinId; })[0] : null;
-  if (!sel) MAP_UI.selectedPinId = null;
-
-  if (!isKpSide()) {
-    if (!sel) {
-      if (!pins.length) {
-        box.innerHTML = '<div class="dim">当前地图暂无可见标记；滚轮可缩放、拖动可平移。</div>';
-        return;
-      }
-      box.innerHTML = '<div class="map-pin-list"><span class="dim">图上标记（点一下定位/查看）：</span>' +
-        pins.map(function (p) {
-          var m = mapResolvePinMeta(p);
-          return '<span class="map-pin-pill" onclick="app.mapFocusPin(\'' + p.id + '\')">' + esc((p.icon || "") + " " + (m.text || p.label || "标记")) + (p.status ? (' · ' + esc(p.status)) : '') + '</span>';
-        }).join("") + '</div>';
-      return;
-    }
-    var meta = mapResolvePinMeta(sel);
-    var detailHtml = "";
-    var pProj = publicProject();
-    if (sel.kind === "clue" && sel.refId) {
-      var cl = findIn(pProj.clues || [], sel.refId);
-      if (cl) {
-        detailHtml = '<div style="margin-top:6px;white-space:pre-wrap">' + esc(cl.text || "（暂无正文）") + '</div>' +
-          imgBlock("clue", cl.id, cl.imgs, false) +
-          '<div style="margin-top:6px"><button class="sm ghost" onclick="app.jmp(\'exp\',\'c\',\'' + cl.id + '\')">在「地点 · 见闻」中查看 ▸</button></div>';
-      }
-    } else if (sel.kind === "npc" && sel.refId) {
-      var np = findIn(pProj.npcs || [], sel.refId);
-      if (np) {
-        detailHtml = '<div class="dim" style="margin-top:4px">' + esc(np.role || "") + '</div>' +
-          imgBlock("npc", np.id, np.imgs, false) +
-          '<div style="margin-top:6px"><button class="sm ghost" onclick="app.jmp(\'exp\',\'n\',\'' + np.id + '\')">查看此 NPC ▸</button></div>';
-      }
-    } else if (sel.kind === "loc" && sel.refId) {
-      var lc = findIn(pProj.locations || [], sel.refId);
-      if (lc) {
-        detailHtml = '<div style="margin-top:6px;white-space:pre-wrap">' + esc(lc.desc || "（暂无公开描述）") + '</div>' +
-          (lc.map && lc.map.imgId
-            ? '<div style="margin-top:6px"><button class="sm" onclick="app.mapDrillTo(\'' + lc.id + '\')">🗺 进入此子地点内部地图 ▸</button> <span class="dim" style="font-size:11px">（也可直接在图上双击进入）</span></div>'
-            : '<div class="dim" style="margin-top:6px;font-size:12px">（守密人暂未下发此地点的内部地图）</div>') +
-          '<div style="margin-top:6px"><button class="sm ghost" onclick="app.jmp(\'exp\',\'l\',\'' + lc.id + '\')">在「地点 · 见闻」中查看 ▸</button></div>';
-      }
-    } else if (sel.kind === "pc" && sel.refId) {
-      var inv = findInv(sel.refId);
-      if (inv) {
-        var dv = derived(inv);
-        detailHtml = '<div class="dim" style="margin-top:4px">' + esc(inv.occupation || "") + ' · HP ' + ((inv.hp && inv.hp.cur) || 0) + '/' + dv.hpMax + ' · SAN ' + ((inv.san && inv.san.cur) || 0) + (inv.status && inv.status.dead ? ' · 💀 已死亡' : '') + '</div>';
-      }
-    }
-    var pinCustomRefsHtml = (Array.isArray(sel.refs) && sel.refs.length)
-      ? '<div class="map-pin-card-refs" style="margin-top:8px"><span class="dim" style="font-size:12px">🔗 KP 跳转引用：</span>' +
-          sel.refs.map(function (r) {
-            var ri = refInfo(r, pProj);
-            if (!ri || !ri.ok) return "";
-            var lbl = ri.kind + "：" + ri.label;
-            return '<button type="button" class="map-pin-ref-chip" onclick="app.jmp(\'exp\',\'' + r.t + '\',\'' + r.id + '\')">' + esc(lbl) + ' ▸</button>';
-          }).join("") +
-        '</div>'
-      : '';
-    var plOwnList = canAct() ? plPinRefsGet(curLoc.id, sel.id) : [];
-    var plOwnRefsHtml = canAct()
-      ? '<div class="map-pin-card-refs" style="margin-top:8px"><span class="dim" style="font-size:12px">✎ 我的私有跳转（仅自己可见）：</span>' +
-          plOwnList.map(function (r, idx) {
-            var ri = refInfo(r, pProj);
-            if (!ri || !ri.ok) return "";
-            var lbl = ri.kind + "：" + ri.label;
-            return '<span class="map-pin-ref-chip own">' +
-              '<span onclick="app.jmp(\'exp\',\'' + r.t + '\',\'' + r.id + '\')">✎ ' + esc(lbl) + ' ▸</span>' +
-              '<button type="button" class="map-pin-ref-del" title="移除我的跳转" onclick="app.mapPlPinDelRef(\'' + sel.id + '\',' + idx + ')">×</button>' +
-            '</span>';
-          }).join("") +
-          '<select style="width:auto;min-width:180px;min-height:28px;padding:2px 8px;font-size:12px;border-style:dashed;border-color:#63c7a6" onchange="app.mapPlPinAddRef(\'' + sel.id + '\',this.value);this.value=\'\'">' +
-            pickOptHtml(pubPick(pProj, null), '<option value="">+ 添加我的跳转（仅自己可见）…</option>') +
-          '</select>' +
-        '</div>'
-      : '';
-    box.innerHTML = '<div class="row" style="align-items:center"><b>' + esc((sel.icon || "") + " " + (meta.text || sel.label || "标记")) + '</b>' +
-      (sel.status ? '<span class="tag">' + esc(sel.status) + '</span>' : '') +
-      '<div class="spacer"></div><button class="sm ghost" onclick="app.mapFocusPin(null)">关闭详情</button></div>' + detailHtml + pinCustomRefsHtml + plOwnRefsHtml;
-    bindImgs(box);
-    return;
-  }
-
-  /* KP Inspector */
-  var overlays = Array.isArray(map.overlays) ? map.overlays : [];
-  var ovHtml = overlays.length
-    ? '<div style="margin-bottom:10px;padding:8px 10px;border:1px solid rgba(186,134,255,0.45);border-radius:8px;background:rgba(98,58,158,0.12)">' +
-        '<div style="font-size:12px;color:#e6d0ff;font-weight:600;margin-bottom:6px">🔒 隐藏区域 / 密室开关（未开启时 PL 看不到任何提示与黑雾）</div>' +
-        '<div style="display:flex;flex-wrap:wrap;gap:6px">' +
-          overlays.map(function (ov) {
-            return '<div style="display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border-radius:7px;border:1px solid ' +
-              (ov.revealed ? 'rgba(111,227,176,0.55);background:rgba(46,120,86,0.2)' : 'rgba(186,134,255,0.55);background:rgba(30,18,48,0.85)') + '">' +
-              '<span style="font-size:12px">' + (ov.revealed ? '✅ 已显现' : '🔒 隐藏中') + ' · <b>' + esc(ov.name || "隐藏区域") + '</b></span>' +
-              '<button class="sm' + (ov.revealed ? ' ghost' : '') + '" onclick="app.mapToggleOverlay(\'' + ov.id + '\')">' +
-                (ov.revealed ? '重新隐藏' : '✨ 一键显现给 PL') +
-              '</button>' +
-            '</div>';
-          }).join("") +
-        '</div>' +
-      '</div>'
-    : '';
-
-  if (!sel) {
-    box.innerHTML = ovHtml + (pins.length
-      ? '<div class="map-pin-list"><span class="dim">已放置标记（点击选中编辑，画布上直接拖动位置）：</span>' +
-          pins.map(function (p) {
-            var m = mapResolvePinMeta(p);
-            return '<span class="map-pin-pill' + (m.hidden ? ' hidden' : '') + '" onclick="app.mapFocusPin(\'' + p.id + '\')">' +
-              (m.hidden ? '🔒 ' : '') + esc((p.icon || "") + " " + (m.text || p.label || "标记")) + (p.status ? (' · ' + esc(p.status)) : '') + '</span>';
-          }).join("") + '</div>'
-      : '<div class="dim">还没有放置可变元素。使用上方「放置元素」把调查员、NPC、子地点、线索或状态贴纸放到图上，拖动即可调整定位。</div>');
-    return;
-  }
-
-  var km = mapResolvePinMeta(sel);
-  var canFlip = sel.kind === "prop" && (sel.icon === "🔒" || sel.icon === "🚪" || sel.icon === "🕯️" || sel.icon === "🌑");
-  var extraAct = "";
-  if (sel.kind === "loc" && sel.refId) {
-    extraAct += '<button class="sm" onclick="app.mapDrillTo(\'' + sel.refId + '\')">🗺 进入该地点地图 ▸</button>';
-  } else if ((sel.kind === "clue" || sel.kind === "npc") && sel.refId) {
-    extraAct += '<button class="sm ghost" onclick="app.jmp(\'scn\',\'' + (sel.kind === "clue" ? "c" : "n") + '\',\'' + sel.refId + '\')">跳转剧本条目 ▸</button>';
-  }
-  var quickIcons = ["🕵️", "👤", "📍", "🔎", "🔒", "🚪", "🕯️", "🌑", "🔥", "🩸", "⚠️", "📦", "👣", "🔮", "💀", "🗝️", "📜", "🏠", "⛪", "🏥"];
-  var iconPaletteHtml = '<div class="row" style="gap:4px;margin-top:6px;flex-wrap:wrap;align-items:center">' +
-    '<span class="dim" style="font-size:11px">一键换小图标：</span>' +
-    quickIcons.map(function (ic) {
-      var active = sel.icon === ic;
-      return '<button type="button" class="sm' + (active ? '' : ' ghost') + '" style="padding:2px 6px;min-height:24px;font-size:13px" onclick="app.mapPinField(\'' + sel.id + '\',\'icon\',\'' + ic + '\')">' + ic + '</button>';
-    }).join("") +
-  '</div>';
-  var pinRefsList = Array.isArray(sel.refs) ? sel.refs : [];
-  var pinRefsHtml = '<div class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap;align-items:center">' +
-    '<span class="dim" style="font-size:12px">🔗 跳转引用（线索 / 地点 / NPC）：</span>' +
-    pinRefsList.map(function (r, idx) {
-      var ri = refInfo(r, state.scenario || {});
-      var isPriv = r.pub === false;
-      var waitTarget = !isPriv && !kpRefTargetStatus(r.t, r.id).isPub;
-      var lbl = (ri ? (ri.kind + "：" + ri.label) : (r.t + ":" + r.id));
-      var tip = lbl + (isPriv ? "（仅KP可见）" : waitTarget ? "（引用已公开，目标条目尚未公开）" : "（已公开给PL）");
-      return '<span class="refpair"><button type="button" class="map-pin-ref-chip' + (isPriv ? ' priv' : '') + '" onclick="app.jmp(\'scn\',\'' + r.t + '\',\'' + r.id + '\')" title="' + esc(tip) + '">' + (isPriv ? "🔒 " : "") + esc(lbl + (waitTarget ? " ·待目标公开" : "")) + ' ▸</button>' +
-        '<button type="button" class="sm ghost" style="padding:1px 6px;min-height:22px" title="' + (isPriv ? '一键公开此引用给PL' : '隐藏此引用（仅KP可见）') + '" onclick="app.mapPinToggleRef(\'' + sel.id + '\',' + idx + ')">' + (isPriv ? "👁" : "🔒") + '</button>' +
-        '<button type="button" class="sm ghost" style="padding:1px 6px;min-height:22px" title="移除引用" onclick="app.mapPinDelRef(\'' + sel.id + '\',' + idx + ')">×</button></span>';
-    }).join("") +
-    '<select style="width:auto;min-width:170px;min-height:28px;padding:2px 8px;font-size:12px" onchange="app.mapPinAddRef(\'' + sel.id + '\', this.value); this.value=\'\'">' +
-      pickOptHtml(pubPick(state.scenario || {}, curLoc ? curLoc.id : null), '<option value="">+ 挂接线索 / 地点 / NPC 引用…</option>') +
-    '</select>' +
-  '</div>';
-
-  box.innerHTML =
-    '<div class="row" style="align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px">' +
-      '<b>编辑标记：' + esc(km.text || sel.label || "标记") + '</b>' +
-      (km.hidden ? '<span class="tag">🔒 当前对玩家不可见</span>' : '<span class="tag">👁 玩家可见</span>') +
-      '<div class="spacer"></div>' +
-      (canFlip ? '<button class="sm" onclick="app.mapPinToggleProp(\'' + sel.id + '\')">🔄 切换开关状态</button>' : '') +
-      '<button class="sm ghost" onclick="app.mapPinToggleHide(\'' + sel.id + '\')">' + (sel.hidden ? '👁 取消手动隐藏' : '🔒 仅KP可见') + '</button>' +
-      extraAct +
-      '<button class="sm danger ghost" onclick="app.mapPinDelete(\'' + sel.id + '\')">删除标记</button>' +
-      '<button class="sm ghost" onclick="app.mapFocusPin(null)">取消选中</button>' +
-    '</div>' +
-    '<div class="map-insp-grid">' +
-      '<div><label>显示文字（留空跟随条目名）</label><input value="' + esc(sel.label || "") + '" onchange="app.mapPinField(\'' + sel.id + '\',\'label\',this.value)"></div>' +
-      '<div><label>状态徽章（如 上锁/已开/起火）</label><input value="' + esc(sel.status || "") + '" onchange="app.mapPinField(\'' + sel.id + '\',\'status\',this.value)"></div>' +
-      '<div style="max-width:96px"><label>图标</label><input value="' + esc(sel.icon || "") + '" onchange="app.mapPinField(\'' + sel.id + '\',\'icon\',this.value)"></div>' +
-      '<div style="flex:2"><label>🔒 KP 私有备注（绝不下发给玩家）</label><input value="' + esc(sel.kpNote || "") + '" placeholder="如：门后有陷阱，聆听困难可察觉" onchange="app.mapPinField(\'' + sel.id + '\',\'kpNote\',this.value)"></div>' +
-    '</div>' + iconPaletteHtml + pinRefsHtml;
-}
-
-function renderMapView(resetFit) {
-  var view = $("view-map"); if (!view) return;
-  var curLoc = mapEnsureSelection();
-  var locs = mapVisibleLocations();
-  var sel = $("mapLocSel");
-  if (sel) {
-    sel.innerHTML = locs.length
-      ? locs.map(function (l) {
-          var has = !!(l.map && l.map.imgId);
-          var projTag = (state.scenario && state.scenario.activeMapLocId === l.id) ? " 📺" : "";
-          var secTag = (isKpSide() && !l.revealed) ? " 🔒" : "";
-          return '<option value="' + l.id + '">' + (has ? "🗺 " : "　 ") + esc(l.name || "（无名地点）") + projTag + secTag + "</option>";
-        }).join("")
-      : '<option value="">— 暂无地点地图 —</option>';
-    if (curLoc) sel.value = curLoc.id;
-  }
-
-  renderMapCrumb(curLoc);
-
-  var backBtn = $("mapBackParentBtn");
-  if (backBtn) {
-    var parentLoc = mapResolveParentLoc(curLoc);
-    if (parentLoc) {
-      backBtn.style.display = "";
-      backBtn.textContent = "⬅ 返回「" + (parentLoc.name || "父图") + "」";
-      backBtn.title = "返回上一级父地图：" + (parentLoc.name || "父图");
-    } else {
-      backBtn.style.display = "none";
-    }
-  }
-
-  var hasMap = !!(curLoc && curLoc.map && curLoc.map.imgId);
-  var kpBar = $("mapKpBar"); if (kpBar) kpBar.style.display = (isKpSide() && hasMap) ? "" : "none";
-  var rmBtn = $("mapRemoveBtn"); if (rmBtn) rmBtn.style.display = (isKpSide() && hasMap) ? "" : "none";
-  var useBtn = $("mapUseLocImgBtn");
-  if (useBtn) useBtn.style.display = (isKpSide() && curLoc && (curLoc.imgs || []).length > 0) ? "" : "none";
-  var fogWrap = $("mapFogWrap"); if (fogWrap) fogWrap.style.display = (isKpSide() && hasMap) ? "inline-flex" : "none";
-  var projBtn = $("mapProjectBtn");
-  if (projBtn) {
-    var isProj = !!(curLoc && state.scenario && state.scenario.activeMapLocId === curLoc.id);
-    projBtn.style.display = (isKpSide() && hasMap) ? "" : "none";
-    projBtn.textContent = isProj ? "📺 正在投放中（点击取消）" : "📺 投放给全员";
-    projBtn.classList.toggle("ghost", isProj);
-  }
-
-  var banner = $("mapProjBanner");
-  if (banner) {
-    var activeId = state.scenario && state.scenario.activeMapLocId;
-    var activeLoc = activeId ? mapFindLoc(activeId) : null;
-    if (!isKpSide() && activeLoc && activeLoc.map && activeLoc.map.imgId) {
-      banner.style.display = "flex";
-      banner.innerHTML = '<span>📺 守密人当前投放地图：<b>' + esc(activeLoc.name || "地图") + '</b></span>' +
-        (MAP_UI.locId !== activeLoc.id ? '<button class="sm" onclick="app.mapSelectLoc(\'' + activeLoc.id + '\')">切回投放地图</button>' : '<span class="dim">（你正在查看此图）</span>');
-    } else {
-      banner.style.display = "none";
-    }
-  }
-
-  var tip = $("mapStageTip");
-  if (tip) {
-    tip.textContent = isKpSide()
-      ? "滚轮缩放 · 拖空白平移 · 拖标记挪位 · 悬浮看内容 · 点击常驻文字框 · 双击子地点进内部图 · 右键指点"
-      : "滚轮缩放 · 拖动平移 · 悬浮图标看内容 · 点击常驻文字框 · 双击地点/地图进入已下发的内部地图";
-  }
-
-  renderMapQuickAdds(curLoc);
-  renderMapToolButtons(curLoc);
-  renderMapInspector();
-
-  if (MAP_UI.board) {
-    MAP_UI.board.setIsKp(isKpSide());
-    MAP_UI.board.setMap(hasMap ? curLoc.map : null, !!resetFit);
-  }
-  renderMapPinPopover();
-}
-
-app.openLocMap = function (locId) {
-  if (locId) MAP_UI.locId = locId;
-  MAP_UI.selectedPinId = null;
-  switchTab("map");
-};
-app.mapSelectLoc = function (locId) {
-  MAP_UI.locId = locId || null;
-  MAP_UI.selectedPinId = null;
-  MAP_UI.hoverPinId = null;
-  renderMapView(true);
-};
-app.mapDrillTo = function (locId) {
-  mapEnterSubLoc(locId);
-};
-app.mapGoParent = function () {
-  var curLoc = mapFindLoc(MAP_UI.locId);
-  var parentLoc = mapResolveParentLoc(curLoc);
-  if (!parentLoc) {
-    flashChip("当前已经在最顶层地图", true);
-    return;
-  }
-  var idx = (MAP_UI.parentStack || []).lastIndexOf(parentLoc.id);
-  if (idx >= 0) MAP_UI.parentStack = MAP_UI.parentStack.slice(0, idx);
-  MAP_UI.locId = parentLoc.id;
-  MAP_UI.selectedPinId = null;
-  MAP_UI.hoverPinId = null;
-  renderMapView(true);
-  flashChip("⬅ 已返回父图「" + (parentLoc.name || "上级地图") + "」");
-};
-app.mapCreateFirstLoc = function () {
-  if (!isKpSide()) return;
-  var sc = state.scenario; sc.locations = sc.locations || [];
-  var l = { id: uid(), parent: null, refs: [], name: "大地图", desc: "", secret: "", revealed: true, pubAt: Date.now(), lines: [] };
-  sc.locations.push(l);
-  MAP_UI.locId = l.id;
-  save(); renderAll(); publishNow();
-  flashChip("已创建「大地图」地点，点击右上角「📤 导入底图」即可上传图片");
-};
-app.mapOpenStudio = function () {
-  if (!isKpSide()) return;
-  if (window.cocDesktop && typeof window.cocDesktop.openMapStudio === "function") {
-    window.cocDesktop.openMapStudio().then(function (res) {
-      if (res && res.ok) {
-        flashChip("🎨 已在浏览器打开制图工坊，绘制完成后可直接点击「直推小工具」");
-      } else {
-        flashChip((res && res.error) || "无法打开制图工坊", true);
-      }
-    }).catch(function (err) {
-      flashChip("打开制图工坊失败：" + ((err && err.message) || err), true);
-    });
-    return;
-  }
-  var base = (typeof NET !== "undefined" && NET.base) ? NET.base : (location.origin && location.origin.indexOf("http") === 0 ? location.origin : "http://127.0.0.1:7788");
-  window.open(String(base).replace(/\/+$/, "") + "/map-studio/", "_blank", "noopener");
-};
-app.mapUploadBase = function (ev) {
-  var files = (ev && ev.target && ev.target.files) ? Array.prototype.slice.call(ev.target.files) : [];
-  if (ev && ev.target) ev.target.value = "";
-  if (!files.length || !isKpSide()) return;
-  var f = files[0];
-  if (!f || !/^image\//i.test(f.type || "")) { flashChip("请选择图片文件（PNG / JPG / WebP）", true); return; }
-  var loc = mapEnsureSelection();
-  if (!loc) {
-    app.mapCreateFirstLoc();
-    loc = mapEnsureSelection();
-  }
-  fileToImg(f, { maxSide: 2400, quality: 0.88 }).then(function (r) {
-    if (imgUsedBytes() + r.data.length > IMG_BUDGET) { flashChip("图片存储空间已满，这张底图没存进来", true); return; }
-    var iid = uid();
-    if (!imgPut(iid, r.data)) return;
-    var prev = loc.map || { fog: { enabled: false, ops: [] }, pins: [] };
-    if (prev.imgId) imgDrop(prev.imgId);
-    loc.map = { imgId: iid, w: r.w, h: r.h, name: r.name, fog: prev.fog || { enabled: false, ops: [] }, pins: prev.pins || [] };
-    save(); renderAll(); publishNow();
-    if (NET.online) serveImgs([iid]);
-    if (MAP_UI.board) MAP_UI.board.fit();
-    flashChip("已为「" + (loc.name || "地点") + "」导入底图（" + r.w + "×" + r.h + "）");
-  }).catch(function () { flashChip("底图读取失败", true); });
-};
-app.mapUseExistingImg = function () {
-  if (!isKpSide()) return;
-  var loc = mapFindLoc(MAP_UI.locId);
-  if (!loc || !(loc.imgs || []).length) { flashChip("当前地点还没有附图", true); return; }
-  var m = loc.imgs[0];
-  var data = imgGet(m.id);
-  if (!data) { flashChip("图片不在本机缓存中", true); return; }
-  var iid = uid();
-  if (!imgPut(iid, data)) return;
-  var prev = loc.map || { fog: { enabled: false, ops: [] }, pins: [] };
-  if (prev.imgId) imgDrop(prev.imgId);
-  loc.map = { imgId: iid, w: m.w || 1600, h: m.h || 1000, name: m.name || "地点底图", fog: prev.fog || { enabled: false, ops: [] }, pins: prev.pins || [] };
-  save(); renderAll(); publishNow();
-  if (NET.online) serveImgs([iid]);
-  flashChip("已将地点附图设为地图底图");
-};
-app.mapRemoveBase = function () {
-  if (!isKpSide()) return;
-  var loc = mapFindLoc(MAP_UI.locId);
-  if (!loc || !loc.map) return;
-  ui.ask("移除「" + (loc.name || "地点") + "」的互动地图？", { title: "移除地图", icon: "🗺", ok: "移除", danger: true,
-    tip: "底图、此图上的定位标记与战争迷雾会被一起清除，地点文字与附图不受影响。" }).then(function (yes) {
-    if (!yes) return;
-    if (loc.map.imgId) imgDrop(loc.map.imgId);
-    (loc.map.overlays || []).forEach(function (o) { if (o && o.imgId) imgDrop(o.imgId); });
-    loc.map = null;
-    if (state.scenario.activeMapLocId === loc.id) state.scenario.activeMapLocId = null;
-    MAP_UI.selectedPinId = null;
-    save(); renderAll(); publishNow();
-    flashChip("已移除此地点的互动地图");
-  });
-};
-app.mapProjectCurrent = function () {
-  if (!isKpSide()) return;
-  var loc = mapFindLoc(MAP_UI.locId);
-  if (!loc || !loc.map || !loc.map.imgId) { flashChip("请先为当前地点导入底图", true); return; }
-  if (state.scenario.activeMapLocId === loc.id) {
-    state.scenario.activeMapLocId = null;
-    save(); renderMapView(); publishNow();
-    flashChip("已取消全房地图投放");
-    return;
-  }
-  var doProject = function () {
-    state.scenario.activeMapLocId = loc.id;
-    logShow("🗺 守密人投放了地图：「" + esc(loc.name || "无名地点") + "」");
-    save(); renderAll(); publishNow();
-    if (NET.online) {
-      var sids = [loc.map.imgId];
-      (loc.map.overlays || []).forEach(function (o) { if (o && o.revealed && o.imgId) sids.push(o.imgId); });
-      serveImgs(sids);
-    }
-    flashChip("📺 已将「" + (loc.name || "地点") + "」地图投放给全房间");
-  };
-  if (!loc.revealed) {
-    ui.ask("「" + (loc.name || "地点") + "」目前还是机密状态，投放地图会同时公开此地点给玩家，是否继续？", {
-      title: "公开并投放地图", icon: "📺", ok: "公开并投放"
-    }).then(function (yes) {
-      if (!yes) return;
-      revealLocCore(loc.id, { silent: true });
-      doProject();
-      kpPromptCascadeForRevealed([{ t: "l", id: loc.id, ctxLocId: loc.id }], {
-        sourceLabel: "地点：" + (loc.name || "无名地点"),
-        ctxLocId: loc.id
-      });
-    });
-  } else {
-    doProject();
-  }
-};
-app.mapToggleFog = function (on) {
-  if (!isKpSide()) return;
-  var loc = mapFindLoc(MAP_UI.locId);
-  if (!loc || !loc.map) return;
-  loc.map.fog = loc.map.fog || { enabled: false, ops: [] };
-  loc.map.fog.enabled = !!on;
-  if (MAP_UI.board) MAP_UI.board.markFogDirty();
-  save(); renderMapView(); publishNow();
-  flashChip(on ? "🌫 已开启此图的战争迷雾（KP 看到半透明暗幕，玩家看到完全黑幕）" : "已关闭战争迷雾");
-};
-app.mapSetTool = function (tool) {
-  if (!isKpSide()) return;
-  MAP_UI.tool = tool || "select";
-  if (MAP_UI.board) MAP_UI.board.setTool(MAP_UI.tool);
-  renderMapToolButtons(mapFindLoc(MAP_UI.locId));
-};
-app.mapSetBrush = function (v) {
-  if (MAP_UI.board) MAP_UI.board.setBrushSize(+v || 0.055);
-};
-app.mapFogUndo = function () {
-  if (!isKpSide()) return;
-  var loc = mapFindLoc(MAP_UI.locId);
-  if (!loc || !loc.map || !loc.map.fog || !loc.map.fog.ops.length) return;
-  loc.map.fog.ops.pop();
-  if (MAP_UI.board) MAP_UI.board.markFogDirty();
-  save(); renderMapView(); publishNow();
-};
-app.mapFogReset = function () {
-  if (!isKpSide()) return;
-  var loc = mapFindLoc(MAP_UI.locId);
-  if (!loc || !loc.map) return;
-  loc.map.fog = { enabled: true, ops: [] };
-  if (MAP_UI.board) MAP_UI.board.markFogDirty();
-  save(); renderMapView(); publishNow();
-  flashChip("🌫 已重新盖满整张图的迷雾");
-};
-app.mapFogRevealAll = function () {
-  if (!isKpSide()) return;
-  var loc = mapFindLoc(MAP_UI.locId);
-  if (!loc || !loc.map) return;
-  loc.map.fog = { enabled: true, ops: [{ mode: "reveal", shape: "rect", x: 0, y: 0, w: 1, h: 1 }] };
-  if (MAP_UI.board) MAP_UI.board.markFogDirty();
-  save(); renderMapView(); publishNow();
-  flashChip("已擦开整张图的迷雾");
-};
-function mapDropPos(pins) {
-  var n = (pins || []).length;
-  var angle = n * 1.15;
-  var dist = Math.min(0.22, 0.04 * Math.sqrt(n));
-  return { x: Math.max(0.08, Math.min(0.92, 0.5 + Math.cos(angle) * dist)), y: Math.max(0.08, Math.min(0.92, 0.5 + Math.sin(angle) * dist)) };
-}
-app.mapQuickAdd = function (kind, refId) {
-  if (!isKpSide() || !refId) return;
-  var loc = mapFindLoc(MAP_UI.locId);
-  if (!loc || !loc.map) return;
-  loc.map.pins = loc.map.pins || [];
-  var pos = mapDropPos(loc.map.pins);
-  var pin = { id: "p_" + uid(), kind: kind, refId: refId, x: pos.x, y: pos.y, label: "", icon: "", color: "", status: "", hidden: false, kpNote: "" };
-  loc.map.pins.push(pin);
-  MAP_UI.selectedPinId = pin.id;
-  if (MAP_UI.board) MAP_UI.board.selectPin(pin.id);
-  save(); renderMapView(); publishNow();
-  flashChip("已放到地图中央，直接拖动调整位置");
-};
-app.mapAddProp = function (key) {
-  if (!isKpSide()) return;
-  var loc = mapFindLoc(MAP_UI.locId);
-  if (!loc || !loc.map) return;
-  loc.map.pins = loc.map.pins || [];
-  var pos = mapDropPos(loc.map.pins);
-  var preset = window.COC_MAP ? window.COC_MAP.PROP_PRESETS.filter(function (x) { return x.key === key; })[0] : null;
-  var pin = {
-    id: "p_" + uid(), kind: "prop", refId: "", x: pos.x, y: pos.y,
-    label: preset ? preset.label : "自定义标记",
-    icon: preset ? preset.icon : "📌",
-    color: preset ? preset.color : "#c8a24b",
-    status: preset ? preset.status : "",
-    hidden: false, kpNote: ""
-  };
-  loc.map.pins.push(pin);
-  MAP_UI.selectedPinId = pin.id;
-  if (MAP_UI.board) MAP_UI.board.selectPin(pin.id);
-  save(); renderMapView(); publishNow();
-};
-app.mapFocusPin = function (pinId) {
-  MAP_UI.selectedPinId = pinId || null;
-  if (!pinId) MAP_UI.hoverPinId = null;
-  if (MAP_UI.board) MAP_UI.board.selectPin(MAP_UI.selectedPinId);
-  renderMapInspector();
-  renderMapPinPopover();
-};
-app.mapPinField = function (pinId, field, val) {
-  if (!isKpSide()) return;
-  var loc = mapFindLoc(MAP_UI.locId); if (!loc || !loc.map) return;
-  var pin = (loc.map.pins || []).filter(function (p) { return p.id === pinId; })[0]; if (!pin) return;
-  pin[field] = String(val || "").trim();
-  save(); renderMapView(); publishNow();
-};
-app.mapPinAddRef = function (pinId, rawVal) {
-  if (!isKpSide() || !rawVal) return;
-  var parts = String(rawVal).split(":");
-  var t = parts[0], id = parts[1];
-  if (!/^(c|l|n)$/.test(t) || !id) return;
-  var loc = mapFindLoc(MAP_UI.locId); if (!loc || !loc.map) return;
-  var pin = (loc.map.pins || []).filter(function (p) { return p.id === pinId; })[0]; if (!pin) return;
-  if ((pin.refs || []).some(function (r) { return r && r.t === t && r.id === id; })) {
-    flashChip("该图钉已挂接此跳转引用");
-    return;
-  }
-  var pinMeta = mapResolvePinMeta(pin);
-  var srcLabel = "地图图钉：" + (pinMeta.text || pin.label || "标记");
-  var pinSrcKey = (pin.refId && (pin.kind === "loc" || pin.kind === "clue" || pin.kind === "npc"))
-    ? ((pin.kind === "loc" ? "l" : pin.kind === "clue" ? "c" : "n") + ":" + pin.refId)
-    : null;
-  kpConfirmAddRef({
-    sourceLabel: srcLabel,
-    sourceKey: pinSrcKey,
-    ctxLocId: loc.id,
-    t: t,
-    id: id
-  }, function (isPublic, info, published, keptPriv) {
-    pin.refs = Array.isArray(pin.refs) ? pin.refs : [];
-    if (!pin.refs.some(function (r) { return r && r.t === t && r.id === id; })) {
-      pin.refs.push({ t: t, id: id, pub: !!isPublic });
-    }
-    save();
-    if (published && published.length) renderAll();
-    else renderMapView();
-    publishNow();
-    if (!isPublic) flashChip("🔒 已为图钉建立跳转引用（暂不公开，仅 KP 可见）");
-    else if (published && published.length) flashChip("👁 已建立公开图钉引用，并顺带公开 " + published.length + " 项关联内容给 PL");
-    else if (keptPriv && keptPriv.length) flashChip("👁 已建立公开图钉引用（关联目标保持暂不公开，待手动公开后生效）");
-    else flashChip("👁 已为图钉建立跳转引用并公开给 PL");
-  });
-};
-app.mapPinToggleRef = function (pinId, idx) {
-  if (!isKpSide()) return;
-  var loc = mapFindLoc(MAP_UI.locId); if (!loc || !loc.map) return;
-  var pin = (loc.map.pins || []).filter(function (p) { return p.id === pinId; })[0];
-  if (!pin || !Array.isArray(pin.refs) || !pin.refs[idx]) return;
-  var r = pin.refs[idx];
-  if (r.pub !== false) {
-    r.pub = false;
-    save(); renderMapView(); publishNow();
-    flashChip("🔒 该图钉跳转引用已设为仅 KP 可见");
-    return;
-  }
-  var pinSrcKey = (pin.refId && (pin.kind === "loc" || pin.kind === "clue" || pin.kind === "npc"))
-    ? ((pin.kind === "loc" ? "l" : pin.kind === "clue" ? "c" : "n") + ":" + pin.refId)
-    : null;
-  kpConfirmPublishExistingRef({
-    sourceKey: pinSrcKey,
-    ctxLocId: loc.id,
-    t: r.t,
-    id: r.id
-  }, function (published, keptPriv) {
-    r.pub = true;
-    save();
-    if (published && published.length) renderAll();
-    else renderMapView();
-    publishNow();
-    if (published && published.length) flashChip("👁 已公开图钉引用，并顺带公开 " + published.length + " 项关联内容给 PL");
-    else if (keptPriv && keptPriv.length) flashChip("👁 已设为公开图钉引用（关联目标保持暂不公开）");
-    else flashChip("👁 该图钉跳转引用已公开给 PL");
-  });
-};
-app.mapPinDelRef = function (pinId, idx) {
-  if (!isKpSide()) return;
-  var loc = mapFindLoc(MAP_UI.locId); if (!loc || !loc.map) return;
-  var pin = (loc.map.pins || []).filter(function (p) { return p.id === pinId; })[0]; if (!pin || !Array.isArray(pin.refs)) return;
-  pin.refs.splice(idx, 1);
-  save(); renderMapView(); publishNow();
-};
-app.mapPlPinAddRef = function (pinId, rawVal) {
-  if (isKpSide() || !canAct() || !rawVal || !MAP_UI.locId) return;
-  var parts = String(rawVal).split(":");
-  var t = parts[0], id = parts[1];
-  if (!plPinRefsAdd(MAP_UI.locId, pinId, t, id)) return;
-  renderMapInspector();
-  renderMapPinPopover();
-  flashChip("✎ 已添加你的私有跳转（仅自己可见）");
-};
-app.mapPlPinDelRef = function (pinId, idx) {
-  if (isKpSide() || !canAct() || !MAP_UI.locId) return;
-  if (!plPinRefsDel(MAP_UI.locId, pinId, idx)) return;
-  renderMapInspector();
-  renderMapPinPopover();
-};
-app.mapJumpInv = function (invId) {
-  if (!invId) return;
-  if (typeof switchTab === "function") switchTab("chars");
-  var el = $("inv_" + invId) || document.querySelector('[data-inv="' + invId + '"]');
-  if (el) {
-    el.scrollIntoView({ behavior: "smooth", block: "center" });
-    el.style.boxShadow = "0 0 0 2px var(--gold2)";
-    setTimeout(function () { el.style.boxShadow = ""; }, 1200);
-  }
-};
-app.mapToggleOverlay = function (ovId) {
-  if (!isKpSide()) return;
-  var loc = mapFindLoc(MAP_UI.locId);
-  if (!loc || !loc.map || !Array.isArray(loc.map.overlays)) return;
-  var ov = loc.map.overlays.filter(function (o) { return o && o.id === ovId; })[0];
-  if (!ov) return;
-  ov.revealed = !ov.revealed;
-  // Auto-sync pins belonging to this secret area so clues/doors appear/hide together with the room
-  (loc.map.pins || []).forEach(function (p) {
-    if (p && p.secretGroup && p.secretGroup === ov.name) {
-      p.hidden = !ov.revealed;
-    }
-  });
-  save(); renderMapView(); publishNow();
-  if (ov.revealed && NET.online && ov.imgId) serveImgs([ov.imgId]);
-  flashChip(ov.revealed ? ("✨ 已向玩家显现隐藏区域「" + (ov.name || "密室") + "」") : ("🔒 已重新隐藏区域「" + (ov.name || "密室") + "」"));
-};
-app.mapPinToggleHide = function (pinId) {
-  if (!isKpSide()) return;
-  var loc = mapFindLoc(MAP_UI.locId); if (!loc || !loc.map) return;
-  var pin = (loc.map.pins || []).filter(function (p) { return p.id === pinId; })[0]; if (!pin) return;
-  pin.hidden = !pin.hidden;
-  save(); renderMapView(); publishNow();
-};
-app.mapPinToggleProp = function (pinId) {
-  if (!isKpSide() || !window.COC_MAP) return;
-  var loc = mapFindLoc(MAP_UI.locId); if (!loc || !loc.map) return;
-  var pin = (loc.map.pins || []).filter(function (p) { return p.id === pinId; })[0]; if (!pin) return;
-  if (window.COC_MAP.togglePropState(pin)) {
-    save(); renderMapView(); publishNow();
-    flashChip("已切换状态：" + pin.icon + " " + pin.label);
-  }
-};
-app.mapPinDelete = function (pinId) {
-  if (!isKpSide()) return;
-  var loc = mapFindLoc(MAP_UI.locId); if (!loc || !loc.map) return;
-  loc.map.pins = (loc.map.pins || []).filter(function (p) { return p.id !== pinId; });
-  if (MAP_UI.selectedPinId === pinId) MAP_UI.selectedPinId = null;
-  if (MAP_UI.board) MAP_UI.board.selectPin(null);
-  save(); renderMapView(); publishNow();
-};
-app.mapZoom = function (dir) {
-  if (!MAP_UI.board) return;
-  if (dir > 0) MAP_UI.board.zoomIn();
-  else MAP_UI.board.zoomOut();
-};
-app.mapFit = function () {
-  if (MAP_UI.board) MAP_UI.board.fit();
-};
-
-/* ============================================================
-   KP 改绑卡主 · 换设备迁移码 · 浏览器防丢云备份
-   ============================================================ */
+/* Map UI moved to js/map-ui.js; Owner Rebind / Migration / Cloud Vault moved to js/cloud-ui.js */
 var STORAGE_OK = true;
-var LS_CLOUD_CRED = ls("cloud_cred_v1");
-var CLOUD = { account: "", pin: "", enabled: false, timer: null, syncing: false, lastSyncAt: 0, lastErr: "" };
-var LAST_MIGRATE_CODE = "";
-
-function ownerDisplayName(ownerId) {
-  if (!ownerId) return "未绑定";
-  var r = NET.roster && NET.roster[ownerId];
-  if (r && r.name) return r.name;
-  return ownerId.length > 8 ? ownerId.slice(0, 8) : ownerId;
-}
-
-app.rebindOwner = function (invId) {
-  if (MODE !== "kp") return;
-  var inv = findInv(invId); if (!inv) return;
-  var modal = $("rebindModal"), body = $("rebindBody");
-  if (!modal || !body) return;
-  var now = Date.now();
-  var pls = Object.keys(NET.roster || {}).filter(function (cid) {
-    var r = NET.roster[cid];
-    return r && r.role !== "kp" && r.role !== "ob";
-  }).map(function (cid) {
-    var r = NET.roster[cid];
-    var held = state.investigators.filter(function (x) { return x.owner === cid; }).map(function (x) { return invPlain(x); });
-    return { id: cid, name: r.name || "未命名玩家", live: (now - (r.ts || 0)) < 15000, held: held, current: cid === inv.owner };
-  });
-
-  var listHtml = pls.length ? pls.map(function (p) {
-    return '<div class="rebind-item">' +
-      '<div class="meta">' +
-        '<b>' + (p.live ? "🟢 " : "⚪ ") + esc(p.name) + (p.current ? ' <span class="badge cool">当前卡主</span>' : '') + '</b>' +
-        '<span>ID: ' + esc(p.id) + (p.held.length ? (' · 当前持有：' + esc(p.held.join("、"))) : ' · 当前未持有调查员卡') + '</span>' +
-      '</div>' +
-      (p.current
-        ? '<button class="sm ghost" disabled>已绑定</button>'
-        : '<button class="sm" onclick="app.applyRebindOwner(\'' + inv.id + '\',\'' + esc(p.id) + '\')">改绑给 TA</button>') +
-    '</div>';
-  }).join("") : '<div class="empty">当前房间里还没有其他在线玩家。让玩家的新设备先加入本房间，再点「改绑卡主」即可在列表中选择；或在下方直接输入对方的连接 ID。</div>';
-
-  body.innerHTML =
-    '<div class="hint" style="margin-top:0">正在为调查员 <b>' + esc(invPlain(inv)) + '</b>（当前卡主：' + esc(ownerDisplayName(inv.owner)) + '）更换操控设备。改绑后新设备立刻接管这张卡的检定、燃运与随身物品编辑权，旧设备自动释放。</div>' +
-    '<label class="switch" style="margin:6px 0"><input type="checkbox" id="rebindMigrateTargets" checked>同时把原卡主可见的定向线索 / 地点权限迁移给新卡主</label>' +
-    '<div class="rebind-list">' + listHtml + '</div>' +
-    '<div class="row" style="margin-top:10px;align-items:flex-end">' +
-      '<div style="flex:1"><label>或手动指定目标玩家连接 ID</label><input id="rebindCustomId" placeholder="例如 n8a4f2..."></div>' +
-      '<button class="ghost" style="flex:none" onclick="app.applyRebindOwner(\'' + inv.id + '\', ($(\'rebindCustomId\') && $(\'rebindCustomId\').value || \'\').trim())">按 ID 改绑</button>' +
-    '</div>';
-  modal.style.display = "flex";
-};
-
-app.closeRebindModal = function () {
-  var modal = $("rebindModal");
-  if (modal) modal.style.display = "none";
-};
-
-app.applyRebindOwner = function (invId, newOwnerId) {
-  if (MODE !== "kp") return;
-  var inv = findInv(invId); if (!inv) return;
-  newOwnerId = String(newOwnerId || "").trim();
-  if (!newOwnerId) { flashChip("请先选择目标玩家或填写连接 ID", true); return; }
-  if (newOwnerId === inv.owner) { app.closeRebindModal(); flashChip("这张卡本来就属于该玩家"); return; }
-  var oldOwner = inv.owner || "";
-  var migrateTargets = !($("rebindMigrateTargets") && !$("rebindMigrateTargets").checked);
-  inv.owner = newOwnerId;
-  if (migrateTargets && oldOwner) {
-    var swapTargets = function (arr) {
-      (arr || []).forEach(function (it) {
-        if (!it || !Array.isArray(it.targets)) return;
-        if (it.targets.indexOf(oldOwner) >= 0) {
-          it.targets = it.targets.filter(function (t) { return t !== oldOwner; });
-          if (it.targets.indexOf(newOwnerId) < 0) it.targets.push(newOwnerId);
-        }
-      });
-    };
-    swapTargets(state.scenario && state.scenario.clues);
-    swapTargets(state.scenario && state.scenario.locations);
-  }
-  save(); renderAll();
-  if (NET.online && NET.role === "kp") {
-    NET.lastKpSig = kpSig();
-    publishSnapshot();
-    netPost("/event", {
-      room: NET.room, from: NET.id, type: "rebind",
-      payload: { invId: inv.id, oldOwner: oldOwner, newOwner: newOwnerId, inv: inv }
-    }).catch(function () {});
-  }
-  logShow("🔄 守密人已将调查员「" + esc(invPlain(inv)) + "」改绑给「" + esc(ownerDisplayName(newOwnerId)) + "」" + (migrateTargets ? "（含定向线索权限）" : ""));
-  app.closeRebindModal();
-  flashChip("🔄 已将「" + invPlain(inv) + "」改绑给 " + ownerDisplayName(newOwnerId));
-};
-
-function plWasRebound(p) {
-  if (!p || !p.invId || !canAct()) return;
-  var myId = NET.id || netId();
-  if (p.newOwner === myId && p.inv) {
-    var clone = JSON.parse(JSON.stringify(p.inv));
-    clone.owner = myId;
-    clone.onstage = 1;
-    state.investigators.forEach(function (x) { if (x.id !== clone.id && x.onstage) x.onstage = 0; });
-    var idx = -1;
-    for (var i = 0; i < state.investigators.length; i++) {
-      if (state.investigators[i].id === clone.id) { idx = i; break; }
-    }
-    if (idx >= 0) state.investigators[idx] = clone; else state.investigators.push(clone);
-    state.myInvId = clone.id;
-    state.active = clone.id;
-    ensureCur(clone);
-    save(); renderAll(); renderNetPublic();
-    NET.lastPlSig = plSig();
-    logShow("🔄 守密人已将调查员「" + esc(invPlain(clone)) + "」改绑给你，现在由你操控。");
-    flashChip("🔄 你已接管调查员「" + invPlain(clone) + "」");
-    return;
-  }
-  if (p.oldOwner === myId && p.newOwner !== myId) {
-    var cur = findInv(p.invId);
-    if (cur) {
-      cur.onstage = 0;
-      if (p.newOwner) cur.owner = p.newOwner;
-    }
-    if (state.myInvId === p.invId) state.myInvId = "";
-    save(); renderAll(); renderNetPublic();
-    NET.lastPlSig = plSig();
-    if (cur) logShow("🔄 调查员「" + esc(invPlain(cur)) + "」已被守密人改绑给其他设备，本机切换为只读副本。");
-    flashChip("🔄 你的调查员已被改绑给其他设备", true);
-  }
-}
-
-/* ---- Player Personal Profile Bundle (Migration + Cloud Vault) ---- */
-function plApiBase() {
-  var b = (NET.base || "").trim();
-  if (!b && $("netBasePl")) b = ($("netBasePl").value || "").trim();
-  if (!b && !window.cocDesktop && /^https?:$/i.test(location.protocol)) b = location.origin;
-  return b.replace(/\/+$/, "");
-}
-
-function buildPlProfileBundle() {
-  var curSlug = CUR ? CUR.slug : "";
-  var statesMap = {};
-  (CAMPAIGNS || []).forEach(function (c) {
-    if (!c || !c.slug) return;
-    var st = null;
-    if (CUR && c.slug === CUR.slug) st = state;
-    else { try { st = JSON.parse(localStorage.getItem(campKey(c.slug)) || "null"); } catch (e) {} }
-    if (!st || typeof st !== "object") return;
-    /* Keep player's own cards & essentials compact so bundle fits comfortably across devices */
-    var copy = JSON.parse(JSON.stringify(st));
-    if (Array.isArray(copy.log) && copy.log.length > 200) copy.log = copy.log.slice(0, 200);
-    statesMap[c.slug] = copy;
-  });
-  var noteImgs = {};
-  var noteImgBytes = 0;
-  if (NOTE && Array.isArray(NOTE.imgs)) {
-    NOTE.imgs.forEach(function (m) {
-      if (!m || !m.id) return;
-      var d = noteImgGet(m.id);
-      if (d && noteImgBytes + d.length <= 4500000) {
-        noteImgs[m.id] = d;
-        noteImgBytes += d.length;
-      }
-    });
-  }
-  return {
-    __type: "coc-pl-profile",
-    v: 1,
-    savedAt: Date.now(),
-    netId: NET.id || netId(),
-    chatName: (function () { try { return localStorage.getItem(LS_CHATNAME) || ""; } catch (e) { return ""; } })(),
-    netName: ($("netNamePl") && $("netNamePl").value.trim()) || NET.name || "",
-    room: NET.room || ($("netRoomPl") && $("netRoomPl").value.trim()) || (CUR && CUR.net && CUR.net.room) || (CUR && CUR.name) || "",
-    curSlug: curSlug,
-    campaigns: JSON.parse(JSON.stringify(CAMPAIGNS || [])),
-    states: statesMap,
-    enc: encLoad(),
-    note: { text: (NOTE && NOTE.text) || "", imgs: (NOTE && Array.isArray(NOTE.imgs)) ? NOTE.imgs.slice() : [], at: (NOTE && NOTE.at) || Date.now() },
-    noteImgs: noteImgs
-  };
-}
-
-function applyPlProfileBundle(bundle, opts) {
-  opts = opts || {};
-  if (!bundle || typeof bundle !== "object" || bundle.__type !== "coc-pl-profile") return false;
-  var prevNetId = NET.id || netId();
-  if (bundle.netId && typeof bundle.netId === "string") {
-    NET.id = bundle.netId;
-    try { localStorage.setItem(ls("netid_v1"), bundle.netId); } catch (e) {}
-  }
-  if (typeof bundle.chatName === "string" && bundle.chatName) {
-    try { localStorage.setItem(LS_CHATNAME, bundle.chatName); } catch (e) {}
-    if ($("chatName")) $("chatName").value = bundle.chatName;
-  }
-  if (typeof bundle.netName === "string" && bundle.netName) {
-    NET.name = bundle.netName;
-    if ($("netNamePl")) $("netNamePl").value = bundle.netName;
-  }
-  if (bundle.room && $("netRoomPl") && !$("netRoomPl").value.trim()) {
-    $("netRoomPl").value = bundle.room;
-  }
-  if (bundle.enc && typeof bundle.enc === "object") {
-    try { localStorage.setItem(ENC_KEY, JSON.stringify(bundle.enc)); } catch (e) {}
-  }
-  if (bundle.note && typeof bundle.note === "object" && noteOk()) {
-    NOTE.text = String(bundle.note.text || "");
-    NOTE.imgs = Array.isArray(bundle.note.imgs) ? bundle.note.imgs.filter(function (m) { return m && m.id; }) : [];
-    NOTE.at = +bundle.note.at || Date.now();
-    try { localStorage.setItem(NOTE_KEY, JSON.stringify({ text: NOTE.text, imgs: NOTE.imgs, at: NOTE.at })); } catch (e) {}
-    if (bundle.noteImgs && typeof bundle.noteImgs === "object") {
-      Object.keys(bundle.noteImgs).forEach(function (id) {
-        if (bundle.noteImgs[id]) noteImgPut(id, bundle.noteImgs[id]);
-      });
-    }
-    var ta = $("noteText"); if (ta) ta.value = NOTE.text;
-    noteRenderImgs(); notePaint();
-  }
-  if (Array.isArray(bundle.campaigns) && bundle.campaigns.length) {
-    bundle.campaigns.forEach(function (c) {
-      if (!c || !c.slug) return;
-      var ex = findCampBySlug(c.slug);
-      if (!ex) CAMPAIGNS.push(ensureNet(JSON.parse(JSON.stringify(c))));
-      else {
-        ex.name = c.name || ex.name;
-        ex.updated = Math.max(ex.updated || 0, c.updated || 0);
-        if (c.net) ex.net = Object.assign(ex.net || {}, c.net);
-      }
-      if (bundle.states && bundle.states[c.slug]) {
-        try { localStorage.setItem(campKey(c.slug), JSON.stringify(bundle.states[c.slug])); } catch (e) {}
-      }
-    });
-    writeCampaignIndex();
-    var targetSlug = (bundle.curSlug && findCampBySlug(bundle.curSlug)) ? bundle.curSlug : (CAMPAIGNS[0] && CAMPAIGNS[0].slug);
-    if (targetSlug) {
-      setCur(targetSlug);
-      var loaded = (bundle.states && bundle.states[targetSlug]) ? JSON.parse(JSON.stringify(bundle.states[targetSlug])) : ensureCampaignState(targetSlug);
-      state = loaded;
-      state.investigators = state.investigators || [];
-      state.investigators.forEach(ensureCur);
-      adoptMyInv();
-    }
-  }
-  if (!opts.silent) {
-    renderAll();
-    if (NET.online && NET.id !== prevNetId) {
-      /* Re-join room under restored netId so KP roster & card ownership align immediately */
-      var oldRoom = NET.room;
-      netPost("/leave", { room: oldRoom, id: prevNetId, token: NET.token }).catch(function () {});
-      app.netConnectPl();
-    }
-    flashChip("✅ 已恢复玩家身份、角色卡、遇见记录与笔记");
-    logShow("📱 已成功恢复个人存档（继承身份 ID：" + esc(NET.id) + "）");
-  }
-  return true;
-}
-
-function fmtMigrateCode(code) {
-  var s = String(code || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-  return s.length === 6 ? (s.slice(0, 3) + "-" + s.slice(3)) : s;
-}
-
-app.copyMigrateCode = function () {
-  if (!LAST_MIGRATE_CODE) return;
-  var txt = fmtMigrateCode(LAST_MIGRATE_CODE);
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(txt).then(function () { flashChip("已复制迁移码：" + txt); }).catch(function () { flashChip("迁移码：" + txt); });
-  } else {
-    flashChip("迁移码：" + txt);
-  }
-};
-
-app.migrateCreate = function () {
-  if (MODE !== "pl") return;
-  var base = plApiBase();
-  if (!base) { ui.tell("请先填写 KP 服务器地址（或使用「导出迁移文件」离线迁移）。"); return; }
-  var bundle = buildPlProfileBundle();
-  fetch(base + "/migrate/create", {
-    method: "POST",
-    headers: { "Content-Type": "text/plain" },
-    body: JSON.stringify({ bundle: bundle })
-  }).then(function (r) { return r.json(); }).then(function (d) {
-    if (!d || !d.ok || !d.code) {
-      ui.tell("生成迁移码失败：" + ((d && d.error) || "未知错误") + "\n若包含过多贴图，可先用「导出迁移文件」。");
-      return;
-    }
-    LAST_MIGRATE_CODE = d.code;
-    var pretty = fmtMigrateCode(d.code);
-    var box = $("migrateCodeBox");
-    if (box) {
-      box.style.display = "flex";
-      box.innerHTML = '<span>迁移码：</span><span class="migrate-code-val">' + esc(pretty) + '</span>' +
-        '<button class="sm ghost" onclick="app.copyMigrateCode()">复制</button>' +
-        '<span class="dim">15 分钟内有效 · 在手机/平板进房页或本页输入即可继承</span>';
-    }
-    flashChip("🔑 已生成换设备迁移码：" + pretty);
-  }).catch(function (e) {
-    ui.tell("连不上 KP 服务器，无法生成在线迁移码。\n你仍可点击「导出迁移文件」离线迁移。\n" + e.message);
-  });
-};
-
-app.migrateClaim = function () {
-  if (MODE !== "pl") return;
-  var base = plApiBase();
-  var code = ($("migrateCodeIn") && $("migrateCodeIn").value || "").trim();
-  if (!base) { ui.tell("请先填写 KP 服务器地址。"); return; }
-  if (!code) { ui.tell("请先输入 6 位迁移码。"); return; }
-  fetch(base + "/migrate/claim", {
-    method: "POST",
-    headers: { "Content-Type": "text/plain" },
-    body: JSON.stringify({ code: code })
-  }).then(function (r) { return r.json(); }).then(function (d) {
-    if (!d || !d.ok || !d.bundle) {
-      ui.tell(d && d.error === "code invalid or expired" ? "迁移码无效或已过期，请在原设备重新生成。" : ("恢复失败：" + ((d && d.error) || "未知错误")));
-      return;
-    }
-    if ($("migrateCodeIn")) $("migrateCodeIn").value = "";
-    applyPlProfileBundle(d.bundle);
-  }).catch(function (e) {
-    ui.tell("连不上 KP 服务器：" + e.message);
-  });
-};
-
-app.exportPlProfile = function () {
-  if (MODE !== "pl") return;
-  var bundle = buildPlProfileBundle();
-  var name = (bundle.netName || "玩家存档").replace(/[\\/:*?"<>|]+/g, "_");
-  download("COC玩家迁移包-" + name + "-" + stamp() + ".json", JSON.stringify(bundle));
-  flashChip("💾 已导出个人迁移包（含身份 ID、角色卡、遇见记录与笔记）");
-};
-
-app.importPlProfile = function (ev) {
-  var f = ev && ev.target && ev.target.files && ev.target.files[0];
-  if (ev && ev.target) ev.target.value = "";
-  if (!f || MODE !== "pl") return;
-  var rd = new FileReader();
-  rd.onload = function () {
-    try {
-      var o = JSON.parse(rd.result);
-      if (!o || o.__type !== "coc-pl-profile") {
-        ui.tell("这不是有效的玩家个人迁移包文件。");
-        return;
-      }
-      applyPlProfileBundle(o);
-    } catch (e) {
-      ui.tell("解析迁移包失败：" + e.message);
-    }
-  };
-  rd.readAsText(f);
-};
-
-/* ---- Browser Durability Guard + KP-hosted Player Cloud Vault ---- */
-function cloudSaveCred() {
-  var payload = CLOUD.enabled ? JSON.stringify({ account: CLOUD.account, pin: CLOUD.pin, lastSyncAt: CLOUD.lastSyncAt }) : "";
-  try {
-    if (payload) localStorage.setItem(LS_CLOUD_CRED, payload);
-    else localStorage.removeItem(LS_CLOUD_CRED);
-  } catch (e) {}
-  try {
-    if (payload) sessionStorage.setItem(LS_CLOUD_CRED, payload);
-    else sessionStorage.removeItem(LS_CLOUD_CRED);
-  } catch (e) {}
-}
-
-function cloudInit() {
-  if (MODE !== "pl") return;
-  var raw = "";
-  try { raw = localStorage.getItem(LS_CLOUD_CRED) || ""; } catch (e) {}
-  if (!raw) { try { raw = sessionStorage.getItem(LS_CLOUD_CRED) || ""; } catch (e) {} }
-  if (raw) {
-    try {
-      var o = JSON.parse(raw);
-      if (o && o.account && o.pin) {
-        CLOUD.account = String(o.account);
-        CLOUD.pin = String(o.pin);
-        CLOUD.enabled = true;
-        CLOUD.lastSyncAt = +o.lastSyncAt || 0;
-      }
-    } catch (e) {}
-  }
-  renderCloudUi();
-}
-
-function renderCloudUi() {
-  var accIn = $("cloudAccIn"), pinIn = $("cloudPinIn"), st = $("cloudStatus"), unbind = $("cloudUnbindBtn"), foldTag = $("plSyncFoldTag");
-  if (accIn && CLOUD.account && !accIn.value) accIn.value = CLOUD.account;
-  if (pinIn && CLOUD.pin && !pinIn.value) pinIn.value = CLOUD.pin;
-  if (unbind) unbind.style.display = CLOUD.enabled ? "" : "none";
-  if (foldTag) {
-    foldTag.textContent = CLOUD.enabled
-      ? ("☁ 自动备份已开启（" + CLOUD.account + "）")
-      : (!STORAGE_OK ? "⚠ 存储受限 · 强烈建议开启云备份" : "点开迁移 / 开启云备份");
-  }
-  if (!st) return;
-  if (!CLOUD.enabled) {
-    st.textContent = "未开启云端自动备份（推荐手机/平板及浏览器玩家开启，彻底防止 IP 变化或 Safari 清缓存丢档）";
-    st.style.color = "";
-    return;
-  }
-  if (CLOUD.syncing) {
-    st.textContent = "☁ 正在同步到 KP 服务器（存档名：" + CLOUD.account + "）…";
-    st.style.color = "var(--gold2)";
-    return;
-  }
-  if (CLOUD.lastErr) {
-    st.textContent = "⚠ 云备份暂未同步（" + CLOUD.lastErr + "），联机恢复后会自动重试";
-    st.style.color = "#e9a99f";
-    return;
-  }
-  st.textContent = "☁ 已开启自动备份（存档名：" + CLOUD.account + "）· " + (CLOUD.lastSyncAt ? ("上次备份：" + modWhen(CLOUD.lastSyncAt)) : "等待首次同步");
-  st.style.color = "var(--ok)";
-}
-
-function initBrowserStorageGuard() {
-  if (window.cocDesktop || MODE !== "pl") return;
-  if (navigator.storage && typeof navigator.storage.persist === "function") {
-    navigator.storage.persist().catch(function () {});
-  }
-  var warn = $("browserStorageWarn");
-  if (!warn) return;
-  if (!STORAGE_OK) {
-    warn.style.display = "block";
-    warn.className = "browser-warn danger";
-    warn.innerHTML = "<b>⚠ 当前浏览器处于无痕模式或禁用了本地存储</b>：关闭网页后本地缓存会被清空！请务必在下方右侧启用<b>「☁ 云存档自动备份」</b>，你的角色卡、身份 ID 与笔记会实时保存到 KP 服务器硬盘，下次进来输口令 1 秒恢复。";
-    var card = $("plSyncCard"); if (card) card.open = true;
-    renderCloudUi();
-  } else {
-    var idbOk = !!(window.COC_MEDIA && window.COC_MEDIA.hasIdb && window.COC_MEDIA.hasIdb());
-    warn.style.display = "block";
-    warn.className = "browser-warn";
-    warn.innerHTML = "<b>💡 浏览器防丢档提示</b>：本机贴图已启用" + (idbOk ? " IndexedDB 扩容存储（约 30 MB）" : "本地存储") + "；但若 <b>KP 更换局域网 IP / 端口</b>，或 <b>iPhone Safari 长时间未访问自动清理缓存</b>，浏览器会按新网站隔离本地数据。强烈建议在下方右侧开启<b>「☁ 云存档自动备份」</b>（或在散团前导出迁移文件），换 IP / 换设备 1 秒找回全部数据。";
-  }
-}
-
-function pushCloudBackup(quiet) {
-  if (MODE !== "pl" || !CLOUD.enabled || !CLOUD.account || !CLOUD.pin) return Promise.resolve(false);
-  var base = plApiBase();
-  if (!base) {
-    CLOUD.lastErr = "未填 KP 地址";
-    renderCloudUi();
-    return Promise.resolve(false);
-  }
-  CLOUD.syncing = true; CLOUD.lastErr = ""; renderCloudUi();
-  var bundle = buildPlProfileBundle();
-  return fetch(base + "/profile/save", {
-    method: "POST",
-    headers: { "Content-Type": "text/plain" },
-    body: JSON.stringify({ account: CLOUD.account, pin: CLOUD.pin, bundle: bundle })
-  }).then(function (r) { return r.json(); }).then(function (d) {
-    CLOUD.syncing = false;
-    if (!d || !d.ok) {
-      CLOUD.lastErr = (d && d.error === "wrong pin") ? "口令与该存档名不匹配" : ((d && d.error) || "保存失败");
-      renderCloudUi();
-      if (!quiet) ui.tell("云存档备份失败：" + CLOUD.lastErr);
-      return false;
-    }
-    CLOUD.lastSyncAt = d.updatedAt || Date.now();
-    CLOUD.lastErr = "";
-    cloudSaveCred();
-    renderCloudUi();
-    if (!quiet) flashChip("☁ 云存档已备份到 KP 服务器（" + CLOUD.account + "）");
-    return true;
-  }).catch(function () {
-    CLOUD.syncing = false;
-    CLOUD.lastErr = "连不上 KP 服务器";
-    renderCloudUi();
-    if (!quiet) ui.tell("连不上 KP 服务器，暂时无法备份云存档。");
-    return false;
-  });
-}
-
-function scheduleCloudBackup() {
-  if (MODE !== "pl" || !CLOUD.enabled || !CLOUD.account || !CLOUD.pin) return;
-  if (CLOUD.timer) clearTimeout(CLOUD.timer);
-  CLOUD.timer = setTimeout(function () {
-    CLOUD.timer = null;
-    pushCloudBackup(true);
-  }, 2200);
-}
-
-app.cloudBindAndSave = function () {
-  if (MODE !== "pl") return;
-  var acc = ($("cloudAccIn") && $("cloudAccIn").value || "").trim();
-  var pin = ($("cloudPinIn") && $("cloudPinIn").value || "").trim();
-  if (!acc) { ui.tell("请先填写云存档名（例如你的昵称或角色名）。"); return; }
-  if (pin.length < 4) { ui.tell("请设置至少 4 位个人口令。"); return; }
-  if (!plApiBase()) { ui.tell("请先填写 KP 服务器地址。"); return; }
-  CLOUD.account = acc; CLOUD.pin = pin; CLOUD.enabled = true;
-  cloudSaveCred();
-  pushCloudBackup(false);
-};
-
-app.cloudLoad = function () {
-  if (MODE !== "pl") return;
-  var acc = ($("cloudAccIn") && $("cloudAccIn").value || "").trim();
-  var pin = ($("cloudPinIn") && $("cloudPinIn").value || "").trim();
-  var base = plApiBase();
-  if (!base) { ui.tell("请先填写 KP 服务器地址。"); return; }
-  if (!acc || !pin) { ui.tell("请填写要找回的云存档名与个人口令。"); return; }
-  fetch(base + "/profile/load", {
-    method: "POST",
-    headers: { "Content-Type": "text/plain" },
-    body: JSON.stringify({ account: acc, pin: pin })
-  }).then(function (r) { return r.json(); }).then(function (d) {
-    if (!d || !d.ok || !d.bundle) {
-      var msg = d && d.error === "profile not found" ? "服务器上没有找到该存档名。"
-        : (d && d.error === "wrong pin" ? "个人口令不对，请重新核对。" : ("拉取失败：" + ((d && d.error) || "未知错误")));
-      ui.tell(msg);
-      return;
-    }
-    CLOUD.account = d.account || acc;
-    CLOUD.pin = pin;
-    CLOUD.enabled = true;
-    CLOUD.lastSyncAt = d.updatedAt || Date.now();
-    CLOUD.lastErr = "";
-    cloudSaveCred();
-    applyPlProfileBundle(d.bundle);
-    renderCloudUi();
-  }).catch(function (e) {
-    ui.tell("连不上 KP 服务器：" + e.message);
-  });
-};
-
-app.cloudUnbind = function () {
-  if (MODE !== "pl") return;
-  CLOUD.enabled = false;
-  if (CLOUD.timer) { clearTimeout(CLOUD.timer); CLOUD.timer = null; }
-  cloudSaveCred();
-  renderCloudUi();
-  flashChip("已暂停本机自动云备份（KP 服务器上的旧备份仍保留）");
-};
+function mapFindLoc(id) { return (window.__COC_RT && window.__COC_RT.map) ? window.__COC_RT.map.mapFindLoc(id) : null; }
+function mapVisibleLocations() { return (window.__COC_RT && window.__COC_RT.map) ? window.__COC_RT.map.mapVisibleLocations() : []; }
+function renderMapView(resetFit) { if (window.__COC_RT && window.__COC_RT.map) window.__COC_RT.map.renderMapView(resetFit); }
+function bindMapBoard() { if (window.__COC_RT && window.__COC_RT.map) window.__COC_RT.map.bindMapBoard(); }
+function handleMapPingEvent(p) { if (window.__COC_RT && window.__COC_RT.map) window.__COC_RT.map.handleMapPingEvent(p); }
+function handleMapPushEvent(p) { if (window.__COC_RT && window.__COC_RT.map) window.__COC_RT.map.handleMapPushEvent(p); }
+function onProjectedMapChanged(id) { if (window.__COC_RT && window.__COC_RT.map) window.__COC_RT.map.onProjectedMapChanged(id); }
+function ownerDisplayName(id) { return (window.__COC_RT && window.__COC_RT.cloud) ? window.__COC_RT.cloud.ownerDisplayName(id) : (id || "未绑定"); }
+function plWasRebound(p) { if (window.__COC_RT && window.__COC_RT.cloud) window.__COC_RT.cloud.plWasRebound(p); }
+function cloudInit() { if (window.__COC_RT && window.__COC_RT.cloud) window.__COC_RT.cloud.cloudInit(); }
+function renderCloudUi() { if (window.__COC_RT && window.__COC_RT.cloud) window.__COC_RT.cloud.renderCloudUi(); }
+function initBrowserStorageGuard() { if (window.__COC_RT && window.__COC_RT.cloud) window.__COC_RT.cloud.initBrowserStorageGuard(); }
+function scheduleCloudBackup() { if (window.__COC_RT && window.__COC_RT.cloud) window.__COC_RT.cloud.scheduleCloudBackup(); }
+function buildPlProfileBundle() { return (window.__COC_RT && window.__COC_RT.cloud) ? window.__COC_RT.cloud.buildPlProfileBundle() : null; }
+function applyPlProfileBundle(b, o) { return (window.__COC_RT && window.__COC_RT.cloud) ? window.__COC_RT.cloud.applyPlProfileBundle(b, o) : false; }
 
 /* ============================================================
    UI Simplification Helpers (Guide, ? Help, Mini Tabs, Talk Extras, Dropdowns)
@@ -9439,7 +7464,7 @@ var HELP_TEXTS = {
   },
   dice: {
     title: "技能检定与暗骰说明",
-    msg: "• 支持 1~2 枚奖励骰 / 惩罚骰、修正加值、孤注一掷（Push）与 🔥 燃运。\n• KP 端仅鉴定 NPC：选到「·未公开」NPC 不会公开他，下发给玩家的日志与骰池会自动脱敏为「未知NPC」。\n• 判级规则（简化房规 vs CoC 7e 标准）与备注收在卡片下方「⚙ 更多选项」里。"
+    msg: "• 支持 1~2 枚奖励骰 / 惩罚骰、修正加值、孤注一掷（Push）与 🔥 燃运。\n• KP 端仅鉴定 NPC：选到「·未公开」NPC 不会公开他，下发给玩家的日志与骰池会自动脱敏为「未知NPC」。\n• 大成功/大失败档位与常见村规开关统一在下方「🏮 常见村规开关」中调整并全房同步。"
   },
   talk: {
     title: "跑团对话 · 骰娘快捷指令",
@@ -9530,6 +7555,47 @@ app.closeAllDd = function () {
 
 document.addEventListener("click", function () { app.closeAllDd(); });
 
+
+/* Expose clean runtime bridge for extracted modules (scenario-tools.js, ob-ui.js, map-ui.js, cloud-ui.js) */
+var __COC_RT = {
+  app: app, ui: ui, $: $, esc: esc, uid: uid, clamp: clamp, ls: ls,
+  save: save, publishNow: publishNow, renderAll: renderAll, renderSanPanel: renderSanPanel,
+  renderChars: renderChars, renderPool: renderPool, renderNetPublic: renderNetPublic,
+  updateActiveChip: updateActiveChip, isKpSide: isKpSide, canAct: canAct,
+  findIn: findIn, findInv: findInv, roster: roster, myInv: myInv, activeInv: activeInv,
+  derived: derived, invPlain: invPlain, invLabel: invLabel, npcHtag: npcHtag, nameOf: nameOf,
+  locChain: locChain, switchTab: switchTab, curTab: curTab, bcPending: bcPending,
+  flashChip: flashChip, logShow: logShow, focusRowName: focusRowName,
+  imgGet: imgGet, imgPut: imgPut, imgDrop: imgDrop, imgUsedBytes: imgUsedBytes,
+  IMG_BUDGET: IMG_BUDGET, fileToImg: fileToImg, serveImgs: serveImgs, requestImgs: requestImgs,
+  imgBlock: imgBlock, bindImgs: bindImgs, bindRefControls: bindRefControls,
+  encLoad: encLoad, encSave: encSave, ENC_KEY: ENC_KEY, LS_CHATNAME: LS_CHATNAME, NOTE_KEY: NOTE_KEY,
+  noteOk: noteOk, noteImgGet: noteImgGet, noteImgPut: noteImgPut, noteRenderImgs: noteRenderImgs, notePaint: notePaint,
+  publicProject: publicProject, scnProj: scnProj, pickProj: pickProj, pubPick: pubPick, pickOptHtml: pickOptHtml,
+  refInfo: refInfo, kpRefTargetStatus: kpRefTargetStatus, kpConfirmAddRef: kpConfirmAddRef,
+  kpConfirmPublishExistingRef: kpConfirmPublishExistingRef, kpPromptCascadeForRevealed: kpPromptCascadeForRevealed,
+  revealLocCore: revealLocCore, revealClueCore: revealClueCore, publishNpcAtCore: publishNpcAtCore,
+  netId: netId, netPost: netPost, kpSig: kpSig, plSig: plSig, publishSnapshot: publishSnapshot,
+  ensureCur: ensureCur, adoptMyInv: adoptMyInv, campKey: campKey, findCampBySlug: findCampBySlug,
+  ensureNet: ensureNet, writeCampaignIndex: writeCampaignIndex, setCur: setCur, ensureCampaignState: ensureCampaignState,
+  download: download, stamp: stamp, vtLabel: vtLabel, isSpeech: isSpeech, modWhen: modWhen
+};
+Object.defineProperties(__COC_RT, {
+  state: { get: function () { return state; }, set: function (v) { state = v; } },
+  CUR: { get: function () { return CUR; }, set: function (v) { CUR = v; } },
+  CAMPAIGNS: { get: function () { return CAMPAIGNS; }, set: function (v) { CAMPAIGNS = v; } },
+  STORAGE_OK: { get: function () { return STORAGE_OK; }, set: function (v) { STORAGE_OK = v; } },
+  MODE: { get: function () { return MODE; } },
+  PKG: { get: function () { return PKG; } },
+  NET: { get: function () { return NET; } },
+  NOTE: { get: function () { return NOTE; } }
+});
+window.__COC_RT = __COC_RT;
+
+var _obGuardApplied = false;
+function applyObGuard() {
+  if (_obGuardApplied) return;
+  _obGuardApplied = true;
 /* 观察者这一端唯一的写动作是场外聊天：下面这些"要动手"的入口统一在门口拦掉。
    界面已经用 .ob-hide 收掉了它们的按钮，这里再包一层是给程序化调用（和自检用例）兜底。
    必须放在最后一刻包：app 上的函数是散着往后定义的，早一步包会漏掉后面那些（笔记抽屉就在后面）。 */
@@ -9547,6 +7613,7 @@ document.addEventListener("click", function () { app.closeAllDd(); });
  "manualSan", "recoverSan", "recalcSan",
  "addLocation", "updLoc", "revealLoc", "delLocation", "toggleClueOpen", "toggleAllClues",
  "pfTogglePanel", "pfAdd", "pfDel", "pfToggleOpen", "pfField", "pfAddItem", "pfDelItem", "pfSetNpcLoc", "pfAddLink", "pfToggleLinkPub", "pfToggleLinkBidir", "pfDelLink", "pfRun",
+ "runScenarioHealthCheck", "closeScenarioHealth", "toggleSkillFav",
  "addClue", "updClue", "toggleClue", "delClue",
  "addNpc", "updNpc", "updNpcCt", "setNpcMob", "delNpc", "toggleNpcOpen", "toggleAllNpcs", "toggleNpcHpub",
  "addNpcAppear", "toggleNpcAppear", "delNpcAppear", "setNpcVisibleAll", "showNpcOnlyAt",
@@ -9557,7 +7624,7 @@ document.addEventListener("click", function () { app.closeAllDd(); });
  "clockEnable", "clockDisable", "clockStep", "clockMorning", "clockSet",
  "newCampaign", "renameCampaign", "delCampaign", "saveCampaignPw",
  "netConnectKp", "netRoomKpChange", "netObToggle", "netAutoOffToggle", "netShutdownServer", "netPublishNow",
- "bcGo", "bcRecall", "bcAgain", "bcWipe", "bcRoll", "bcSelInv", "bcSelOpt", "bcAllInv", "bcNoInv", "bcNoOpt", "bcSearch", "bcNote",
+ "bcGo", "bcRecall", "bcAgain", "bcWipe", "bcRoll", "bcSelInv", "bcSelOpt", "bcAllInv", "bcNoInv", "bcNoOpt", "bcSearch", "bcNote", "bcQuickSan", "bcSanSucc", "bcSanFail", "bcSanPreset",
  "setRuleMode", "toggleHouseRule", "setHouseRuleNote", "applyHouseRulePreset", "rollOpposed", "rollNewInvestigator", "toggleSkillGrowth", "runGrowthOne", "runGrowthAll", "runLuckRecovery", "clearAllGrowth",
  "addWeapon", "updWeapon", "delWeapon", "resetDailySan", "madRollInt", "madRollTable", "madApplyPhobia",
  "toggleTargetVis", "clearTargetVis", "exportReplayHtml", "exportReplayMd", "restartDesktopServer",
@@ -9569,8 +7636,11 @@ document.addEventListener("click", function () { app.closeAllDd(); });
  "cloudBindAndSave", "cloudLoad", "cloudUnbind"
 ].forEach(function (k) {
   var raw = app[k];
-  app[k] = function () { if (!canAct()) { obBlock(); return; } return raw.apply(app, arguments); };
+  if (typeof raw === "function") app[k] = function () { if (!canAct()) { obBlock(); return; } return raw.apply(app, arguments); };
 });
+
+
+}
 
 document.addEventListener("DOMContentLoaded", init);
 })();
