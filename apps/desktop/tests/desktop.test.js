@@ -186,7 +186,7 @@ test('map board engine normalizes coordinates, redacts secrets, toggles prop sta
   };
   const norm = mapBoard.normalizeMap(raw);
   assert.equal(norm.fog.ops[0].x, 0);
-  assert.equal(norm.pins[0].x, 1);
+  assert.equal(norm.pins[0].x, 1.45);
   assert.equal(norm.overlays.length, 2);
 
   const redacted = mapBoard.redactMap(raw, {
@@ -609,6 +609,32 @@ test('embedded server enforces tokens, streams SSE, isolates private views/whisp
     assert.equal(pushEv.payload.replacePins, true);
     assert.equal(plSeesPush.json.events.some(e => e.type === 'map_push'), false);
 
+    // Multi-floor batch push & overworld childLocations reverse sync stay KP-only
+    const batchPush = await request(port, '/map-push', {
+      room: '测试团',
+      locId: '__new__',
+      name: '科比特老宅',
+      w: 1600,
+      h: 1000,
+      batchFloors: [
+        { floorId: 'f1', floorName: '1F', name: '1F.png', w: 1600, h: 1000, data: 'data:image/png;base64,AA==', pins: [], secretAreas: [], isActive: true },
+        { floorId: 'f2', floorName: '2F', name: '2F.png', w: 1600, h: 1000, data: 'data:image/png;base64,BB==', pins: [], secretAreas: [] }
+      ],
+      childLocations: [
+        { id: 'cm_loc_1', name: '海崖灯塔', desc: '旧灯塔', revealed: true, x: 0.3, y: 0.4 },
+        { id: 'cm_loc_2', name: '暗礁神殿', desc: '机密', revealed: false, x: 0.8, y: 0.7, secretGroup: '暗礁神殿' }
+      ]
+    });
+    assert.equal(batchPush.json.ok, true);
+    assert.equal(batchPush.json.floors, 2);
+    assert.equal(batchPush.json.childLocations, 2);
+    const kpSeesBatch = await request(port, `/poll?room=${encodeURIComponent('测试团')}&since=${mpPush.json.seq}&token=${created.json.token}&id=kp1&role=kp`);
+    const batchEv = kpSeesBatch.json.events.find(e => e.type === 'map_push');
+    assert.ok(batchEv);
+    assert.equal(batchEv.payload.batchFloors.length, 2);
+    assert.equal(batchEv.payload.childLocations.length, 2);
+    assert.equal(batchEv.payload.childLocations[1].revealed, false);
+
     // Whisper chat & targeted whisper audio events filtered per recipient
     await request(port, '/event', {
       room: '测试团', from: 'kp1', to: 'pl1', token: created.json.token, type: 'chat',
@@ -898,4 +924,54 @@ test('infinite deduction board supports unbounded coordinates, red-string links,
   assert.equal(Buffer.from(wav.subarray(0, 4)).toString('ascii'), 'RIFF');
   assert.equal(Buffer.from(wav.subarray(8, 12)).toString('ascii'), 'WAVE');
   assert.equal(wav.length, 44 + 4 * 2);
+});
+
+test('map tokens spawn in off-map staging tray and share KP/PL move & lock permissions for PC tokens', () => {
+  const p1 = mapBoard.nextOffMapPos([]);
+  assert.ok(p1.x > 1.0, 'new pin spawns outside right edge of map');
+  const p2 = mapBoard.nextOffMapPos([{ x: p1.x, y: p1.y }]);
+  assert.ok(p2.x > 1.0);
+  assert.notEqual(`${p1.x},${p1.y}`, `${p2.x},${p2.y}`);
+
+  // Off-map coordinates & locked state survive normalizeMap & redactMap
+  const m = mapBoard.normalizeMap({
+    imgId: 'm1', w: 1000, h: 800,
+    pins: [
+      { id: 'pc1', kind: 'pc', refId: 'inv1', x: 1.075, y: 0.11, locked: true },
+      { id: 'npc1', kind: 'npc', refId: 'n1', x: 0.5, y: 0.5, locked: false }
+    ]
+  });
+  assert.equal(m.pins[0].x, 1.075);
+  assert.equal(m.pins[0].locked, true);
+
+  const red = mapBoard.redactMap(m, {
+    invMap: { inv1: { name: '沈明远', dead: false } },
+    pubNpcMap: { n1: { name: '神父' } }
+  });
+  assert.equal(red.pins[0].locked, true);
+  assert.equal(red.pins[1].locked, false);
+
+  const unlockedPc = { id: 'pc1', kind: 'pc', locked: false };
+  const lockedPc = { id: 'pc1', kind: 'pc', locked: true };
+  const unlockedNpc = { id: 'npc1', kind: 'npc', locked: false };
+  const lockedNpc = { id: 'npc1', kind: 'npc', locked: true };
+
+  // Unlocked PC: both KP and PL can drag; OB cannot
+  assert.equal(mapBoard.canDragPin(unlockedPc, { isKp: true, canAct: true }), true);
+  assert.equal(mapBoard.canDragPin(unlockedPc, { isKp: false, canAct: true }), true);
+  assert.equal(mapBoard.canDragPin(unlockedPc, { isKp: false, canAct: false }), false);
+
+  // Locked PC: nobody can drag until unlocked, but BOTH KP and PL can lock/unlock
+  assert.equal(mapBoard.canDragPin(lockedPc, { isKp: true, canAct: true }), false);
+  assert.equal(mapBoard.canDragPin(lockedPc, { isKp: false, canAct: true }), false);
+  assert.equal(mapBoard.canToggleLockPin(lockedPc, { isKp: true, canAct: true }), true);
+  assert.equal(mapBoard.canToggleLockPin(lockedPc, { isKp: false, canAct: true }), true);
+  assert.equal(mapBoard.canToggleLockPin(lockedPc, { isKp: false, canAct: false }), false);
+
+  // NPC/prop pins: only KP can drag and lock/unlock
+  assert.equal(mapBoard.canDragPin(unlockedNpc, { isKp: true, canAct: true }), true);
+  assert.equal(mapBoard.canDragPin(unlockedNpc, { isKp: false, canAct: true }), false);
+  assert.equal(mapBoard.canDragPin(lockedNpc, { isKp: true, canAct: true }), false);
+  assert.equal(mapBoard.canToggleLockPin(unlockedNpc, { isKp: true, canAct: true }), true);
+  assert.equal(mapBoard.canToggleLockPin(unlockedNpc, { isKp: false, canAct: true }), false);
 });

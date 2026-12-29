@@ -554,31 +554,69 @@ const server = http.createServer(function (req, res) {
     return send(res, 200, { ok: true, room: name, title: String(v.title || ''), locations: locations });
   }
 
-  /* Local-only bridge for external COC-MAP editor to push a finished base map PNG straight into KP's room */
+  /* Local-only bridge for external COC-MAP editor to push finished base map(s), secret overlays & child locations straight into KP's room */
   if (req.method === 'POST' && u.pathname === '/map-push') {
     if (!isLocalReq(req)) {
       return send(res, 403, { ok: false, error: 'map-push is local only' });
     }
-    return readBody(req, 12e6).then(function (b) {
+    return readBody(req, 36e6).then(function (b) {
       const name = b.room || Object.keys(db.rooms)[0] || 'main';
       const r = ensureRoom(name);
-      if (!b.data || typeof b.data !== 'string' || !/^data:image\//i.test(b.data)) {
+      const sanitizeSecrets = function (list) {
+        return Array.isArray(list)
+          ? list
+              .filter(function (s) { return s && typeof s.data === 'string' && /^data:image\//i.test(s.data); })
+              .slice(0, 24)
+              .map(function (s, idx) {
+                return {
+                  id: String(s.id || ('sec_' + idx)).slice(0, 64),
+                  name: String(s.name || '隐藏区域').slice(0, 60),
+                  x: Number(s.x) || 0,
+                  y: Number(s.y) || 0,
+                  w: Number(s.w) || 0.2,
+                  h: Number(s.h) || 0.2,
+                  data: s.data
+                };
+              })
+          : [];
+      };
+      const rawBatchFloors = Array.isArray(b.batchFloors)
+        ? b.batchFloors
+            .filter(function (fl) { return fl && typeof fl.data === 'string' && /^data:image\//i.test(fl.data); })
+            .slice(0, 16)
+            .map(function (fl, idx) {
+              return {
+                floorId: String(fl.floorId || ('fl_' + idx)).slice(0, 64),
+                floorName: String(fl.floorName || ('楼层 ' + (idx + 1))).slice(0, 60),
+                name: String(fl.name || fl.floorName || '楼层底图.png').slice(0, 100),
+                w: Math.max(1, Math.round(+fl.w || 1600)),
+                h: Math.max(1, Math.round(+fl.h || 1000)),
+                data: fl.data,
+                pins: Array.isArray(fl.pins) ? fl.pins.slice(0, 150) : [],
+                secretAreas: sanitizeSecrets(fl.secretAreas),
+                isActive: !!fl.isActive
+              };
+            })
+        : [];
+      const hasSingleData = typeof b.data === 'string' && /^data:image\//i.test(b.data);
+      if (!hasSingleData && rawBatchFloors.length === 0) {
         return send(res, 400, { ok: false, error: 'missing image data url' });
       }
       const rawPins = Array.isArray(b.pins) ? b.pins.slice(0, 150) : [];
-      const rawSecrets = Array.isArray(b.secretAreas)
-        ? b.secretAreas
-            .filter(function (s) { return s && typeof s.data === 'string' && /^data:image\//i.test(s.data); })
-            .slice(0, 24)
-            .map(function (s, idx) {
+      const rawSecrets = sanitizeSecrets(b.secretAreas);
+      const rawChildLocations = Array.isArray(b.childLocations)
+        ? b.childLocations
+            .filter(function (c) { return c && c.name; })
+            .slice(0, 60)
+            .map(function (c, idx) {
               return {
-                id: String(s.id || ('sec_' + idx)).slice(0, 64),
-                name: String(s.name || '隐藏区域').slice(0, 60),
-                x: Number(s.x) || 0,
-                y: Number(s.y) || 0,
-                w: Number(s.w) || 0.2,
-                h: Number(s.h) || 0.2,
-                data: s.data
+                id: String(c.id || ('cm_loc_' + idx)).slice(0, 64),
+                name: String(c.name || '').trim().slice(0, 60),
+                desc: String(c.desc || '').slice(0, 200),
+                revealed: c.revealed !== false,
+                x: Math.max(0, Math.min(1, Number(c.x) || 0.5)),
+                y: Math.max(0, Math.min(1, Number(c.y) || 0.5)),
+                secretGroup: c.secretGroup ? String(c.secretGroup).slice(0, 60) : ''
               };
             })
         : [];
@@ -592,10 +630,12 @@ const server = http.createServer(function (req, res) {
           locId: b.locId ? String(b.locId) : '',
           w: Math.max(1, Math.round(+b.w || 1600)),
           h: Math.max(1, Math.round(+b.h || 1000)),
-          data: b.data,
+          data: hasSingleData ? b.data : '',
           pins: rawPins,
           replacePins: !!b.replacePins,
-          secretAreas: rawSecrets
+          secretAreas: rawSecrets,
+          childLocations: rawChildLocations,
+          batchFloors: rawBatchFloors
         },
         ts: Date.now()
       };
@@ -605,7 +645,7 @@ const server = http.createServer(function (req, res) {
         if (!eventVisibleTo(ev, client.id, client.role)) return null;
         return { seq: r.seq, event: ev, roster: r.roster };
       });
-      send(res, 200, { ok: true, room: name, seq: r.seq });
+      send(res, 200, { ok: true, room: name, seq: r.seq, floors: rawBatchFloors.length, childLocations: rawChildLocations.length });
     }).catch(function () { send(res, 400, { ok: false, error: 'bad json' }); });
   }
 
