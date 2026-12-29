@@ -485,8 +485,8 @@ function switchTab(name){
   }
 }
 
-/* ---- 未读角标提醒（三端通用：场外聊天 / 跑团对话 / 地点见闻 / 地图） ---- */
-var UNREAD = { chat: 0, talk: 0, explore: 0, map: 0 };
+/* ---- 未读角标提醒（三端通用：场外聊天 / 推理墙 / 跑团对话 / 地点见闻 / 地图） ---- */
+var UNREAD = { chat: 0, board: 0, talk: 0, explore: 0, map: 0 };
 function renderUnreadBadges() {
   function paintBadge(el, count) {
     if (!el) return;
@@ -500,6 +500,7 @@ function renderUnreadBadges() {
     }
   }
   paintBadge($("chatLauncher"), UNREAD.chat);
+  paintBadge($("boardLauncher"), UNREAD.board);
   paintBadge(document.querySelector('.tab[data-view="dice"]'), UNREAD.talk);
   paintBadge(document.querySelector('.tab[data-view="obwatch"]'), UNREAD.talk);
   paintBadge($("mTabTalk"), UNREAD.talk);
@@ -4470,6 +4471,7 @@ function renderAll(){
   adoptMyInv(); syncRosterActive();
   fillInvestigatorSelects(); fillNpcCheckSelect(); fillSkillSelect(); renderDmgQuick(); renderRuleMode();
   renderChars(); renderSanPanel(); renderScenario(); renderLogView(); renderLf(); renderPool(); renderSlots(); renderBk(); renderLs(); updateActiveChip(); renderCampaignUI(); renderExplore(); renderNlComposer(); renderWhisperTargets(); renderBurnUi(); renderCombat(); renderBroadcast(); renderClock(); renderAudioUi(); renderMapView(); renderObWatch();
+  if (window.__COC_RT && window.__COC_RT.board) window.__COC_RT.board.renderBoard();
   if (window.__COC_RT && window.__COC_RT.avatar) { window.__COC_RT.avatar.loadKpDefaultAvatar(); window.__COC_RT.avatar.renderKpAvatarBtn(); }
   modSync();   /* 换了团本就把右侧“团本原文”跟着换成这个团本记着的那份文件 */
 }
@@ -4494,6 +4496,7 @@ function init(){
   bindChat();
   bindAudio();
   bindMapBoard();
+  if (window.__COC_RT && window.__COC_RT.board) window.__COC_RT.board.bindBoard();
   window.addEventListener("resize", syncSticky);
   bindMod();   /* 团本原文：恢复上次的形态与位置（悬浮窗），并挂上拖动/改大小的收尾监听 */
   bindNote();  /* 玩家端笔记：读本机那一本，恢复上次的形态与位置 */
@@ -5653,6 +5656,7 @@ function redactView() {
   return {
     title: sc.title || CUR.name, scenes: sc.scenes || [],
     kpAvatar: state.kpAvatar || "",
+    board: (window.COC_BOARD && state.board) ? window.COC_BOARD.normalizeBoard(state.board) : { cards: [], links: [] },
     locations: outLocs, clues: clues, npcs: npcs,
     activeMapLocId: (sc.activeMapLocId && _revLoc[sc.activeMapLocId]) ? sc.activeMapLocId : null,
     privateViews: privateViews,
@@ -5793,7 +5797,8 @@ function viewSig(v) {
     ent(v.locations, function (l) { return l.id + ":" + (l.revealed ? 1 : 0) + ":" + (l.parent || "") + ":" + (l.name || "") + ":" + (l.desc || "").length + ":" + ((l.imgs || []).length) + ":" + refSig(l) + ":" + ms(l.map); }),
     ent(v.clues, function (c) { return c.id + ":" + (c.revealed ? 1 : 0) + ":" + (c.title || "") + ":" + (c.text || "").length + ":" + ((c.imgs || []).length) + ":" + refSig(c); }),
     ent(v.npcs, function (n) { return n.id + ":" + (n.name || "") + ":" + (n.role || "") + ":" + (n.avatar || "") + ":" + (n.hpub ? 1 : 0) + ":" + (n.hrole || "") + ":" + (n.appear || []).map(function (a) { return a.loc; }).join(",") + ":" + ((n.imgs || []).length) + ":" + refSig(n); }),
-    cbSig(v.combat), bcSig(v.bcast), ckSig(v.clock)
+    cbSig(v.combat), bcSig(v.bcast), ckSig(v.clock),
+    window.COC_BOARD ? window.COC_BOARD.boardSig(v.board) : "-"
   ].join("/");
 }
 /* 团内时钟：关着就没这一列，开着就把分钟数算进签名——KP 推一次时间，玩家那边就要重画一次 */
@@ -5853,6 +5858,7 @@ function applySnap(v) {
   var prevLocCount = (state.scenario.locations || []).length;
   if (v.title != null) state.scenario.title = v.title;
   if (typeof v.kpAvatar === "string") state.kpAvatar = v.kpAvatar;
+  if (v.board && window.COC_BOARD) state.board = window.COC_BOARD.normalizeBoard(v.board);
   if (v.scenes) state.scenario.scenes = v.scenes;
   if (v.locations) state.scenario.locations = v.locations;
   if (v.clues) state.scenario.clues = v.clues;
@@ -5951,7 +5957,8 @@ function kpSig() {
   var mp = (v.locations || []).map(function (l) { return window.COC_MAP ? window.COC_MAP.mapSig(l.map) : "-"; }).join(";");
   var pvSig = v.privateViews ? JSON.stringify(v.privateViews).length : 0;
   var ownSig = roster().map(function (i) { return i.id + ":" + (i.owner || "") + ":" + (i.avatar || ""); }).join(",");
-  return v.locations.length + "/" + v.clues.length + "/" + v.npcs.length + "/" + c + "/" + (v.kpAvatar || "") + "/" + roster().length + "/" + ownSig + "/" + (state.log[0] ? state.log[0].id : "0") + "/" + (v.log ? v.log.length : 0) + "/" + (state.running ? 1 : 0) + "/" + ruleMode() + "/" + hrSig(state.houseRules) + "/" + (v.activeMapLocId || "") + "/" + mp + "/" + pvSig + "/" + imgSig(v) + "/" + rf.join(";") + "/" + cbSig(v.combat) + "/" + bcSig(state.bcast) + "/" + ckSig(v.clock);
+  var bdSig = window.COC_BOARD ? window.COC_BOARD.boardSig(v.board) : "-";
+  return v.locations.length + "/" + v.clues.length + "/" + v.npcs.length + "/" + c + "/" + (v.kpAvatar || "") + "/" + roster().length + "/" + ownSig + "/" + (state.log[0] ? state.log[0].id : "0") + "/" + (v.log ? v.log.length : 0) + "/" + (state.running ? 1 : 0) + "/" + ruleMode() + "/" + hrSig(state.houseRules) + "/" + (v.activeMapLocId || "") + "/" + mp + "/" + pvSig + "/" + imgSig(v) + "/" + rf.join(";") + "/" + cbSig(v.combat) + "/" + bcSig(state.bcast) + "/" + ckSig(v.clock) + "/" + bdSig;
 }
 function plSig() { ensureTags(); var h = 0; var on = onstageInvs(); on.forEach(function (i) { var s = (i.name||"") + "|" + (i.avatar||"") + "|" + (i.items||"") + "|" + (i.concept||"") + "|" + (i.occupation||"") + "|" + (i.hp && i.hp.cur) + "|" + (i.san && i.san.cur) + "|" + (i.luck && i.luck.cur) + "|" + (i.mp && i.mp.cur) + "|" + JSON.stringify(i.attributes||{}) + "|" + JSON.stringify(i.skills||{}); for (var k = 0; k < s.length; k++) { h = (h * 31 + s.charCodeAt(k)) >>> 0; } }); return on.length + "/" + myLogs().length + "/" + (state.log[0] ? state.log[0].id : "0") + "/" + h; }
 
@@ -6478,6 +6485,8 @@ function handleEvent(e) {
     if (bcPlEvent(e.from, e.payload || {})) NET.dirty = true;
   } else if (e.type === "audio") {
     handleAudioEvent(e.payload || {});
+  } else if (e.type === "board") {
+    if (window.__COC_RT && window.__COC_RT.board) window.__COC_RT.board.handleBoardEvent(e.payload || {});
   }
 }
 
@@ -7688,12 +7697,131 @@ function handleAudioEvent(p) {
   if (!window.COC_AUDIO || !p) return;
   if (p.act === "stop") { window.COC_AUDIO.stopBgm(); return; }
   if (p.act === "loop" && p.id) { window.COC_AUDIO.setCurrentLoop(p.id, !!p.loop); return; }
+  if (p.act === "ambience" && p.levels) { window.COC_AUDIO.setAmbienceLevels(p.levels); return; }
   if (p.act === "builtin" && p.id) { window.COC_AUDIO.playBuiltin(p.id); return; }
   if (p.act === "track" && p.id && NET.base) {
     var url = netApi("/audio/" + encodeURIComponent(p.id) + "?token=" + encodeURIComponent(NET.token || "") + "&id=" + encodeURIComponent(NET.id || "") + "&role=" + encodeURIComponent(NET.role || ""));
     window.COC_AUDIO.playUrl(p.id, p.name || "BGM", url, p.loop === true);
   }
 }
+var AMB_SYNC_TIMER = null;
+app.audioAmbSlider = function (id, val, inpEl) {
+  if (!isKpSide() || !window.COC_AUDIO) return;
+  var pct = Math.max(0, Math.min(100, Math.round(+val || 0)));
+  window.COC_AUDIO.setAmbienceLevel(id, pct / 100, true);
+  if (inpEl && inpEl.nextElementSibling) inpEl.nextElementSibling.textContent = pct + "%";
+  var au = window.COC_AUDIO, ambCnt = au.ambienceActiveCount || 0;
+  var st = $("audioState"), ln = $("audioLauncher");
+  if (st && !au.currentBgm.playing) st.textContent = ambCnt ? ("🌧 音景混音 · " + ambCnt + " 轨") : "待机";
+  if (ln) {
+    ln.classList.toggle("playing", !!(au.currentBgm.playing || ambCnt));
+    ln.textContent = (au.currentBgm.playing || ambCnt) ? "🎵 播放中" : (isKpSide() && AUDIO_AUTO.enabled ? "🎵 音效·自动" : "🎵 音效");
+  }
+  if (AMB_SYNC_TIMER) clearTimeout(AMB_SYNC_TIMER);
+  AMB_SYNC_TIMER = setTimeout(function () {
+    AMB_SYNC_TIMER = null;
+    sendAudioEvent({ act: "ambience", levels: window.COC_AUDIO.ambienceLevels });
+  }, 160);
+};
+app.audioAmbPreset = function (presetId) {
+  if (!isKpSide() || !window.COC_AUDIO) return;
+  var pr = (window.COC_AUDIO.AMBIENCE_PRESETS || []).filter(function (x) { return x.id === presetId; })[0];
+  if (!pr) return;
+  window.COC_AUDIO.setAmbienceLevels(pr.levels);
+  sendAudioEvent({ act: "ambience", levels: window.COC_AUDIO.ambienceLevels });
+  flashChip("🌧 已切换氛围音景：" + pr.label + "（全房同步）");
+};
+
+var VOICE_REC = { filter: "phonograph", recording: false, rec: null, chunks: [], stream: null, timer: null, sec: 0, busy: false, last: null };
+app.audioVoiceFilterChange = function (fid) {
+  VOICE_REC.filter = fid || "phonograph";
+  renderAudioUi();
+};
+app.audioVoiceRecToggle = function () {
+  if (!isKpSide() || !window.COC_AUDIO || VOICE_REC.busy) return;
+  if (VOICE_REC.recording) {
+    try { if (VOICE_REC.rec && VOICE_REC.rec.state !== "inactive") VOICE_REC.rec.stop(); } catch (e) {}
+    return;
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined") {
+    flashChip("当前环境不支持麦克风录音", true);
+    return;
+  }
+  navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+    VOICE_REC.stream = stream;
+    VOICE_REC.chunks = [];
+    VOICE_REC.sec = 0;
+    VOICE_REC.recording = true;
+    var mr = new MediaRecorder(stream);
+    VOICE_REC.rec = mr;
+    mr.ondataavailable = function (ev) { if (ev.data && ev.data.size > 0) VOICE_REC.chunks.push(ev.data); };
+    mr.onstop = function () {
+      VOICE_REC.recording = false;
+      if (VOICE_REC.timer) { clearInterval(VOICE_REC.timer); VOICE_REC.timer = null; }
+      if (VOICE_REC.stream) { VOICE_REC.stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} }); VOICE_REC.stream = null; }
+      var blob = new Blob(VOICE_REC.chunks, { type: mr.mimeType || "audio/webm" });
+      VOICE_REC.chunks = [];
+      if (!blob.size) { renderAudioUi(); return; }
+      VOICE_REC.busy = true;
+      renderAudioUi();
+      window.COC_AUDIO.processVoiceFilter(blob, VOICE_REC.filter).then(function (res) {
+        var flt = (window.COC_AUDIO.VOICE_FILTERS || []).filter(function (x) { return x.id === VOICE_REC.filter; })[0];
+        VOICE_REC.last = {
+          id: "vf_" + uid(),
+          name: (flt ? flt.label : "复古滤镜") + "（" + res.durationSec + "s）",
+          mime: res.mime,
+          data: res.base64,
+          durationSec: res.durationSec
+        };
+        VOICE_REC.busy = false;
+        renderAudioUi();
+        flashChip("📻 滤镜处理完成（" + res.durationSec + " 秒），可先本机试听或一键全房广播");
+      }).catch(function (err) {
+        VOICE_REC.busy = false;
+        renderAudioUi();
+        flashChip("滤镜处理失败：" + (err && err.message ? err.message : err), true);
+      });
+    };
+    mr.start(120);
+    VOICE_REC.timer = setInterval(function () {
+      VOICE_REC.sec += 1;
+      renderAudioUi();
+      if (VOICE_REC.sec >= 15) {
+        try { if (mr.state !== "inactive") mr.stop(); } catch (e) {}
+      }
+    }, 1000);
+    renderAudioUi();
+  }).catch(function () {
+    flashChip("未能获取麦克风权限，请在系统设置允许应用使用麦克风", true);
+  });
+};
+app.audioVoicePreview = function () {
+  if (!isKpSide() || !VOICE_REC.last) return;
+  try {
+    var a = new Audio("data:" + VOICE_REC.last.mime + ";base64," + VOICE_REC.last.data);
+    a.volume = window.COC_AUDIO && window.COC_AUDIO.muted ? 0 : 0.9;
+    a.play().catch(function () {});
+  } catch (e) {}
+};
+app.audioVoiceBroadcast = function () {
+  if (!isKpSide() || !VOICE_REC.last || !window.COC_AUDIO) return;
+  var clip = VOICE_REC.last;
+  if (!NET.online || NET.role !== "kp") {
+    app.audioVoicePreview();
+    flashChip("当前未联机，已仅在本机试听");
+    return;
+  }
+  netPost("/audio", { room: NET.room, from: NET.id, id: clip.id, name: clip.name, mime: clip.mime, data: clip.data }).then(function (r) {
+    if (r && r.ok) {
+      var streamUrl = netApi("/audio/" + encodeURIComponent(clip.id) + "?token=" + encodeURIComponent(NET.token || "") + "&id=" + encodeURIComponent(NET.id || "") + "&role=kp");
+      window.COC_AUDIO.playUrl(clip.id, clip.name, streamUrl, false);
+      sendAudioEvent({ act: "track", id: clip.id, name: clip.name, loop: false });
+      flashChip("📢 正在向全房广播：" + clip.name);
+    } else {
+      flashChip("上传录音失败", true);
+    }
+  }).catch(function () { flashChip("广播录音失败", true); });
+};
 app.audioPlaySfx = function (id) {
   if (!window.COC_AUDIO) return;
   window.COC_AUDIO.playBuiltin(id);
@@ -7762,21 +7890,60 @@ app.audioPlayTrack = function (id) {
 function renderAudioUi() {
   var au = window.COC_AUDIO; if (!au) return;
   var st = $("audioState"), btn = $("audioMuteBtn"), ln = $("audioLauncher"), body = $("audioBody");
-  var bgmTag = au.currentBgm.playing ? ("▶ " + au.currentBgm.name + (au.currentBgm.loop ? " · 循环" : " · 单次")) : "待机";
+  var ambCnt = au.ambienceActiveCount || 0;
+  var bgmTag = au.currentBgm.playing
+    ? ("▶ " + au.currentBgm.name + (au.currentBgm.loop ? " · 循环" : " · 单次"))
+    : (ambCnt ? ("🌧 音景混音 · " + ambCnt + " 轨") : "待机");
   if (st) st.textContent = bgmTag;
   if (btn) btn.textContent = au.muted ? "🔇 已静音" : "🔊 声音开启";
   if (ln) {
-    ln.classList.toggle("playing", !!au.currentBgm.playing);
-    ln.textContent = au.currentBgm.playing ? "🎵 播放中" : (isKpSide() && AUDIO_AUTO.enabled ? "🎵 音效·自动" : "🎵 音效");
+    ln.classList.toggle("playing", !!(au.currentBgm.playing || ambCnt));
+    ln.textContent = (au.currentBgm.playing || ambCnt) ? "🎵 播放中" : (isKpSide() && AUDIO_AUTO.enabled ? "🎵 音效·自动" : "🎵 音效");
   }
   if (!body) return;
   if (!isKpSide()) {
     body.innerHTML =
-      '<div class="dim" style="line-height:1.7">当前状态：<b>' + (au.currentBgm.playing ? ("正在播放《" + esc(au.currentBgm.name) + "》" + (au.currentBgm.loop ? "（循环）" : "（单次）")) : "暂无背景音") + '</b><br>' +
-      'KP 播放氛围音效、开启行为自动音效或播放 BGM 时，你这边会自动同步；你可以随时在上方独立调节本机音量或静音，不影响其他人。</div>' +
-      (au.currentBgm.playing ? '<div style="margin-top:10px"><button class="sm ghost" onclick="window.COC_AUDIO.stopBgm()">仅在本机停止当前 BGM</button></div>' : '');
+      '<div class="dim" style="line-height:1.7">当前状态：<b>' + (au.currentBgm.playing ? ("正在播放《" + esc(au.currentBgm.name) + "》" + (au.currentBgm.loop ? "（循环）" : "（单次）")) : (ambCnt ? ("正在同步播放 " + ambCnt + " 轨克苏鲁氛围音景") : "暂无背景音")) + '</b><br>' +
+      'KP 播放氛围音景、留声机/无线电广播、行为自动音效或本地 BGM 时，你这边会自动同步；你可以随时在上方独立调节本机音量或静音，不影响其他人。</div>' +
+      ((au.currentBgm.playing || ambCnt) ? '<div style="margin-top:10px"><button class="sm ghost" onclick="window.COC_AUDIO.stopBgm()">仅在本机停止当前 BGM / 音景</button></div>' : '');
     return;
   }
+  var ambLevels = au.ambienceLevels || {};
+  var ambPresetsHtml = (au.AMBIENCE_PRESETS || []).map(function (pr) {
+    return '<button type="button" class="sm ghost" onclick="app.audioAmbPreset(\'' + pr.id + '\')">' + esc(pr.label) + '</button>';
+  }).join("");
+  var ambSlidersHtml = (au.AMBIENCE_TRACKS || []).map(function (t) {
+    var pct = Math.round((ambLevels[t.id] || 0) * 100);
+    return '<div class="amb-row">' +
+      '<span class="amb-lbl">' + esc(t.label) + '</span>' +
+      '<input type="range" min="0" max="100" value="' + pct + '" oninput="app.audioAmbSlider(\'' + t.id + '\', this.value, this)" onchange="renderAudioUi()">' +
+      '<span class="amb-val">' + pct + '%</span>' +
+    '</div>';
+  }).join("");
+  var ambHtml =
+    '<div class="amb-box' + (ambCnt ? ' active' : '') + '">' +
+      '<div class="toolbar" style="margin:0"><b style="font-size:12.5px;color:var(--gold2)">🌧 多轨克苏鲁氛围音景台</b><div class="spacer"></div>' +
+      '<span class="dim" style="font-size:11px">' + (ambCnt ? ('已叠混 ' + ambCnt + ' 轨 · 全房同步') : '零文件实时合成') + '</span></div>' +
+      '<div class="amb-presets">' + ambPresetsHtml + '</div>' +
+      '<div class="amb-grid">' + ambSlidersHtml + '</div>' +
+    '</div>';
+
+  var vfOpts = (au.VOICE_FILTERS || []).map(function (f) {
+    return '<option value="' + f.id + '"' + (VOICE_REC.filter === f.id ? ' selected' : '') + '>' + esc(f.label + ' — ' + f.desc) + '</option>';
+  }).join("");
+  var vfHtml =
+    '<div class="vf-box">' +
+      '<div class="toolbar" style="margin:0 0 6px"><b style="font-size:12.5px;color:var(--gold2)">📻 留声机 / 无线电变声播报</b><div class="spacer"></div><span class="dim" style="font-size:11px">最长 15 秒</span></div>' +
+      '<select style="width:100%;margin-bottom:6px;min-height:28px;font-size:12px" onchange="app.audioVoiceFilterChange(this.value)">' + vfOpts + '</select>' +
+      '<div class="row" style="gap:6px;align-items:center">' +
+        '<button type="button" class="sm vf-rec-btn' + (VOICE_REC.recording ? ' rec' : '') + '"' + (VOICE_REC.busy ? ' disabled' : '') + ' onclick="app.audioVoiceRecToggle()">' +
+          (VOICE_REC.busy ? '⏳ 处理滤镜中…' : (VOICE_REC.recording ? ('⏹ 停止录音 (' + VOICE_REC.sec + 's/15s)') : '🎙 录制 NPC 遗言/广播')) +
+        '</button>' +
+        (VOICE_REC.last ? '<button type="button" class="sm ghost" onclick="app.audioVoicePreview()">▶ 试听</button>' : '') +
+        (VOICE_REC.last ? '<button type="button" class="sm" onclick="app.audioVoiceBroadcast()">📢 全房广播</button>' : '') +
+      '</div>' +
+      (VOICE_REC.last ? '<div class="dim" style="font-size:11px;margin-top:5px">已备好：' + esc(VOICE_REC.last.name) + '（点「全房广播」让所有玩家实时听到）</div>' : '') +
+    '</div>';
   var rules = au.AUTO_SFX_RULES || [];
   var enabledCnt = rules.filter(function (r) { return AUDIO_AUTO.rules && AUDIO_AUTO.rules[r.key]; }).length;
   var autoRows = AUDIO_AUTO.enabled ? ('<div class="auto-sfx-list">' + rules.map(function (r) {
@@ -7811,6 +7978,8 @@ function renderAudioUi() {
     '</div>';
   }).join("") : '<div class="dim">还没有导入本地音频。点下方按钮选 MP3 / WAV / OGG，每首可单独设置是否循环，联机时自动同步给 PL / OB。</div>';
   body.innerHTML =
+    ambHtml +
+    vfHtml +
     autoHtml +
     '<div class="toolbar" style="margin-bottom:8px"><span class="dim">内置合成音效（手动点播 · 全房同步）</span><div class="spacer"></div>' +
     '<button class="sm danger ghost" onclick="app.audioStop()">■ 停止全部循环</button></div>' +
@@ -7965,6 +8134,8 @@ var __COC_RT = {
   ensureCur: ensureCur, adoptMyInv: adoptMyInv, campKey: campKey, findCampBySlug: findCampBySlug, defaultState: defaultState, uniqueSlug: uniqueSlug,
   ensureNet: ensureNet, writeCampaignIndex: writeCampaignIndex, setCur: setCur, ensureCampaignState: ensureCampaignState,
   bumpUnread: bumpUnread, clearUnread: clearUnread, triggerAutoSfx: triggerAutoSfx,
+  bindPanel: bindPanel, pnlApply: pnlApply, pnlFloatSkin: pnlFloatSkin, pnlSeedFromRect: pnlSeedFromRect,
+  pnlUiSave: pnlUiSave, pnlGrab: pnlGrab, pnlOpen: pnlOpen, syncCorner: syncCorner,
   download: download, stamp: stamp, vtLabel: vtLabel, isSpeech: isSpeech, modWhen: modWhen
 };
 Object.defineProperties(__COC_RT, {
@@ -8016,6 +8187,8 @@ function applyObGuard() {
  "addWeapon", "updWeapon", "delWeapon", "resetDailySan", "madRollInt", "madRollTable", "madApplyPhobia",
  "toggleTargetVis", "clearTargetVis", "exportReplayHtml", "exportReplayMd", "restartDesktopServer", "startPublicTunnel", "stopPublicTunnel",
  "audioPlaySfx", "audioStop", "audioAddFiles", "audioPlayTrack", "audioToggleAuto", "audioToggleAutoRule", "audioAutoAll", "audioToggleTrackLoop", "audioRemoveTrack",
+ "audioAmbSlider", "audioAmbPreset", "audioVoiceRecToggle", "audioVoiceBroadcast",
+ "boardAddNote", "boardSyncPublic", "boardClear", "boardToggleLinkMode",
  "clearAvatarCurrent",
  "mapCreateFirstLoc", "mapOpenStudio", "mapUploadBase", "mapUseExistingImg", "mapRemoveBase", "mapProjectCurrent",
  "mapToggleFog", "mapSetTool", "mapSetBrush", "mapFogUndo", "mapFogReset", "mapFogRevealAll",

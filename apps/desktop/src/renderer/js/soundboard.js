@@ -38,6 +38,51 @@
     { key: "bell", sfx: "bell", label: "🔔 公开线索·地点·NPC / 聚光灯", desc: "公开条目、触发公开公式或发送地图聚光灯指点" }
   ];
 
+  /* ---- 6-Track Procedural Cthulhu Ambience Soundscape Mixer ---- */
+  var AMBIENCE_TRACKS = [
+    { id: "rain",    label: "🌧 深夜暴雨" },
+    { id: "fire",    label: "🔥 壁炉火苗" },
+    { id: "clock",   label: "🕰 老钟滴答" },
+    { id: "thunder", label: "⛈ 远处闷雷" },
+    { id: "drip",    label: "💧 地下室滴水" },
+    { id: "drone",   label: "🌫 诡异低频" }
+  ];
+
+  var AMBIENCE_PRESETS = [
+    { id: "manor",    label: "🏔 暴雪山庄",   levels: { rain: 0.55, fire: 0.72, clock: 0.35, thunder: 0, drip: 0, drone: 0 } },
+    { id: "church",   label: "⛪ 雨夜旧教堂", levels: { rain: 0.75, fire: 0, clock: 0, thunder: 0.55, drip: 0, drone: 0.32 } },
+    { id: "basement", label: "🕳 地下室",     levels: { rain: 0, fire: 0, clock: 0, thunder: 0, drip: 0.72, drone: 0.56 } },
+    { id: "altar",    label: "🔮 邪教祭坛",   levels: { rain: 0, fire: 0.45, clock: 0, thunder: 0.42, drip: 0, drone: 0.82 } },
+    { id: "off",      label: "🔇 全部静音",   levels: { rain: 0, fire: 0, clock: 0, thunder: 0, drip: 0, drone: 0 } }
+  ];
+
+  var VOICE_FILTERS = [
+    { id: "phonograph", label: "📻 老式留声机", desc: "黑胶炒豆底噪 + 复古中频窄带" },
+    { id: "radio",      label: "📡 故障无线电", desc: "强烈对讲机失真 + 电流沙沙杂音" },
+    { id: "abyss",      label: "👁 深渊回声",   desc: "阴冷暗哑低通 + 多重幽邃回响" }
+  ];
+
+  var ambienceLevels = { rain: 0, fire: 0, clock: 0, thunder: 0, drip: 0, drone: 0 };
+  var ambienceNodes = {}; // id -> { gain, stop() }
+
+  function normalizeAmbienceLevels(raw) {
+    var src = (raw && typeof raw === "object") ? raw : {};
+    var out = {};
+    AMBIENCE_TRACKS.forEach(function (t) {
+      var v = Number(src[t.id]);
+      if (!isFinite(v) || v < 0) v = 0;
+      if (v > 1) v = 1;
+      out[t.id] = Math.round(v * 100) / 100;
+    });
+    return out;
+  }
+
+  function ambienceActiveCount() {
+    var n = 0;
+    AMBIENCE_TRACKS.forEach(function (t) { if ((ambienceLevels[t.id] || 0) > 0.01) n += 1; });
+    return n;
+  }
+
   function normalizeAutoSfx(raw) {
     var src = raw && typeof raw === "object" ? raw : {};
     var srcRules = src.rules && typeof src.rules === "object" ? src.rules : {};
@@ -227,8 +272,312 @@
     }
   }
 
+  function stopAmbienceChannel(id) {
+    var ch = ambienceNodes[id];
+    if (!ch) return;
+    delete ambienceNodes[id];
+    try { ch.stop(); } catch (e) {}
+  }
+
+  function startAmbienceChannel(id, level) {
+    var ac = ensureCtx();
+    if (!ac) return;
+    var targetGain = muted ? 0 : (level * bgmVol * 0.55);
+    if (ambienceNodes[id]) {
+      try {
+        var now0 = ac.currentTime;
+        ambienceNodes[id].gain.gain.cancelScheduledValues(now0);
+        ambienceNodes[id].gain.gain.setTargetAtTime(targetGain, now0, 0.14);
+      } catch (e) {}
+      return;
+    }
+    var now = ac.currentTime;
+    var gain = ac.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(Math.max(0.0001, targetGain), now + 0.5);
+    gain.connect(ac.destination);
+
+    var stopFns = [];
+    if (id === "rain") {
+      var nsrc = ac.createBufferSource();
+      nsrc.buffer = makeNoiseBuffer(ac, 3);
+      nsrc.loop = true;
+      var bp = ac.createBiquadFilter();
+      bp.type = "bandpass"; bp.frequency.value = 1150; bp.Q.value = 0.55;
+      nsrc.connect(bp); bp.connect(gain); nsrc.start(now);
+      stopFns.push(function () { try { nsrc.stop(); } catch (e) {} });
+    } else if (id === "fire") {
+      var rsrc = ac.createBufferSource();
+      rsrc.buffer = makeNoiseBuffer(ac, 3);
+      rsrc.loop = true;
+      var lp = ac.createBiquadFilter();
+      lp.type = "lowpass"; lp.frequency.value = 190;
+      var rg = ac.createGain(); rg.gain.value = 0.7;
+      rsrc.connect(lp); lp.connect(rg); rg.connect(gain); rsrc.start(now);
+      stopFns.push(function () { try { rsrc.stop(); } catch (e) {} });
+      var fireTimer = setInterval(function () {
+        if (!ctx || muted || !ambienceNodes.fire) return;
+        if (Math.random() > 0.55) return;
+        var t = ctx.currentTime;
+        var o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = "triangle";
+        o.frequency.setValueAtTime(900 + Math.random() * 1800, t);
+        o.frequency.exponentialRampToValueAtTime(180, t + 0.03);
+        g.gain.setValueAtTime(0.28 + Math.random() * 0.2, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.035);
+        o.connect(g); g.connect(gain); o.start(t); o.stop(t + 0.04);
+      }, 170);
+      stopFns.push(function () { clearInterval(fireTimer); });
+    } else if (id === "clock") {
+      var tickPhase = 0;
+      var clkTimer = setInterval(function () {
+        if (!ctx || muted || !ambienceNodes.clock) return;
+        var t = ctx.currentTime;
+        var o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = "triangle";
+        var f = (tickPhase++ % 2 === 0) ? 1050 : 820;
+        o.frequency.setValueAtTime(f, t);
+        o.frequency.exponentialRampToValueAtTime(f * 0.35, t + 0.035);
+        g.gain.setValueAtTime(0.45, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.04);
+        o.connect(g); g.connect(gain); o.start(t); o.stop(t + 0.045);
+      }, 1000);
+      stopFns.push(function () { clearInterval(clkTimer); });
+    } else if (id === "thunder") {
+      var rumble = ac.createBufferSource();
+      rumble.buffer = makeNoiseBuffer(ac, 4);
+      rumble.loop = true;
+      var rlp = ac.createBiquadFilter(); rlp.type = "lowpass"; rlp.frequency.value = 95;
+      var rgg = ac.createGain(); rgg.gain.value = 0.45;
+      rumble.connect(rlp); rlp.connect(rgg); rgg.connect(gain); rumble.start(now);
+      stopFns.push(function () { try { rumble.stop(); } catch (e) {} });
+      var thTimer = setInterval(function () {
+        if (!ctx || muted || !ambienceNodes.thunder) return;
+        if (Math.random() > 0.35) return;
+        var t = ctx.currentTime;
+        var s = ctx.createBufferSource(); s.buffer = makeNoiseBuffer(ctx, 2.4);
+        var flt = ctx.createBiquadFilter(); flt.type = "lowpass";
+        flt.frequency.setValueAtTime(340, t); flt.frequency.exponentialRampToValueAtTime(65, t + 2.2);
+        var g = ctx.createGain();
+        g.gain.setValueAtTime(0.001, t); g.gain.linearRampToValueAtTime(0.75, t + 0.14);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 2.35);
+        s.connect(flt); flt.connect(g); g.connect(gain); s.start(t); s.stop(t + 2.4);
+      }, 3800);
+      stopFns.push(function () { clearInterval(thTimer); });
+    } else if (id === "drip") {
+      var drTimer = setInterval(function () {
+        if (!ctx || muted || !ambienceNodes.drip) return;
+        if (Math.random() > 0.6) return;
+        var t = ctx.currentTime;
+        [0, 0.22].forEach(function (off, idx) {
+          var o = ctx.createOscillator(), g = ctx.createGain();
+          o.type = "sine";
+          var base = 760 + Math.random() * 520;
+          o.frequency.setValueAtTime(base, t + off);
+          o.frequency.exponentialRampToValueAtTime(base * 1.48, t + off + 0.08);
+          g.gain.setValueAtTime(idx === 0 ? 0.36 : 0.12, t + off);
+          g.gain.exponentialRampToValueAtTime(0.001, t + off + 0.14);
+          o.connect(g); g.connect(gain); o.start(t + off); o.stop(t + off + 0.15);
+        });
+      }, 1350);
+      stopFns.push(function () { clearInterval(drTimer); });
+    } else if (id === "drone") {
+      [55, 55.8, 82.41].forEach(function (f) {
+        var o = ac.createOscillator();
+        o.type = "sine"; o.frequency.value = f;
+        o.connect(gain); o.start(now);
+        stopFns.push(function () { try { o.stop(); } catch (e) {} });
+      });
+    }
+
+    ambienceNodes[id] = {
+      gain: gain,
+      stop: function () {
+        try {
+          if (ctx) {
+            var t = ctx.currentTime;
+            gain.gain.cancelScheduledValues(t);
+            gain.gain.linearRampToValueAtTime(0.0001, t + 0.35);
+          }
+        } catch (e) {}
+        setTimeout(function () {
+          stopFns.forEach(function (fn) { try { fn(); } catch (e) {} });
+          try { gain.disconnect(); } catch (e) {}
+        }, 380);
+      }
+    };
+  }
+
+  function applyAmbienceVolumes() {
+    AMBIENCE_TRACKS.forEach(function (t) {
+      var lvl = ambienceLevels[t.id] || 0;
+      if (lvl <= 0.01) stopAmbienceChannel(t.id);
+      else startAmbienceChannel(t.id, lvl);
+    });
+  }
+
+  function setAmbienceLevel(id, level, silent) {
+    var v = Math.max(0, Math.min(1, Number(level) || 0));
+    ambienceLevels[id] = Math.round(v * 100) / 100;
+    if (ambienceLevels[id] <= 0.01) stopAmbienceChannel(id);
+    else startAmbienceChannel(id, ambienceLevels[id]);
+    if (!silent) notify();
+  }
+
+  function setAmbienceLevels(map) {
+    ambienceLevels = normalizeAmbienceLevels(map);
+    applyAmbienceVolumes();
+    notify();
+  }
+
+  function stopAmbience() {
+    AMBIENCE_TRACKS.forEach(function (t) {
+      ambienceLevels[t.id] = 0;
+      stopAmbienceChannel(t.id);
+    });
+    notify();
+  }
+
+  /* ---- Vintage Phonograph / Broken Radio Voice Filter & WAV Encoder ---- */
+  function encodeWavBytes(samples, sampleRate) {
+    var numSamples = samples.length;
+    var buffer = new ArrayBuffer(44 + numSamples * 2);
+    var view = new DataView(buffer);
+    function writeStr(off, s) { for (var i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); }
+    writeStr(0, "RIFF");
+    view.setUint32(4, 36 + numSamples * 2, true);
+    writeStr(8, "WAVE");
+    writeStr(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, "data");
+    view.setUint32(40, numSamples * 2, true);
+    var offset = 44;
+    for (var i = 0; i < numSamples; i++) {
+      var s = Math.max(-1, Math.min(1, samples[i]));
+      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+      offset += 2;
+    }
+    return new Uint8Array(buffer);
+  }
+
+  function bytesToBase64(bytes) {
+    if (typeof Buffer !== "undefined") return Buffer.from(bytes).toString("base64");
+    var bin = "";
+    var chunk = 0x8000;
+    for (var i = 0; i < bytes.length; i += chunk) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(bin);
+  }
+
+  function makeDistortionCurve(amount) {
+    var k = amount || 40, n = 44100, curve = new Float32Array(n);
+    for (var i = 0; i < n; i++) {
+      var x = (i * 2) / n - 1;
+      curve[i] = ((3 + k) * x * 20 * (Math.PI / 180)) / (Math.PI + k * Math.abs(x));
+    }
+    return curve;
+  }
+
+  function processVoiceFilter(blob, filterId) {
+    var OAC = root.OfflineAudioContext || root.webkitOfflineAudioContext;
+    var ac = ensureCtx();
+    if (!OAC || !ac || !blob) return Promise.reject(new Error("当前浏览器不支持离线音频滤镜"));
+    return blob.arrayBuffer().then(function (arr) {
+      return ac.decodeAudioData(arr);
+    }).then(function (decoded) {
+      var targetRate = 22050;
+      var extraTail = filterId === "abyss" ? 0.85 : 0.2;
+      var totalSamples = Math.max(1, Math.ceil((decoded.duration + extraTail) * targetRate));
+      var off = new OAC(1, totalSamples, targetRate);
+
+      var src = off.createBufferSource();
+      src.buffer = decoded;
+      if (filterId === "abyss") src.playbackRate.value = 0.88;
+
+      var hp = off.createBiquadFilter();
+      var lp = off.createBiquadFilter();
+      var shaper = off.createWaveShaper();
+      var voiceGain = off.createGain();
+
+      if (filterId === "radio") {
+        hp.type = "highpass"; hp.frequency.value = 520;
+        lp.type = "lowpass"; lp.frequency.value = 2150;
+        shaper.curve = makeDistortionCurve(70);
+        voiceGain.gain.value = 1.25;
+      } else if (filterId === "abyss") {
+        hp.type = "highpass"; hp.frequency.value = 110;
+        lp.type = "lowpass"; lp.frequency.value = 1450;
+        shaper.curve = makeDistortionCurve(15);
+        voiceGain.gain.value = 1.1;
+      } else {
+        // phonograph
+        hp.type = "highpass"; hp.frequency.value = 380;
+        lp.type = "lowpass"; lp.frequency.value = 2650;
+        shaper.curve = makeDistortionCurve(28);
+        voiceGain.gain.value = 1.2;
+      }
+
+      src.connect(hp);
+      hp.connect(lp);
+      lp.connect(shaper);
+      shaper.connect(voiceGain);
+      voiceGain.connect(off.destination);
+
+      if (filterId === "abyss") {
+        [0.24, 0.48].forEach(function (delaySec, idx) {
+          var d = off.createDelay(1.0);
+          d.delayTime.value = delaySec;
+          var dg = off.createGain();
+          dg.gain.value = idx === 0 ? 0.45 : 0.22;
+          voiceGain.connect(d);
+          d.connect(dg);
+          dg.connect(off.destination);
+        });
+      }
+
+      // Add vintage vinyl crackle or radio static bed
+      if (filterId === "phonograph" || filterId === "radio") {
+        var nBuf = off.createBuffer(1, totalSamples, targetRate);
+        var nd = nBuf.getChannelData(0);
+        for (var i = 0; i < totalSamples; i++) {
+          var baseNoise = (Math.random() * 2 - 1) * (filterId === "radio" ? 0.055 : 0.025);
+          var pop = (filterId === "phonograph" && Math.random() < 0.0014) ? ((Math.random() * 2 - 1) * 0.45) : 0;
+          var burst = (filterId === "radio" && Math.random() < 0.0009) ? ((Math.random() * 2 - 1) * 0.35) : 0;
+          nd[i] = baseNoise + pop + burst;
+        }
+        var nSrc = off.createBufferSource();
+        nSrc.buffer = nBuf;
+        var nFlt = off.createBiquadFilter();
+        nFlt.type = "bandpass"; nFlt.frequency.value = filterId === "radio" ? 1600 : 2100;
+        nSrc.connect(nFlt);
+        nFlt.connect(off.destination);
+        nSrc.start(0);
+      }
+
+      src.start(0);
+      return off.startRendering();
+    }).then(function (rendered) {
+      var samples = rendered.getChannelData(0);
+      var wavBytes = encodeWavBytes(samples, rendered.sampleRate);
+      return {
+        base64: bytesToBase64(wavBytes),
+        mime: "audio/wav",
+        size: wavBytes.length,
+        durationSec: Math.round(rendered.duration * 10) / 10
+      };
+    });
+  }
+
   function stopBgm() {
     stopAmbient();
+    stopAmbience();
     if (bgmAudio) {
       try { bgmAudio.pause(); bgmAudio.currentTime = 0; } catch (e) {}
       bgmAudio = null;
@@ -292,6 +641,7 @@
     if (activeDrone && activeDrone.gain && ctx) {
       activeDrone.gain.gain.setValueAtTime(muted ? 0 : bgmVol * 0.35, ctx.currentTime);
     }
+    applyAmbienceVolumes();
     notify();
   }
 
@@ -302,6 +652,7 @@
     if (activeDrone && activeDrone.gain && ctx) {
       activeDrone.gain.gain.setValueAtTime(muted ? 0 : bgmVol * 0.35, ctx.currentTime);
     }
+    applyAmbienceVolumes();
     notify();
   }
 
@@ -310,17 +661,28 @@
   var api = {
     BUILTIN_SFX: BUILTIN_SFX,
     AUTO_SFX_RULES: AUTO_SFX_RULES,
+    AMBIENCE_TRACKS: AMBIENCE_TRACKS,
+    AMBIENCE_PRESETS: AMBIENCE_PRESETS,
+    VOICE_FILTERS: VOICE_FILTERS,
     normalizeAutoSfx: normalizeAutoSfx,
     resolveAutoSfxForLog: resolveAutoSfxForLog,
+    normalizeAmbienceLevels: normalizeAmbienceLevels,
+    encodeWavBytes: encodeWavBytes,
+    processVoiceFilter: processVoiceFilter,
     get tracks() { return tracks; },
     set tracks(v) { tracks = v || []; notify(); },
     get currentBgm() { return currentBgm; },
+    get ambienceLevels() { return Object.assign({}, ambienceLevels); },
+    get ambienceActiveCount() { return ambienceActiveCount(); },
     get muted() { return muted; },
     get volume() { return bgmVol; },
     onChange: function (fn) { onChangeCb = fn; },
     playBuiltin: playBuiltin,
     playUrl: playUrl,
     stopBgm: stopBgm,
+    setAmbienceLevel: setAmbienceLevel,
+    setAmbienceLevels: setAmbienceLevels,
+    stopAmbience: stopAmbience,
     setTrackLoop: setTrackLoop,
     setCurrentLoop: setCurrentLoop,
     removeTrack: removeTrack,

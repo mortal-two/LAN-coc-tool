@@ -47,6 +47,7 @@ test('runtime role selects the matching legacy storage prefix and console is mod
   assert.match(html, /<script src="js\/map-board\.js"><\/script>/);
   assert.match(html, /<script src="js\/console-app\.js"><\/script>/);
   assert.match(html, /<script src="js\/avatar-ui\.js"><\/script>/);
+  assert.match(html, /<script src="js\/board-ui\.js"><\/script>/);
   assert.match(html, /<script src="js\/scenario-tools\.js"><\/script>/);
   assert.match(html, /<script src="js\/ob-ui\.js"><\/script>/);
   assert.match(html, /<script src="js\/map-ui\.js"><\/script>/);
@@ -851,4 +852,50 @@ test('avatars support name-image initials/colors, map pin propagation, secret NP
     npcs: [{ id: 'n1', name: '神父', avatar: 'av_npc_1', appear: [{ loc: 'l1', visible: true }] }]
   }, id => (id === 'av_npc_1' ? 'data:image/jpeg;base64,AAA' : ''));
   assert.equal(tpl.imgs.av_npc_1, 'data:image/jpeg;base64,AAA');
+});
+
+test('infinite deduction board supports unbounded coordinates, red-string links, orphan pruning, fit view, and ambience/WAV helpers', () => {
+  const boardMod = require(path.join(root, 'src', 'renderer', 'js', 'board-ui.js'));
+  const audio = require(path.join(root, 'src', 'renderer', 'js', 'soundboard.js'));
+
+  // Infinite canvas coordinates (no clamping bounds)
+  let b = { cards: [], links: [] };
+  b = boardMod.applyBoardOp(b, { act: 'upsert_card', card: { id: 'c1', kind: 'clue', title: '染血怀表', x: -12500, y: 8400 } });
+  b = boardMod.applyBoardOp(b, { act: 'upsert_card', card: { id: 'c2', kind: 'npc', title: '老管家', x: 9600, y: -4200 } });
+  assert.equal(b.cards[0].x, -12500);
+  assert.equal(b.cards[0].y, 8400);
+  assert.equal(b.cards[1].x, 9600);
+  assert.equal(b.cards[1].y, -4200);
+
+  b = boardMod.applyBoardOp(b, { act: 'move_card', id: 'c1', x: -15000, y: 12000 });
+  assert.equal(b.cards[0].x, -15000);
+  assert.equal(b.cards[0].y, 12000);
+
+  // Red string linking + Bezier sagging geometry + orphan link cleanup on card deletion
+  b = boardMod.applyBoardOp(b, { act: 'upsert_link', link: { id: 'l1', from: 'c1', to: 'c2', label: '真凶？', color: '#e35454' } });
+  assert.equal(b.links.length, 1);
+  const sp = boardMod.stringPath(b.cards[0], b.cards[1]);
+  assert.match(sp.d, /^M -?\d+ -?\d+ Q -?\d+ -?\d+ -?\d+ -?\d+$/);
+
+  const fit = boardMod.computeFitView(b.cards, 800, 500);
+  assert.ok(fit.zoom >= 0.25 && fit.zoom <= 1.25);
+
+  b = boardMod.applyBoardOp(b, { act: 'del_card', id: 'c1' });
+  assert.equal(b.cards.length, 1);
+  assert.equal(b.links.length, 0);
+
+  // Multi-track Cthulhu ambience soundscape & WAV encoder
+  assert.equal(audio.AMBIENCE_TRACKS.length, 6);
+  assert.equal(audio.AMBIENCE_PRESETS.length, 5);
+  assert.equal(audio.VOICE_FILTERS.length, 3);
+  const norm = audio.normalizeAmbienceLevels({ rain: 1.5, fire: -0.2, clock: 0.45 });
+  assert.equal(norm.rain, 1);
+  assert.equal(norm.fire, 0);
+  assert.equal(norm.clock, 0.45);
+  assert.equal(norm.drone, 0);
+
+  const wav = audio.encodeWavBytes(new Float32Array([0, 0.5, -0.5, 0]), 22050);
+  assert.equal(Buffer.from(wav.subarray(0, 4)).toString('ascii'), 'RIFF');
+  assert.equal(Buffer.from(wav.subarray(8, 12)).toString('ascii'), 'WAVE');
+  assert.equal(wav.length, 44 + 4 * 2);
 });

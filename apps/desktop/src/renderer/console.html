@@ -83,8 +83,41 @@
 <div class="float-dock" aria-label="快捷工具坞">
   <button id="modLauncher" class="kp-only" onclick="app.modToggle()" title="把这个团本的模组原文（Word / PDF）挂在右边读">📖 原文</button>
   <button id="noteLauncher" class="pl-only ob-hide" onclick="app.noteToggle()" title="本机记事本：仅存本机，不发给 KP">📝 笔记</button>
-  <button id="audioLauncher" onclick="app.audioToggle()" title="氛围音效与 BGM 同步板">🎵 音效</button>
+  <button id="boardLauncher" onclick="app.boardToggle()" title="侦探红线推理白板（无限画布 · 全员实时协作）">📌 推理墙</button>
+  <button id="audioLauncher" onclick="app.audioToggle()" title="氛围音效、多轨音景与 BGM 同步板">🎵 音效</button>
   <button id="chatLauncher" onclick="app.chatToggle()" title="场外聊天与小纸条">💬 聊天</button>
+</div>
+<div id="boardDrawer">
+  <div class="mod-hd" id="boardHead" onmousedown="return app.boardGrab(event)">
+    <b>📌 侦探红线推理墙</b><span id="boardState" class="dim">0 卡片 · 0 连线</span>
+    <button class="sm ghost" id="boardMaxBtn" onclick="app.boardMax()" title="全屏/还原推理白板">⛶ 全屏</button>
+    <button class="sm ghost" id="boardFloatBtn" onclick="app.boardFloat()">回抽屉</button>
+    <button class="sm ghost mod-x" id="boardX" onclick="app.boardToggle(false)" title="收起">×</button>
+  </div>
+  <div class="mod-bar" style="flex-wrap:wrap;gap:5px">
+    <button class="sm ob-hide" onclick="app.boardSyncPublic()" title="把本团已公开的线索、地点、NPC 与调查员一键贴上推理墙（绝不泄露机密）">📥 导入公开线索</button>
+    <button class="sm ghost ob-hide" onclick="app.boardAddNote('note')">+ 📝 便利贴</button>
+    <button class="sm ghost ob-hide" onclick="app.boardAddNote('time')">+ ⏰ 时间节点</button>
+    <button class="sm ghost ob-hide" id="boardLinkModeBtn" onclick="app.boardToggleLinkMode()" title="依次点击两张卡片拉一条红线并标注关系">🧵 拉红线</button>
+    <select id="boardLinkColor" class="ob-hide" style="width:auto;min-height:26px;padding:2px 6px;font-size:11.5px" onchange="app.boardSetLinkColor(this.value)" title="选择连线颜色">
+      <option value="#e35454">🔴 红线</option>
+      <option value="#f2cf74">🟡 金线</option>
+      <option value="#6cb8ff">🔵 蓝线</option>
+      <option value="#6fe3b0">🟢 绿线</option>
+    </select>
+    <div class="spacer"></div>
+    <button class="sm ghost" onclick="app.boardFit()" title="自动缩放居中全部卡片">🎯 适应</button>
+    <button class="sm ghost" onclick="app.boardResetOrigin()" title="回到画布原点">⌖ 原点</button>
+    <span id="boardZoomLbl" class="dim" style="font-size:11.5px;min-width:36px;text-align:right">100%</span>
+    <button class="sm danger ghost ob-hide" onclick="app.boardClear()" title="清空推理墙">🧹</button>
+  </div>
+  <div id="boardViewport" class="bd-viewport" title="拖拽空白处无限平移 · 滚轮缩放">
+    <div id="boardWorld" class="bd-world">
+      <svg id="boardSvg" class="bd-svg"></svg>
+      <div id="boardCards" class="bd-cards"></div>
+    </div>
+    <div class="bd-tip">无限画布：拖空白处自由平移 · 滚轮缩放 · 拖卡片摆位 · 点 🧵 拉红线 · 双击卡片改字</div>
+  </div>
 </div>
 <div id="audioDrawer">
   <div class="mod-hd" id="audioHead" onmousedown="return app.audioGrab(event)">
@@ -984,6 +1017,7 @@
 <script src="js/map-board.js"></script>
 <script src="js/console-app.js"></script>
 <script src="js/avatar-ui.js"></script>
+<script src="js/board-ui.js"></script>
 <script src="js/scenario-tools.js"></script>
 <script src="js/ob-ui.js"></script>
 <script src="js/map-ui.js"></script>
