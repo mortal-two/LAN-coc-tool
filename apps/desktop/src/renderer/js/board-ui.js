@@ -471,10 +471,18 @@
       var vp = $("boardViewport");
       if (!vp) return;
       BOUND_STAGE = true;
+      var spaceDown = false;
+      var touchState = null;
+
+      vp.addEventListener("contextmenu", function (ev) {
+        if (!ev.target.closest("input,textarea")) ev.preventDefault();
+      });
 
       vp.addEventListener("mousedown", function (ev) {
-        if (ev.target.closest(".bd-card") || ev.target.closest(".bd-link-tag")) return;
-        if (LINK_MODE && LINK_FROM) {
+        var forcePan = ev.button === 1 || ev.button === 2 || spaceDown;
+        if (!forcePan && (ev.target.closest(".bd-card") || ev.target.closest(".bd-link-tag"))) return;
+        if (forcePan) ev.preventDefault();
+        if (!forcePan && LINK_MODE && LINK_FROM) {
           LINK_FROM = ""; LINK_MODE = false; renderBoard();
           return;
         }
@@ -484,11 +492,12 @@
 
       vp.addEventListener("wheel", function (ev) {
         ev.preventDefault();
+        ev.stopPropagation();
         var rect = vp.getBoundingClientRect();
         var mx = ev.clientX - rect.left;
         var my = ev.clientY - rect.top;
         var factor = ev.deltaY < 0 ? 1.12 : 0.89;
-        var nextZoom = Math.max(0.22, Math.min(2.4, VIEW.zoom * factor));
+        var nextZoom = Math.max(0.1, Math.min(3.0, VIEW.zoom * factor));
         var wx = (mx - VIEW.x) / VIEW.zoom;
         var wy = (my - VIEW.y) / VIEW.zoom;
         VIEW.zoom = nextZoom;
@@ -496,6 +505,41 @@
         VIEW.y = my - wy * nextZoom;
         applyCamera();
       }, { passive: false });
+
+      vp.addEventListener("touchstart", function (ev) {
+        if (ev.target.closest(".bd-card") && ev.touches.length === 1) return;
+        if (ev.touches.length === 1) {
+          touchState = { mode: "pan", sx: ev.touches[0].clientX, sy: ev.touches[0].clientY, vx: VIEW.x, vy: VIEW.y };
+        } else if (ev.touches.length === 2) {
+          var t0 = ev.touches[0], t1 = ev.touches[1];
+          var d = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY) || 1;
+          var cx = (t0.clientX + t1.clientX) / 2, cy = (t0.clientY + t1.clientY) / 2;
+          var rect = vp.getBoundingClientRect();
+          touchState = { mode: "pinch", dist: d, zoom: VIEW.zoom, vx: VIEW.x, vy: VIEW.y, mx: cx - rect.left, my: cy - rect.top };
+        }
+      }, { passive: true });
+
+      vp.addEventListener("touchmove", function (ev) {
+        if (!touchState) return;
+        ev.preventDefault();
+        if (touchState.mode === "pan" && ev.touches.length === 1) {
+          VIEW.x = touchState.vx + (ev.touches[0].clientX - touchState.sx);
+          VIEW.y = touchState.vy + (ev.touches[0].clientY - touchState.sy);
+          applyCamera();
+        } else if (touchState.mode === "pinch" && ev.touches.length === 2) {
+          var t0 = ev.touches[0], t1 = ev.touches[1];
+          var d = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY) || 1;
+          var nextZoom = Math.max(0.1, Math.min(3.0, touchState.zoom * (d / touchState.dist)));
+          var wx = (touchState.mx - touchState.vx) / touchState.zoom;
+          var wy = (touchState.my - touchState.vy) / touchState.zoom;
+          VIEW.zoom = nextZoom;
+          VIEW.x = touchState.mx - wx * nextZoom;
+          VIEW.y = touchState.my - wy * nextZoom;
+          applyCamera();
+        }
+      }, { passive: false });
+
+      vp.addEventListener("touchend", function () { touchState = null; });
 
       window.addEventListener("mousemove", function (ev) {
         if (PAN_DRAG) {
@@ -539,8 +583,18 @@
       });
 
       window.addEventListener("keydown", function (ev) {
+        if (ev.code === "Space" && !/^(INPUT|TEXTAREA|SELECT)$/.test((ev.target && ev.target.tagName) || "")) {
+          var d = $("boardDrawer");
+          if (d && d.classList.contains("open")) { spaceDown = true; vp.classList.add("panning"); }
+        }
         if (ev.key === "Escape" && (LINK_MODE || LINK_FROM)) {
           LINK_MODE = false; LINK_FROM = ""; renderBoard();
+        }
+      });
+      window.addEventListener("keyup", function (ev) {
+        if (ev.code === "Space" && spaceDown) {
+          spaceDown = false;
+          if (!PAN_DRAG) vp.classList.remove("panning");
         }
       });
     }
