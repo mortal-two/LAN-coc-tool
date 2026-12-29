@@ -551,6 +551,26 @@
       return { x: r4(x), y: r4(y), snapped: false, zone: null, zoneId: "", zoneName: "", nudged: false };
     }
 
+    // Alt-drag bypasses zone snapping for free manual placement while still preventing token overlap
+    if (opts.skipSnap) {
+      var sx = x, sy = y, nudgedSkip = false;
+      if (!isFree(sx, sy, 1)) {
+        for (var sr = 1; sr <= 6; sr++) {
+          var foundS = false;
+          for (var sa = 0; sa < 12; sa++) {
+            var sang = (sa / 12) * Math.PI * 2;
+            var csx = Math.max(0.02, Math.min(0.98, sx + Math.cos(sang) * sepX * sr));
+            var csy = Math.max(0.02, Math.min(0.98, sy + Math.sin(sang) * sepY * sr));
+            if (isFree(csx, csy, 1)) {
+              sx = csx; sy = csy; nudgedSkip = true; foundS = true; break;
+            }
+          }
+          if (foundS) break;
+        }
+      }
+      return { x: r4(sx), y: r4(sy), snapped: false, zone: null, zoneId: "", zoneName: "", nudged: nudgedSkip };
+    }
+
     var zones = collectVisibleSnapZones(map, pin, isKp);
     var interiorHits = [];
     var marginHits = [];
@@ -815,6 +835,7 @@
       avatarImgs: {}, // imgId -> HTMLImageElement
       isKp: !!opts.isKp,
       canAct: opts.canAct !== undefined ? !!opts.canAct : !!opts.isKp,
+      showSnapZones: false,
       tool: "select", // select | ping | fog_reveal_rect | fog_hide_rect | fog_reveal_brush | fog_hide_brush
       brushSize: 0.055,
       selectedPinId: null,
@@ -1351,8 +1372,68 @@
         ctx.restore();
       }
 
+      // KP optional overview of all imported/synthetic snap zones
+      if (state.isKp && state.showSnapZones) {
+        var allZones = collectVisibleSnapZones(state.map, null, true);
+        ctx.save();
+        for (var szi = 0; szi < allZones.length; szi++) {
+          var az = allZones[szi];
+          var azx = state.tx + az.x * dw;
+          var azy = state.ty + az.y * dh;
+          var azw = az.w * dw;
+          var azh = az.h * dh;
+          ctx.fillStyle = az.secretGroup ? "rgba(186, 134, 255, 0.11)" : "rgba(64, 220, 255, 0.09)";
+          ctx.strokeStyle = az.secretGroup ? "rgba(196, 150, 255, 0.72)" : "rgba(64, 220, 255, 0.68)";
+          ctx.lineWidth = 1.4;
+          ctx.setLineDash([5, 4]);
+          if (az.shape === "ellipse") {
+            ctx.beginPath();
+            ctx.ellipse(azx + azw / 2, azy + azh / 2, Math.max(6, azw / 2), Math.max(6, azh / 2), 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          } else {
+            roundRectPath(ctx, azx, azy, Math.max(10, azw), Math.max(10, azh), 5);
+            ctx.fill();
+            ctx.stroke();
+          }
+          ctx.setLineDash([]);
+          var zLabel = "🧲 " + az.name;
+          ctx.font = "600 11px 'Microsoft YaHei', sans-serif";
+          var ztw = ctx.measureText(zLabel).width;
+          var zbw = ztw + 10, zbh = 18;
+          roundRectPath(ctx, azx + 3, azy + 3, zbw, zbh, 4);
+          ctx.fillStyle = "rgba(14, 18, 28, 0.82)";
+          ctx.fill();
+          ctx.fillStyle = az.secretGroup ? "#e6d0ff" : "#8cebff";
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText(zLabel, azx + 8, azy + 3 + zbh / 2 + 0.5);
+        }
+        ctx.restore();
+      }
+
       // Live snap-zone highlight when dragging a token over a room / landmark / labeled item
-      if (state.drag && state.drag.mode === "pin" && state.drag.moved && state.drag.snapPreview && state.drag.snapPreview.zone) {
+      if (state.drag && state.drag.mode === "pin" && state.drag.moved && state.drag.skipSnap) {
+        var freePt = normToScreen(state.drag.pin.x, state.drag.pin.y);
+        ctx.save();
+        var fTag = "🔓 Alt 自由落位（跳过吸附）";
+        ctx.font = "600 11.5px 'Microsoft YaHei', sans-serif";
+        var ftw = ctx.measureText(fTag).width;
+        var fbw = ftw + 14, fbh = 20;
+        var fbx = Math.max(8, Math.min(sz.w - fbw - 8, freePt.x - fbw / 2));
+        var fby = Math.max(8, freePt.y - 46);
+        roundRectPath(ctx, fbx, fby, fbw, fbh, 5);
+        ctx.fillStyle = "rgba(18, 24, 34, 0.92)";
+        ctx.fill();
+        ctx.strokeStyle = "#8cebff";
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+        ctx.fillStyle = "#b8f4ff";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(fTag, fbx + fbw / 2, fby + fbh / 2 + 0.5);
+        ctx.restore();
+      } else if (state.drag && state.drag.mode === "pin" && state.drag.moved && state.drag.snapPreview && state.drag.snapPreview.zone) {
         var spz = state.drag.snapPreview.zone;
         var spx = state.tx + spz.x * dw;
         var spy = state.ty + spz.y * dh;
@@ -1635,7 +1716,8 @@
           var nm = screenToNorm(pt.x, pt.y);
           d.pin.x = r4(clampPinCoord(nm.x));
           d.pin.y = r4(clampPinCoord(nm.y));
-          d.snapPreview = resolveTokenSnap(state.map, d.pin, d.pin.x, d.pin.y, { isKp: state.isKp });
+          d.skipSnap = !!ev.altKey;
+          d.snapPreview = resolveTokenSnap(state.map, d.pin, d.pin.x, d.pin.y, { isKp: state.isKp, skipSnap: d.skipSnap });
           scheduleDraw();
         }
       } else if (d.mode === "pin_locked") {
@@ -1665,7 +1747,7 @@
       }
     }
 
-    function onUp() {
+    function onUp(ev) {
       if (!state.drag) return;
       var d = state.drag;
       state.drag = null;
@@ -1677,12 +1759,13 @@
         }
       } else if (d.mode === "pin") {
         if (d.moved) {
-          var snapped = resolveTokenSnap(state.map, d.pin, d.pin.x, d.pin.y, { isKp: state.isKp });
+          var skip = !!(d.skipSnap || (ev && ev.altKey));
+          var snapped = resolveTokenSnap(state.map, d.pin, d.pin.x, d.pin.y, { isKp: state.isKp, skipSnap: skip });
           d.pin.x = snapped.x;
           d.pin.y = snapped.y;
           d.pin.zoneId = snapped.zoneId || "";
           d.pin.zoneName = snapped.zoneName || "";
-          state.onPinMove(d.pin);
+          state.onPinMove(d.pin, { skipSnap: skip });
           if (state.isKp) state.onMapMutate("move_pin");
         } else {
           state.onPinActivate(d.pin);
@@ -1860,6 +1943,7 @@
         scheduleDraw();
       },
       setIsKp: function (v) { state.isKp = !!v; state.fogDirty = true; scheduleDraw(); },
+      setShowSnapZones: function (v) { state.showSnapZones = !!v; scheduleDraw(); },
       setTool: function (t) {
         state.tool = t || "select";
         canvas.style.cursor = (state.tool === "doodle" || (state.isKp && state.tool !== "select")) ? "crosshair" : "grab";

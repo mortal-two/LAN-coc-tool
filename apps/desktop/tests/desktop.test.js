@@ -1062,4 +1062,11 @@ test('tokens auto-snap to rooms/items/landmarks without overlapping, record live
   const backTray = mapBoard.resolveTokenSnap(map, map.pins[1], 1.12, 0.25, { isKp: false });
   assert.equal(backTray.snapped, false);
   assert.equal(backTray.zoneName, '');
+
+  // 5. Alt-drag (skipSnap=true) bypasses zone snapping while still preventing token overlap
+  const altFree = mapBoard.resolveTokenSnap(map, map.pins[1], map.pins[2].x, map.pins[2].y, { isKp: false, skipSnap: true });
+  assert.equal(altFree.snapped, false);
+  assert.equal(altFree.zoneName, '');
+  const altDist = Math.hypot((altFree.x - map.pins[2].x) * 1600, (altFree.y - map.pins[2].y) * 1000);
+  assert.ok(altDist >= 36, `Alt free placement still avoids overlap (dist=${altDist.toFixed(1)}px)`);
 });

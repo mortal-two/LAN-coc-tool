@@ -20,7 +20,7 @@
       kpPromptCascadeForRevealed = rt.kpPromptCascadeForRevealed, revealLocCore = rt.revealLocCore,
       netPost = rt.netPost;
 
-var MAP_UI = { locId: null, tool: "select", board: null, selectedPinId: null, hoverPinId: null, parentStack: [], doodleColor: "" };
+var MAP_UI = { locId: null, tool: "select", board: null, selectedPinId: null, hoverPinId: null, parentStack: [], doodleColor: "", showSnapZones: false };
 var DOODLE_COLOR_KEY = rt.ls("doodle_color_v1");
 var PL_DOODLE_PALETTE = [
   { c: "#6ef3d6", name: "青绿" },
@@ -526,7 +526,7 @@ function bindMapBoard() {
       renderMapInspector();
       publishNow();
     },
-    onPinMove: function (pin) {
+    onPinMove: function (pin, meta) {
       if (!pin || !MAP_UI.locId) return;
       renderMapInspector();
       renderMapPinPopover();
@@ -544,6 +544,7 @@ function bindMapBoard() {
             y: pin.y,
             zoneId: pin.zoneId || "",
             zoneName: pin.zoneName || "",
+            skipSnap: !!(meta && meta.skipSnap),
             ts: Date.now()
           }
         }).catch(function () {});
@@ -627,7 +628,7 @@ function handleMapPinMoveEvent(p) {
   if (!isFinite(nx) || !isFinite(ny)) return;
   if (isKpSide() && window.COC_MAP && typeof window.COC_MAP.resolveTokenSnap === "function") {
     // Re-run authoritative snap + anti-overlap on KP side so simultaneous PL moves never collide
-    var resolved = window.COC_MAP.resolveTokenSnap(loc.map, pin, nx, ny, { isKp: false });
+    var resolved = window.COC_MAP.resolveTokenSnap(loc.map, pin, nx, ny, { isKp: false, skipSnap: !!p.skipSnap });
     pin.x = resolved.x;
     pin.y = resolved.y;
     pin.zoneId = resolved.zoneId || "";
@@ -1003,6 +1004,11 @@ function renderMapToolButtons(curLoc) {
     var b = $("mt_" + t);
     if (b) b.classList.toggle("on", MAP_UI.tool === t);
   });
+  var szBtn = $("mt_snapzones");
+  if (szBtn) {
+    szBtn.classList.toggle("on", !!MAP_UI.showSnapZones);
+    szBtn.classList.toggle("ghost", !MAP_UI.showSnapZones);
+  }
   var plBtn = $("plDoodleBtn");
   if (plBtn) {
     var onDoodle = MAP_UI.tool === "doodle";
@@ -1273,8 +1279,8 @@ function renderMapView(resetFit) {
   var tip = $("mapStageTip");
   if (tip) {
     tip.textContent = isKpSide()
-      ? "滚轮缩放 · 拖空白平移 · 拖标记挪位 · 悬浮看内容 · 点击常驻文字框 · 双击子地点进内部图 · 右键指点"
-      : "滚轮缩放 · 拖动平移 · 悬浮图标看内容 · 点击常驻文字框 · 双击地点/地图进入已下发的内部地图";
+      ? "滚轮缩放 · 拖空白平移 · 拖棋子自动吸附地点（按住 Alt 自由放位）· 悬浮看内容 · 点击常驻 · 双击进内部图 · 右键指点"
+      : "滚轮缩放 · 拖动平移 · 拖调查员棋子自动吸附地点（按住 Alt 自由放位）· 悬浮看内容 · 点击常驻 · 双击进内部图";
   }
 
   renderMapQuickAdds(curLoc);
@@ -1467,6 +1473,15 @@ app.mapSetTool = function (tool) {
   MAP_UI.tool = tool || "select";
   if (MAP_UI.board) MAP_UI.board.setTool(MAP_UI.tool);
   renderMapToolButtons(mapFindLoc(MAP_UI.locId));
+};
+app.mapToggleSnapZones = function () {
+  if (!isKpSide()) return;
+  MAP_UI.showSnapZones = !MAP_UI.showSnapZones;
+  if (MAP_UI.board && typeof MAP_UI.board.setShowSnapZones === "function") {
+    MAP_UI.board.setShowSnapZones(MAP_UI.showSnapZones);
+  }
+  renderMapToolButtons(mapFindLoc(MAP_UI.locId));
+  flashChip(MAP_UI.showSnapZones ? "🧲 已开启吸附区范围预览（青框为房间/地点吸附区，紫框为未公开密室）" : "已关闭吸附区范围预览");
 };
 app.mapTogglePlDoodle = function () {
   if (!canAct()) return;
