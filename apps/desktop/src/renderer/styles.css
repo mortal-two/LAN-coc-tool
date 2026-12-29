@@ -646,6 +646,14 @@ body.mode-ob .dice-grid { grid-template-columns: 1fr 1.6fr; }
 .map-floor-pill:hover { border-color: var(--gold); color: var(--gold2); }
 .map-floor-pill.on { border-color: var(--gold); background: rgba(200, 162, 75, 0.22); color: var(--gold2); font-weight: 600; }
 .map-pl-draw-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
+.doodle-colors { display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border-radius: 999px;
+  background: var(--bg2); border: 1px solid var(--line); }
+.doodle-dot { width: 18px; height: 18px; min-height: 18px; padding: 0; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.25);
+  cursor: pointer; box-shadow: none; transition: transform .1s, border-color .1s; }
+.doodle-dot:hover { transform: scale(1.14); border-color: #fff; }
+.doodle-dot.on { border-color: #fff; box-shadow: 0 0 0 2px var(--gold); transform: scale(1.12); }
+.doodle-color-pick { width: 22px; height: 22px; min-height: 22px; padding: 0; border: 1px solid var(--line);
+  border-radius: 50%; background: transparent; cursor: pointer; overflow: hidden; }
 /* Offline QR modal */
 .qr-box { display: inline-flex; padding: 12px; border-radius: 12px; background: #ffffff;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); border: 2px solid var(--gold); }

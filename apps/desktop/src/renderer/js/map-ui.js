@@ -20,7 +20,35 @@
       kpPromptCascadeForRevealed = rt.kpPromptCascadeForRevealed, revealLocCore = rt.revealLocCore,
       netPost = rt.netPost;
 
-var MAP_UI = { locId: null, tool: "select", board: null, selectedPinId: null, hoverPinId: null, parentStack: [] };
+var MAP_UI = { locId: null, tool: "select", board: null, selectedPinId: null, hoverPinId: null, parentStack: [], doodleColor: "" };
+var DOODLE_COLOR_KEY = rt.ls("doodle_color_v1");
+var PL_DOODLE_PALETTE = [
+  { c: "#6ef3d6", name: "青绿" },
+  { c: "#74b9ff", name: "天蓝" },
+  { c: "#ff7675", name: "珊瑚红" },
+  { c: "#fdcb6e", name: "琥珀黄" },
+  { c: "#d6a2e8", name: "淡紫" },
+  { c: "#55efc4", name: "翠绿" },
+  { c: "#ffffff", name: "纯白" }
+];
+function getDoodleColor() {
+  if (isKpSide()) return "#ffd666";
+  if (!MAP_UI.doodleColor) {
+    try { MAP_UI.doodleColor = localStorage.getItem(DOODLE_COLOR_KEY) || ""; } catch (e) {}
+  }
+  return /^#[0-9a-fA-F]{6}$/.test(MAP_UI.doodleColor || "") ? MAP_UI.doodleColor : "#6ef3d6";
+}
+function renderPlDoodlePalette() {
+  var box = $("plDoodleColors");
+  if (!box || isKpSide() || !canAct()) return;
+  var cur = getDoodleColor().toLowerCase();
+  box.innerHTML = '<span class="dim" style="font-size:11px">画笔色：</span>' +
+    PL_DOODLE_PALETTE.map(function (p) {
+      var on = p.c.toLowerCase() === cur;
+      return '<button type="button" class="doodle-dot' + (on ? " on" : "") + '" style="background:' + p.c + '" title="' + p.name + ' (' + p.c + ')" onclick="app.mapSetDoodleColor(\'' + p.c + '\')"></button>';
+    }).join("") +
+    '<input type="color" class="doodle-color-pick" value="' + cur + '" title="自定义任意画笔颜色" onchange="app.mapSetDoodleColor(this.value)">';
+}
 
 /* PL-only private map-pin jump references: stored strictly in local ENC_KEY (never sent over network, only visible to this PL) */
 function plPinRefsKey(locId, pinId) {
@@ -711,6 +739,7 @@ function renderMapToolButtons(curLoc) {
     plBtn.classList.toggle("ghost", !onDoodle);
     plBtn.textContent = onDoodle ? "✏ 涂鸦中（点此切回拖动）" : "✏ 临时战术涂鸦";
   }
+  renderPlDoodlePalette();
 }
 
 function renderMapInspector() {
@@ -973,7 +1002,7 @@ function renderMapView(resetFit) {
   if (MAP_UI.board) {
     MAP_UI.board.setIsKp(isKpSide());
     if (typeof MAP_UI.board.setDoodleStyle === "function") {
-      MAP_UI.board.setDoodleStyle(isKpSide() ? "#ffd666" : "#6ef3d6", rt.whoSign ? rt.whoSign() : "");
+      MAP_UI.board.setDoodleStyle(getDoodleColor(), rt.whoSign ? rt.whoSign() : "");
     }
     MAP_UI.board.setMap(hasMap ? curLoc.map : null, !!resetFit);
   }
@@ -1150,12 +1179,22 @@ app.mapTogglePlDoodle = function () {
   MAP_UI.tool = next;
   if (MAP_UI.board) {
     if (typeof MAP_UI.board.setDoodleStyle === "function") {
-      MAP_UI.board.setDoodleStyle(isKpSide() ? "#ffd666" : "#6ef3d6", rt.whoSign ? rt.whoSign() : "");
+      MAP_UI.board.setDoodleStyle(getDoodleColor(), rt.whoSign ? rt.whoSign() : "");
     }
     MAP_UI.board.setTool(next);
   }
   renderMapToolButtons(mapFindLoc(MAP_UI.locId));
   flashChip(next === "doodle" ? "✏ 已开启临时战术涂鸦：在图上直接画线，约 10 秒后自动淡出" : "🖱 已切回拖动/查看模式");
+};
+app.mapSetDoodleColor = function (hex) {
+  if (!canAct() || isKpSide()) return;
+  if (!/^#[0-9a-fA-F]{6}$/.test(String(hex || ""))) return;
+  MAP_UI.doodleColor = String(hex).toLowerCase();
+  try { localStorage.setItem(DOODLE_COLOR_KEY, MAP_UI.doodleColor); } catch (e) {}
+  if (MAP_UI.board && typeof MAP_UI.board.setDoodleStyle === "function") {
+    MAP_UI.board.setDoodleStyle(MAP_UI.doodleColor, rt.whoSign ? rt.whoSign() : "");
+  }
+  renderPlDoodlePalette();
 };
 app.mapClearDoodles = function () {
   if (!canAct()) return;
