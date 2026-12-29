@@ -90,10 +90,35 @@ function authInfo(r, token, fallbackId, fallbackRole) {
   return { ok: false };
 }
 
-/* Defense-in-depth map sanitizer: never leak hidden pins, unrevealed secret overlays, or KP-only notes */
+/* Defense-in-depth map sanitizer: never leak hidden pins, unrevealed secret overlays/snapZones, or KP-only notes */
 function sanitizeMapForViewer(map) {
   if (!map || typeof map !== 'object') return map;
   const out = Object.assign({}, map);
+  const revealedSec = new Set();
+  if (Array.isArray(map.overlays)) {
+    out.overlays = map.overlays
+      .filter(function (o) { return o && o.revealed; })
+      .map(function (o) {
+        if (o.name) revealedSec.add(String(o.name).trim());
+        return { id: o.id, name: o.name, imgId: o.imgId, x: o.x, y: o.y, w: o.w, h: o.h, revealed: true };
+      });
+  }
+  const hiddenZoneIds = new Set();
+  if (Array.isArray(map.snapZones)) {
+    out.snapZones = map.snapZones.filter(function (z) {
+      if (!z || typeof z !== 'object') return false;
+      const sg = String(z.secretGroup || '').trim();
+      if (sg && !revealedSec.has(sg)) {
+        if (z.id) hiddenZoneIds.add(String(z.id));
+        return false;
+      }
+      return true;
+    }).map(function (z) {
+      const clean = Object.assign({}, z);
+      delete clean.secretGroup;
+      return clean;
+    });
+  }
   if (Array.isArray(map.pins)) {
     out.pins = map.pins
       .filter(function (p) { return p && !p.hidden; })
@@ -102,14 +127,11 @@ function sanitizeMapForViewer(map) {
         delete clean.hidden;
         delete clean.kpNote;
         delete clean.secretGroup;
+        if (clean.zoneId && hiddenZoneIds.has(String(clean.zoneId))) {
+          delete clean.zoneId;
+          delete clean.zoneName;
+        }
         return clean;
-      });
-  }
-  if (Array.isArray(map.overlays)) {
-    out.overlays = map.overlays
-      .filter(function (o) { return o && o.revealed; })
-      .map(function (o) {
-        return { id: o.id, name: o.name, imgId: o.imgId, x: o.x, y: o.y, w: o.w, h: o.h, revealed: true };
       });
   }
   return out;
@@ -580,6 +602,32 @@ const server = http.createServer(function (req, res) {
               })
           : [];
       };
+      const sanitizeSnapZones = function (list) {
+        return Array.isArray(list)
+          ? list
+              .filter(function (z) { return z && z.name; })
+              .slice(0, 120)
+              .map(function (z, idx) {
+                const x = Math.max(0, Math.min(1, Number(z.x) || 0));
+                const y = Math.max(0, Math.min(1, Number(z.y) || 0));
+                const w = Math.max(0.005, Math.min(1, Number(z.w) || 0.05));
+                const h = Math.max(0.005, Math.min(1, Number(z.h) || 0.05));
+                return {
+                  id: String(z.id || ('sz_' + idx)).slice(0, 64),
+                  name: String(z.name || '').trim().slice(0, 60),
+                  kind: /^(room|landmark|zone|object)$/.test(z.kind) ? z.kind : 'room',
+                  shape: z.shape === 'ellipse' ? 'ellipse' : 'rect',
+                  x: x,
+                  y: y,
+                  w: w,
+                  h: h,
+                  cx: Math.max(0, Math.min(1, Number(z.cx) || (x + w / 2))),
+                  cy: Math.max(0, Math.min(1, Number(z.cy) || (y + h / 2))),
+                  secretGroup: z.secretGroup ? String(z.secretGroup).slice(0, 60) : ''
+                };
+              })
+          : [];
+      };
       const rawBatchFloors = Array.isArray(b.batchFloors)
         ? b.batchFloors
             .filter(function (fl) { return fl && typeof fl.data === 'string' && /^data:image\//i.test(fl.data); })
@@ -594,6 +642,7 @@ const server = http.createServer(function (req, res) {
                 data: fl.data,
                 pins: Array.isArray(fl.pins) ? fl.pins.slice(0, 150) : [],
                 secretAreas: sanitizeSecrets(fl.secretAreas),
+                snapZones: sanitizeSnapZones(fl.snapZones),
                 isActive: !!fl.isActive
               };
             })
@@ -604,6 +653,7 @@ const server = http.createServer(function (req, res) {
       }
       const rawPins = Array.isArray(b.pins) ? b.pins.slice(0, 150) : [];
       const rawSecrets = sanitizeSecrets(b.secretAreas);
+      const rawSnapZones = sanitizeSnapZones(b.snapZones);
       const rawChildLocations = Array.isArray(b.childLocations)
         ? b.childLocations
             .filter(function (c) { return c && c.name; })
@@ -634,6 +684,7 @@ const server = http.createServer(function (req, res) {
           pins: rawPins,
           replacePins: !!b.replacePins,
           secretAreas: rawSecrets,
+          snapZones: rawSnapZones,
           childLocations: rawChildLocations,
           batchFloors: rawBatchFloors
         },

@@ -273,6 +273,14 @@ function handleMapDrillDown(pin, overlay) {
   }
 }
 
+function formatPinLocationText(pin) {
+  if (!pin) return "";
+  if (pin.x > 1.005) return "棋子备选区（未拖入地图）";
+  if (pin.zoneName) return String(pin.zoneName);
+  if (pin.kind === "pc" || pin.kind === "npc" || pin.kind === "kp") return "自由区域（未吸附到地点）";
+  return "";
+}
+
 function renderMapPinPopover() {
   var card = $("mapPinCard");
   if (!card) return;
@@ -440,9 +448,15 @@ function renderMapPinPopover() {
     ? '<div class="map-pin-card-foot"><div style="display:flex;gap:5px;flex-wrap:wrap">' + extraBtns + '</div><button class="sm ghost" style="padding:2px 7px;min-height:24px" onclick="app.mapFocusPin(null)">关闭 ✕</button></div>'
     : '<div class="map-pin-card-foot"><span class="map-pin-card-hint">点击常驻此文字框' + (pin.kind === "loc" ? ' · 双击进入内部图' : '') + '</span></div>';
 
+  var locReadout = formatPinLocationText(pin);
+  var locLineHtml = locReadout
+    ? '<div style="margin:4px 0 6px;padding:3px 7px;border-radius:6px;background:rgba(200,162,75,0.13);border:1px solid rgba(200,162,75,0.34);font-size:12px;color:#f5dc96">📍 当前位置：<b>' + esc(locReadout) + '</b></div>'
+    : '';
+
   card.className = "map-pin-card" + (isPinned ? " pinned" : "");
   card.innerHTML =
     '<div class="map-pin-card-head">' + headAvHtml + '<b>' + esc(title) + '</b>' + badges + '</div>' +
+    locLineHtml +
     (bodyText ? '<div class="map-pin-card-body">' + esc(bodyText) + '</div>' : '') +
     refsHtml +
     ownRefsHtml +
@@ -516,10 +530,22 @@ function bindMapBoard() {
       if (!pin || !MAP_UI.locId) return;
       renderMapInspector();
       renderMapPinPopover();
+      var dispName = mapResolvePinMeta(pin).text || pin.label || "棋子";
+      if (pin.zoneName) {
+        flashChip("🧲 「" + dispName + "」已吸附至「" + pin.zoneName + "」");
+      }
       if (rt.NET.online) {
         netPost("/event", {
           room: rt.NET.room, from: rt.NET.id, type: "mpmove",
-          payload: { locId: MAP_UI.locId, pinId: pin.id, x: pin.x, y: pin.y, ts: Date.now() }
+          payload: {
+            locId: MAP_UI.locId,
+            pinId: pin.id,
+            x: pin.x,
+            y: pin.y,
+            zoneId: pin.zoneId || "",
+            zoneName: pin.zoneName || "",
+            ts: Date.now()
+          }
         }).catch(function () {});
       }
       if (!isKpSide()) save();
@@ -599,8 +625,19 @@ function handleMapPinMoveEvent(p) {
   if (isKpSide() && (pin.kind !== "pc" || pin.locked)) return;
   var nx = Number(p.x), ny = Number(p.y);
   if (!isFinite(nx) || !isFinite(ny)) return;
-  pin.x = Math.max(-0.45, Math.min(1.45, Math.round(nx * 10000) / 10000));
-  pin.y = Math.max(-0.45, Math.min(1.45, Math.round(ny * 10000) / 10000));
+  if (isKpSide() && window.COC_MAP && typeof window.COC_MAP.resolveTokenSnap === "function") {
+    // Re-run authoritative snap + anti-overlap on KP side so simultaneous PL moves never collide
+    var resolved = window.COC_MAP.resolveTokenSnap(loc.map, pin, nx, ny, { isKp: false });
+    pin.x = resolved.x;
+    pin.y = resolved.y;
+    pin.zoneId = resolved.zoneId || "";
+    pin.zoneName = resolved.zoneName || "";
+  } else {
+    pin.x = Math.max(-0.45, Math.min(1.45, Math.round(nx * 10000) / 10000));
+    pin.y = Math.max(-0.45, Math.min(1.45, Math.round(ny * 10000) / 10000));
+    if (typeof p.zoneId === "string") pin.zoneId = p.zoneId.slice(0, 64);
+    if (typeof p.zoneName === "string") pin.zoneName = p.zoneName.slice(0, 80);
+  }
   save();
   if (MAP_UI.locId === p.locId) {
     renderMapView();
@@ -677,6 +714,9 @@ function applyPushedMapToLoc(loc, item, replacePins) {
       syncedCount += 1;
     });
   }
+  var nextSnapZones = (Array.isArray(item.snapZones) && window.COC_MAP && typeof window.COC_MAP.normalizeSnapZone === "function")
+    ? item.snapZones.map(window.COC_MAP.normalizeSnapZone).filter(Boolean)
+    : (Array.isArray(prev.snapZones) ? prev.snapZones : []);
   loc.map = {
     imgId: iid,
     w: +item.w || 1600,
@@ -684,12 +724,13 @@ function applyPushedMapToLoc(loc, item, replacePins) {
     name: item.name || "COC-MAP 底图",
     fog: prev.fog || { enabled: false, ops: [] },
     pins: nextPins,
-    overlays: nextOverlays
+    overlays: nextOverlays,
+    snapZones: nextSnapZones
   };
   if (!hadMap) {
     syncPcTokensAdd((rt.state.investigators || []).map(function (i) { return i && i.id; }), [loc]);
   }
-  return { serveIds: serveIds, overlaysCount: nextOverlays.length, pinsCount: syncedCount };
+  return { serveIds: serveIds, overlaysCount: nextOverlays.length, pinsCount: syncedCount, snapZonesCount: nextSnapZones.length };
 }
 
 function handleMapPushEvent(p) {
@@ -834,6 +875,7 @@ function handleMapPushEvent(p) {
   if (rt.NET.online) serveImgs(applied.serveIds);
   var bits = [];
   if (applied.overlaysCount) bits.push(applied.overlaysCount + " 个隐藏区域开关");
+  if (applied.snapZonesCount) bits.push(applied.snapZonesCount + " 个棋子吸附区");
   if (applied.pinsCount) bits.push(applied.pinsCount + " 个标记");
   if (createdChildren) bits.push("新建 " + createdChildren + " 个子地点");
   else if (linkedChildren) bits.push("绑定 " + linkedChildren + " 个下钻地点");
@@ -1001,7 +1043,8 @@ function renderMapInspector() {
       box.innerHTML = '<div class="map-pin-list"><span class="dim">图上标记（点一下定位/查看）：</span>' +
         pins.map(function (p) {
           var m = mapResolvePinMeta(p);
-          return '<span class="map-pin-pill" onclick="app.mapFocusPin(\'' + p.id + '\')">' + esc((p.icon || "") + " " + (m.text || p.label || "标记")) + (p.status ? (' · ' + esc(p.status)) : '') + '</span>';
+          var zTag = p.zoneName ? (' · 📍' + p.zoneName) : '';
+          return '<span class="map-pin-pill" onclick="app.mapFocusPin(\'' + p.id + '\')">' + esc((p.icon || "") + " " + (m.text || p.label || "标记")) + (p.status ? (' · ' + esc(p.status)) : '') + esc(zTag) + '</span>';
         }).join("") + '</div>';
       return;
     }
@@ -1066,7 +1109,9 @@ function renderMapInspector() {
         '</div>'
       : '';
     var plCanLock = canAct() && sel.kind === "pc";
+    var plLocTxt = formatPinLocationText(sel);
     box.innerHTML = '<div class="row" style="align-items:center;gap:6px;flex-wrap:wrap"><b>' + esc((sel.icon || "") + " " + (meta.text || sel.label || "标记")) + '</b>' +
+      (plLocTxt ? '<span class="tag" style="border-color:rgba(200,162,75,0.55);color:#f5dc96">📍 位置：' + esc(plLocTxt) + '</span>' : '') +
       (sel.status ? '<span class="tag">' + esc(sel.status) + '</span>' : '') +
       (sel.locked ? '<span class="tag" style="border-color:#f2cf74;color:#ffe699">🔒 已锁定</span>' : (plCanLock ? '<span class="tag">✋ 可拖动</span>' : '')) +
       '<div class="spacer"></div>' +
@@ -1100,8 +1145,9 @@ function renderMapInspector() {
       ? '<div class="map-pin-list"><span class="dim">已放置标记（点击选中编辑，画布上直接拖动位置）：</span>' +
           pins.map(function (p) {
             var m = mapResolvePinMeta(p);
+            var zTag = p.zoneName ? (' · 📍' + p.zoneName) : '';
             return '<span class="map-pin-pill' + (m.hidden ? ' hidden' : '') + '" onclick="app.mapFocusPin(\'' + p.id + '\')">' +
-              (m.hidden ? '🔒 ' : '') + esc((p.icon || "") + " " + (m.text || p.label || "标记")) + (p.status ? (' · ' + esc(p.status)) : '') + '</span>';
+              (m.hidden ? '🔒 ' : '') + esc((p.icon || "") + " " + (m.text || p.label || "标记")) + (p.status ? (' · ' + esc(p.status)) : '') + esc(zTag) + '</span>';
           }).join("") + '</div>'
       : '<div class="dim">还没有放置可变元素。使用上方「放置元素」把调查员、NPC、子地点、线索或状态贴纸放到图上，拖动即可调整定位。</div>');
     return;
@@ -1141,9 +1187,11 @@ function renderMapInspector() {
     '</select>' +
   '</div>';
 
+  var kpLocTxt = formatPinLocationText(sel);
   box.innerHTML =
     '<div class="row" style="align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px">' +
       '<b>编辑标记：' + esc(km.text || sel.label || "标记") + '</b>' +
+      (kpLocTxt ? '<span class="tag" style="border-color:rgba(200,162,75,0.55);color:#f5dc96">📍 位置：' + esc(kpLocTxt) + '</span>' : '') +
       (sel.locked ? '<span class="tag" style="border-color:#f2cf74;color:#ffe699">🔒 已锁定</span>' : '<span class="tag">✋ 可拖动</span>') +
       (km.hidden ? '<span class="tag">👁 当前对玩家不可见</span>' : '<span class="tag">👁 玩家可见</span>') +
       '<div class="spacer"></div>' +

@@ -623,6 +623,9 @@ test('embedded server enforces tokens, streams SSE, isolates private views/whisp
       childLocations: [
         { id: 'cm_loc_1', name: '海崖灯塔', desc: '旧灯塔', revealed: true, x: 0.3, y: 0.4 },
         { id: 'cm_loc_2', name: '暗礁神殿', desc: '机密', revealed: false, x: 0.8, y: 0.7, secretGroup: '暗礁神殿' }
+      ],
+      snapZones: [
+        { id: 'z_study', name: '主人书房', kind: 'room', shape: 'rect', x: 0.35, y: 0.16, w: 0.3, h: 0.36, cx: 0.5, cy: 0.34 }
       ]
     });
     assert.equal(batchPush.json.ok, true);
@@ -634,6 +637,8 @@ test('embedded server enforces tokens, streams SSE, isolates private views/whisp
     assert.equal(batchEv.payload.batchFloors.length, 2);
     assert.equal(batchEv.payload.childLocations.length, 2);
     assert.equal(batchEv.payload.childLocations[1].revealed, false);
+    assert.equal(batchEv.payload.snapZones.length, 1);
+    assert.equal(batchEv.payload.snapZones[0].name, '主人书房');
 
     // Whisper chat & targeted whisper audio events filtered per recipient
     await request(port, '/event', {
@@ -993,4 +998,68 @@ test('map tokens spawn in off-map staging tray and share KP/PL move & lock permi
   assert.equal(removed.length, 2);
   assert.deepEqual(locs[0].map.pins.map(p => p.refId), ['npc1', 'invB']);
   assert.deepEqual(locs[1].map.pins.map(p => p.refId), ['invB']);
+});
+
+test('tokens auto-snap to rooms/items/landmarks without overlapping, record live location name, and redact secret zones', () => {
+  const map = mapBoard.normalizeMap({
+    imgId: 'm_manor',
+    w: 1600,
+    h: 1000,
+    overlays: [{ id: 'ov_sec', name: '书柜后密室', imgId: 'img_sec', x: 0.65, y: 0.08, w: 0.16, h: 0.14, revealed: false }],
+    snapZones: [
+      { id: 'z_study', name: '主人书房', kind: 'room', shape: 'rect', x: 0.35, y: 0.16, w: 0.30, h: 0.36, cx: 0.50, cy: 0.34 },
+      { id: 'z_desk', name: '红木书桌', kind: 'object', shape: 'rect', x: 0.46, y: 0.27, w: 0.08, h: 0.07, cx: 0.50, cy: 0.305 },
+      { id: 'z_secret', name: '书柜后密室', kind: 'room', shape: 'rect', x: 0.65, y: 0.08, w: 0.16, h: 0.14, cx: 0.73, cy: 0.15, secretGroup: '书柜后密室' }
+    ],
+    pins: [
+      { id: 'pc1', kind: 'pc', refId: 'i1', x: 1.075, y: 0.11 },
+      { id: 'pc2', kind: 'pc', refId: 'i2', x: 1.155, y: 0.11 },
+      { id: 'pc3', kind: 'pc', refId: 'i3', x: 1.075, y: 0.24 },
+      { id: 'pc4', kind: 'pc', refId: 'i4', x: 1.155, y: 0.24 }
+    ]
+  });
+
+  // 1. Dropping pc1 directly onto the desk inside the study composes "主人书房 · 红木书桌"
+  const r1 = mapBoard.resolveTokenSnap(map, map.pins[0], 0.50, 0.305, { isKp: false });
+  assert.equal(r1.snapped, true);
+  assert.equal(r1.zoneName, '主人书房 · 红木书桌');
+  map.pins[0].x = r1.x; map.pins[0].y = r1.y; map.pins[0].zoneId = r1.zoneId; map.pins[0].zoneName = r1.zoneName;
+
+  // 2. Dropping pc2, pc3, pc4 at the EXACT same point inside the study spreads them without ANY overlap!
+  const placed = [map.pins[0]];
+  for (let i = 1; i < 4; i++) {
+    const res = mapBoard.resolveTokenSnap(map, map.pins[i], 0.50, 0.305, { isKp: false });
+    assert.equal(res.snapped, true);
+    assert.ok(res.zoneName.includes('红木书桌'));
+    for (const prev of placed) {
+      const dist = Math.hypot((res.x - prev.x) * 1600, (res.y - prev.y) * 1000);
+      assert.ok(dist >= 36, `tokens ${map.pins[i].id} and ${prev.id} overlapped (dist=${dist.toFixed(1)}px)`);
+    }
+    map.pins[i].x = res.x; map.pins[i].y = res.y; map.pins[i].zoneId = res.zoneId; map.pins[i].zoneName = res.zoneName;
+    placed.push(map.pins[i]);
+  }
+
+  // 3. PL cannot snap into unrevealed secret zone; KP can, and redactMap hides secret zone & zoneName from PL
+  const plSecretTry = mapBoard.resolveTokenSnap(map, map.pins[0], 0.73, 0.15, { isKp: false });
+  assert.equal(plSecretTry.snapped, false);
+  const kpSecretTry = mapBoard.resolveTokenSnap(map, map.pins[0], 0.73, 0.15, { isKp: true });
+  assert.equal(kpSecretTry.snapped, true);
+  assert.equal(kpSecretTry.zoneName, '书柜后密室');
+  map.pins[0].x = kpSecretTry.x; map.pins[0].y = kpSecretTry.y; map.pins[0].zoneId = kpSecretTry.zoneId; map.pins[0].zoneName = kpSecretTry.zoneName;
+
+  const redBefore = mapBoard.redactMap(map, { invMap: { i1: { name: '艾伦' }, i2: { name: '玛丽' }, i3: { name: '约翰' }, i4: { name: '露西' } } });
+  assert.equal(redBefore.snapZones.some(z => z.id === 'z_secret'), false);
+  assert.equal(redBefore.pins.find(p => p.id === 'pc1').zoneName, undefined);
+  assert.equal(redBefore.pins.find(p => p.id === 'pc2').zoneName, '主人书房 · 红木书桌');
+
+  // Once KP reveals the secret room overlay, both snapZone and zoneName become visible to PL
+  map.overlays[0].revealed = true;
+  const redAfter = mapBoard.redactMap(map, { invMap: { i1: { name: '艾伦' }, i2: { name: '玛丽' }, i3: { name: '约翰' }, i4: { name: '露西' } } });
+  assert.equal(redAfter.snapZones.some(z => z.id === 'z_secret'), true);
+  assert.equal(redAfter.pins.find(p => p.id === 'pc1').zoneName, '书柜后密室');
+
+  // 4. Dragging back into off-map staging tray clears zoneName
+  const backTray = mapBoard.resolveTokenSnap(map, map.pins[1], 1.12, 0.25, { isKp: false });
+  assert.equal(backTray.snapped, false);
+  assert.equal(backTray.zoneName, '');
 });

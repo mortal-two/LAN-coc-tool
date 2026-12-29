@@ -208,6 +208,31 @@
       refs: normalizePinRefs(p.refs)
     };
     if (p.secretGroup) out.secretGroup = String(p.secretGroup).slice(0, 60);
+    if (p.zoneId) out.zoneId = String(p.zoneId).slice(0, 64);
+    if (p.zoneName) out.zoneName = String(p.zoneName).slice(0, 80);
+    return out;
+  }
+
+  function normalizeSnapZone(z) {
+    if (!z || typeof z !== "object" || !z.name) return null;
+    var name = String(z.name || "").trim().slice(0, 60);
+    if (!name) return null;
+    var x = clamp01(z.x), y = clamp01(z.y);
+    var w = Math.max(0.008, Math.min(1, r4(Number(z.w) || 0.05)));
+    var h = Math.max(0.008, Math.min(1, r4(Number(z.h) || 0.05)));
+    var out = {
+      id: String(z.id || ("sz_" + name)).slice(0, 64),
+      name: name,
+      kind: /^(room|landmark|zone|object)$/.test(z.kind) ? z.kind : "room",
+      shape: z.shape === "ellipse" ? "ellipse" : "rect",
+      x: x,
+      y: y,
+      w: w,
+      h: h,
+      cx: clamp01(z.cx !== undefined ? z.cx : (x + w / 2)),
+      cy: clamp01(z.cy !== undefined ? z.cy : (y + h / 2))
+    };
+    if (z.secretGroup) out.secretGroup = String(z.secretGroup).trim().slice(0, 60);
     return out;
   }
 
@@ -234,6 +259,7 @@
     var ops = Array.isArray(fogRaw.ops) ? fogRaw.ops.map(normalizeFogOp).filter(Boolean) : [];
     var pins = Array.isArray(raw.pins) ? raw.pins.map(normalizePin).filter(Boolean) : [];
     var overlays = Array.isArray(raw.overlays) ? raw.overlays.map(normalizeOverlay).filter(Boolean) : [];
+    var snapZones = Array.isArray(raw.snapZones) ? raw.snapZones.map(normalizeSnapZone).filter(Boolean) : [];
     return {
       imgId: String(raw.imgId),
       w: Math.max(1, Math.round(+raw.w || 1600)),
@@ -241,14 +267,15 @@
       name: String(raw.name || "地图").slice(0, 100),
       fog: { enabled: !!fogRaw.enabled, ops: ops },
       pins: pins,
-      overlays: overlays
+      overlays: overlays,
+      snapZones: snapZones
     };
   }
 
   /* Strict KP -> PL/OB redaction:
      - Drops hidden pins
      - Drops pins bound to unpublished NPCs, clues, or locations
-     - Strips kpNote from all pins
+     - Strips kpNote from all pins and strips unrevealed secret snapZones / zoneNames
      - Enriches PC/NPC pins with live public names and PC dead state */
   function redactMap(raw, ctx) {
     var m = normalizeMap(raw);
@@ -258,6 +285,28 @@
     var pubClueMap = ctx.pubClueMap || {};
     var pubNpcMap = ctx.pubNpcMap || {};
     var invMap = ctx.invMap || {};
+
+    var outOverlays = (m.overlays || []).filter(function (o) { return o && o.revealed; }).map(function (o) {
+      return { id: o.id, name: o.name, imgId: o.imgId, x: o.x, y: o.y, w: o.w, h: o.h, revealed: true };
+    });
+    var revealedSecMap = {};
+    for (var ri = 0; ri < outOverlays.length; ri++) {
+      if (outOverlays[ri].name) revealedSecMap[String(outOverlays[ri].name).trim()] = 1;
+    }
+    var hiddenZoneIds = {};
+    var outSnapZones = [];
+    for (var zi = 0; zi < (m.snapZones || []).length; zi++) {
+      var sz = m.snapZones[zi];
+      var sg = String(sz.secretGroup || "").trim();
+      if (sg && !revealedSecMap[sg]) {
+        hiddenZoneIds[sz.id] = 1;
+        continue;
+      }
+      outSnapZones.push({
+        id: sz.id, name: sz.name, kind: sz.kind, shape: sz.shape,
+        x: sz.x, y: sz.y, w: sz.w, h: sz.h, cx: sz.cx, cy: sz.cy
+      });
+    }
 
     var outPins = [];
     for (var i = 0; i < m.pins.length; i++) {
@@ -275,6 +324,12 @@
         status: p.status,
         locked: !!p.locked
       };
+      if (p.zoneId && !hiddenZoneIds[p.zoneId]) {
+        dto.zoneId = p.zoneId;
+        if (p.zoneName) dto.zoneName = p.zoneName;
+      } else if (!p.zoneId && p.zoneName) {
+        dto.zoneName = p.zoneName;
+      }
       if (p.kind === "npc") {
         var npcInfo = p.refId ? pubNpcMap[p.refId] : null;
         if (!npcInfo) continue;
@@ -312,10 +367,6 @@
       outPins.push(dto);
     }
 
-    var outOverlays = (m.overlays || []).filter(function (o) { return o && o.revealed; }).map(function (o) {
-      return { id: o.id, name: o.name, imgId: o.imgId, x: o.x, y: o.y, w: o.w, h: o.h, revealed: true };
-    });
-
     return {
       imgId: m.imgId,
       w: m.w,
@@ -326,7 +377,8 @@
         ops: m.fog.enabled ? m.fog.ops.slice() : []
       },
       pins: outPins,
-      overlays: outOverlays
+      overlays: outOverlays,
+      snapZones: outSnapZones
     };
   }
 
@@ -336,15 +388,273 @@
     var ops = Array.isArray(f.ops) ? f.ops : [];
     var pins = Array.isArray(raw.pins) ? raw.pins : [];
     var overlays = Array.isArray(raw.overlays) ? raw.overlays : [];
+    var snapZones = Array.isArray(raw.snapZones) ? raw.snapZones : [];
     var ps = pins.map(function (p) {
       var rs = Array.isArray(p.refs) ? p.refs.map(function (r) { return r.t + r.id + (r.pub === false ? ":0" : ":1"); }).join(",") : "";
-      return [p.id, p.kind, p.refId || "", p.x, p.y, p.label || "", p.liveName || "", p.avatar || "", p.icon || "", p.status || "", p.color || "", p.hidden ? 1 : 0, p.locked ? 1 : 0, p.dead ? 1 : 0, rs].join(".");
+      return [p.id, p.kind, p.refId || "", p.x, p.y, p.label || "", p.liveName || "", p.avatar || "", p.icon || "", p.status || "", p.color || "", p.hidden ? 1 : 0, p.locked ? 1 : 0, p.dead ? 1 : 0, p.zoneId || "", p.zoneName || "", rs].join(".");
     }).join(";");
     var os = overlays.map(function (o) {
       return [o.id, o.imgId, o.revealed ? 1 : 0, o.x, o.y, o.w, o.h].join(".");
     }).join(";");
     var fs = (f.enabled ? "1:" : "0:") + ops.length + ":" + (ops.length ? JSON.stringify(ops[ops.length - 1]).length : 0);
-    return raw.imgId + "|" + fs + "|" + ps + "|" + os;
+    return raw.imgId + "|" + fs + "|" + ps + "|" + os + "|z" + snapZones.length;
+  }
+
+  /* ============================================================
+     Smart Zone Auto-Snap & Zero-Overlap Token Placement
+     - Snaps tokens onto rooms / landmarks / labeled items (both from COC-MAP snapZones and manual loc/prop pins)
+     - Guarantees two tokens NEVER stack/overlap on top of each other
+     - Records resolved zoneId & zoneName on the token for instant location readout
+     ============================================================ */
+  function pointInSnapZone(x, y, z, pad) {
+    pad = pad || 0;
+    if (z.shape === "ellipse") {
+      var rx = Math.max(0.004, z.w / 2 + pad);
+      var ry = Math.max(0.004, z.h / 2 + pad);
+      var nx = (x - z.cx) / rx;
+      var ny = (y - z.cy) / ry;
+      return (nx * nx + ny * ny) <= 1;
+    }
+    return x >= (z.x - pad) && x <= (z.x + z.w + pad) && y >= (z.y - pad) && y <= (z.y + z.h + pad);
+  }
+
+  function clampInsideSnapZone(x, y, z) {
+    var padX = Math.min(z.w * 0.16, 0.014);
+    var padY = Math.min(z.h * 0.16, 0.016);
+    if (z.shape === "ellipse") {
+      var rx = Math.max(0.004, z.w / 2 - padX);
+      var ry = Math.max(0.004, z.h / 2 - padY);
+      var dx = (x - z.cx) / rx;
+      var dy = (y - z.cy) / ry;
+      var len = Math.hypot(dx, dy);
+      if (len > 1) {
+        return { x: z.cx + (dx / len) * rx, y: z.cy + (dy / len) * ry };
+      }
+      return { x: x, y: y };
+    }
+    var minX = z.x + padX, maxX = z.x + z.w - padX;
+    var minY = z.y + padY, maxY = z.y + z.h - padY;
+    return {
+      x: minX <= maxX ? Math.max(minX, Math.min(maxX, x)) : z.cx,
+      y: minY <= maxY ? Math.max(minY, Math.min(maxY, y)) : z.cy
+    };
+  }
+
+  function collectVisibleSnapZones(map, pin, isKp) {
+    var zones = [];
+    var revealedSec = {};
+    var overlays = Array.isArray(map && map.overlays) ? map.overlays : [];
+    for (var oi = 0; oi < overlays.length; oi++) {
+      if (overlays[oi] && overlays[oi].revealed && overlays[oi].name) {
+        revealedSec[String(overlays[oi].name).trim()] = 1;
+      }
+    }
+    var seenNames = {};
+    var explicit = Array.isArray(map && map.snapZones) ? map.snapZones : [];
+    for (var i = 0; i < explicit.length; i++) {
+      var z = normalizeSnapZone(explicit[i]);
+      if (!z) continue;
+      if (!isKp && z.secretGroup && !revealedSec[z.secretGroup]) continue;
+      zones.push(z);
+      seenNames[z.name] = 1;
+    }
+    // Fallback synthetic snap zones from existing loc/prop pins (works even on non-COC-MAP uploaded maps!)
+    var pins = Array.isArray(map && map.pins) ? map.pins : [];
+    for (var pi = 0; pi < pins.length; pi++) {
+      var op = pins[pi];
+      if (!op || (pin && op.id === pin.id)) continue;
+      if (op.x < 0 || op.x > 1 || op.y < 0 || op.y > 1) continue;
+      if (op.kind !== "loc" && op.kind !== "prop") continue;
+      if (!isKp && op.hidden) continue;
+      var pname = String(op.liveName || op.label || "").trim();
+      if (!pname || seenNames[pname]) continue;
+      var zw = op.kind === "loc" ? 0.088 : 0.068;
+      var zh = op.kind === "loc" ? 0.098 : 0.076;
+      zones.push({
+        id: "pinz_" + op.id,
+        name: pname,
+        kind: op.kind === "loc" ? "landmark" : "object",
+        shape: "ellipse",
+        x: clamp01(op.x - zw / 2),
+        y: clamp01(op.y - zh / 2),
+        w: zw,
+        h: zh,
+        cx: clamp01(op.x),
+        cy: clamp01(op.y),
+        fromPin: true
+      });
+    }
+    return zones;
+  }
+
+  function resolveTokenSnap(map, pin, rawX, rawY, opts) {
+    opts = opts || {};
+    var isKp = !!opts.isKp;
+    var x = clampPinCoord(rawX);
+    var y = clampPinCoord(rawY);
+    if (!map || !pin) {
+      return { x: r4(x), y: r4(y), snapped: false, zone: null, zoneId: "", zoneName: "", nudged: false };
+    }
+
+    var mw = Math.max(700, +map.w || 1600);
+    var mh = Math.max(500, +map.h || 1000);
+    // Normalized minimum center-to-center separation (~44px equivalent so circular tokens never overlap)
+    var sepX = Math.max(0.032, Math.min(0.062, 44 / mw));
+    var sepY = Math.max(0.042, Math.min(0.082, 44 / mh));
+
+    // Other pins to avoid overlapping (all movable character tokens + same-layer markers)
+    var others = [];
+    var allPins = Array.isArray(map.pins) ? map.pins : [];
+    for (var i = 0; i < allPins.length; i++) {
+      var o = allPins[i];
+      if (!o || o.id === pin.id) continue;
+      if (!isKp && o.hidden) continue;
+      // Avoid overlapping other character tokens, and avoid stacking dead-center on non-loc pins
+      if (o.kind === "pc" || o.kind === "npc" || o.kind === "kp" || o.kind === pin.kind) {
+        others.push(o);
+      }
+    }
+
+    function isFree(cx, cy, strictSep) {
+      var sx = sepX * (strictSep || 1);
+      var sy = sepY * (strictSep || 1);
+      for (var k = 0; k < others.length; k++) {
+        var dx = (cx - others[k].x) / sx;
+        var dy = (cy - others[k].y) / sy;
+        if (dx * dx + dy * dy < 0.96) return false;
+      }
+      return true;
+    }
+
+    // Dropped in off-map staging tray -> clear map zone, keep anti-overlap inside tray
+    if (x > 1.005 || x < -0.005 || y < -0.005 || y > 1.005) {
+      var tx = x, ty = y, nudgedTray = false;
+      if (!isFree(tx, ty, 0.92)) {
+        for (var tr = 1; tr <= 6; tr++) {
+          var foundT = false;
+          for (var ta = 0; ta < 12; ta++) {
+            var tang = (ta / 12) * Math.PI * 2;
+            var candTx = clampPinCoord(tx + Math.cos(tang) * sepX * tr * 0.95);
+            var candTy = clampPinCoord(ty + Math.sin(tang) * sepY * tr * 0.95);
+            if (isFree(candTx, candTy, 0.92)) {
+              tx = candTx; ty = candTy; nudgedTray = true; foundT = true; break;
+            }
+          }
+          if (foundT) break;
+        }
+      }
+      return { x: r4(tx), y: r4(ty), snapped: false, zone: null, zoneId: "", zoneName: "", nudged: nudgedTray };
+    }
+
+    // Location pins themselves are placed freely (don't snap to other locations)
+    if (pin.kind === "loc") {
+      return { x: r4(x), y: r4(y), snapped: false, zone: null, zoneId: "", zoneName: "", nudged: false };
+    }
+
+    var zones = collectVisibleSnapZones(map, pin, isKp);
+    var interiorHits = [];
+    var marginHits = [];
+    var magPad = 0.022;
+
+    for (var zi = 0; zi < zones.length; zi++) {
+      var z = zones[zi];
+      if (pointInSnapZone(x, y, z, 0)) {
+        interiorHits.push(z);
+      } else if (pointInSnapZone(x, y, z, magPad)) {
+        marginHits.push(z);
+      }
+    }
+
+    var areaOf = function (z) { return Math.max(0.0001, z.w * z.h); };
+    interiorHits.sort(function (a, b) { return areaOf(a) - areaOf(b); });
+    marginHits.sort(function (a, b) {
+      var da = Math.hypot(x - a.cx, y - a.cy);
+      var db = Math.hypot(x - b.cx, y - b.cy);
+      return da - db;
+    });
+
+    var matched = interiorHits[0] || marginHits[0] || null;
+    if (!matched) {
+      // Free placement on open ground — still prevent stacking on top of another token
+      var fx = x, fy = y, nudgedFree = false;
+      if (!isFree(fx, fy, 1)) {
+        for (var fr = 1; fr <= 6; fr++) {
+          var foundF = false;
+          for (var fa = 0; fa < 12; fa++) {
+            var fang = (fa / 12) * Math.PI * 2;
+            var cfx = Math.max(0.02, Math.min(0.98, fx + Math.cos(fang) * sepX * fr));
+            var cfy = Math.max(0.02, Math.min(0.98, fy + Math.sin(fang) * sepY * fr));
+            if (isFree(cfx, cfy, 1)) {
+              fx = cfx; fy = cfy; nudgedFree = true; foundF = true; break;
+            }
+          }
+          if (foundF) break;
+        }
+      }
+      return { x: r4(fx), y: r4(fy), snapped: false, zone: null, zoneId: "", zoneName: "", nudged: nudgedFree };
+    }
+
+    // Compose rich display name: e.g. "主人书房 · 红木书桌" if an object sits inside a room
+    var displayName = matched.name;
+    if (matched.kind === "object") {
+      for (var ri = 0; ri < interiorHits.length; ri++) {
+        var parentRoom = interiorHits[ri];
+        if (parentRoom.id !== matched.id && parentRoom.kind === "room" && parentRoom.name !== matched.name) {
+          displayName = parentRoom.name + " · " + matched.name;
+          break;
+        }
+      }
+    }
+
+    // Snap inside zone bounds cleanly
+    var clamped = clampInsideSnapZone(x, y, matched);
+    var bestX = clamped.x, bestY = clamped.y;
+    var nudged = Math.hypot(bestX - x, bestY - y) > 0.002;
+
+    if (!isFree(bestX, bestY, 1)) {
+      var placed = false;
+      // Pass 1: search non-overlapping slots strictly INSIDE the zone (around drop point, then zone center)
+      var anchors = [{ x: bestX, y: bestY }, { x: matched.cx, y: matched.cy }];
+      for (var ai = 0; ai < anchors.length && !placed; ai++) {
+        var anc = anchors[ai];
+        for (var ring = 0.7; ring <= 4.2 && !placed; ring += 0.65) {
+          var steps = Math.max(8, Math.round(ring * 10));
+          for (var si = 0; si < steps; si++) {
+            var ang = (si / steps) * Math.PI * 2 + ai * 0.4;
+            var cx = anc.x + Math.cos(ang) * sepX * ring;
+            var cy = anc.y + Math.sin(ang) * sepY * ring;
+            if (!pointInSnapZone(cx, cy, matched, -0.003)) continue;
+            if (isFree(cx, cy, 1)) {
+              bestX = cx; bestY = cy; nudged = true; placed = true; break;
+            }
+          }
+        }
+      }
+      // Pass 2: if a small building/object is crowded with multiple tokens, fan them cleanly around its immediate perimeter
+      if (!placed) {
+        for (var hr = 1.05; hr <= 3.6 && !placed; hr += 0.55) {
+          var hSteps = 16;
+          for (var hi = 0; hi < hSteps; hi++) {
+            var hang = (hi / hSteps) * Math.PI * 2 - Math.PI / 2;
+            var hcx = Math.max(0.02, Math.min(0.98, matched.cx + Math.cos(hang) * sepX * hr));
+            var hcy = Math.max(0.02, Math.min(0.98, matched.cy + Math.sin(hang) * sepY * hr));
+            if (isFree(hcx, hcy, 1)) {
+              bestX = hcx; bestY = hcy; nudged = true; placed = true; break;
+            }
+          }
+        }
+      }
+    }
+
+    return {
+      x: r4(bestX),
+      y: r4(bestY),
+      snapped: true,
+      zone: matched,
+      zoneId: matched.id,
+      zoneName: displayName,
+      nudged: nudged
+    };
   }
 
   function togglePropState(pin) {
@@ -1041,6 +1351,59 @@
         ctx.restore();
       }
 
+      // Live snap-zone highlight when dragging a token over a room / landmark / labeled item
+      if (state.drag && state.drag.mode === "pin" && state.drag.moved && state.drag.snapPreview && state.drag.snapPreview.zone) {
+        var spz = state.drag.snapPreview.zone;
+        var spx = state.tx + spz.x * dw;
+        var spy = state.ty + spz.y * dh;
+        var spw = spz.w * dw;
+        var sph = spz.h * dh;
+        ctx.save();
+        ctx.fillStyle = "rgba(242, 207, 116, 0.16)";
+        ctx.strokeStyle = "#ffd96e";
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([6, 4]);
+        if (spz.shape === "ellipse") {
+          ctx.beginPath();
+          ctx.ellipse(spx + spw / 2, spy + sph / 2, Math.max(8, spw / 2), Math.max(8, sph / 2), 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        } else {
+          roundRectPath(ctx, spx, spy, Math.max(12, spw), Math.max(12, sph), 6);
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+        // Ghost landing ring if anti-overlap slot differs from cursor
+        if (state.drag.snapPreview.nudged) {
+          var gPt = normToScreen(state.drag.snapPreview.x, state.drag.snapPreview.y);
+          ctx.beginPath();
+          ctx.arc(gPt.x, gPt.y, 19, 0, Math.PI * 2);
+          ctx.strokeStyle = "rgba(111, 227, 176, 0.9)";
+          ctx.lineWidth = 2;
+          ctx.setLineDash([4, 3]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        var snapTag = "🧲 吸附至：" + (state.drag.snapPreview.zoneName || spz.name);
+        ctx.font = "600 12px 'Microsoft YaHei', sans-serif";
+        var stw = ctx.measureText(snapTag).width;
+        var sbw = stw + 16, sbh = 22;
+        var sbx = Math.max(8, Math.min(sz.w - sbw - 8, spx + spw / 2 - sbw / 2));
+        var sby = Math.max(8, spy - sbh - 6);
+        roundRectPath(ctx, sbx, sby, sbw, sbh, 6);
+        ctx.fillStyle = "rgba(26, 20, 12, 0.94)";
+        ctx.fill();
+        ctx.strokeStyle = "#ffd96e";
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.fillStyle = "#ffe89e";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(snapTag, sbx + sbw / 2, sby + sbh / 2 + 0.5);
+        ctx.restore();
+      }
+
       var fogOn = !!(state.map.fog && state.map.fog.enabled);
       if (fogOn && state.fogDirty) rebuildFog();
 
@@ -1272,6 +1635,7 @@
           var nm = screenToNorm(pt.x, pt.y);
           d.pin.x = r4(clampPinCoord(nm.x));
           d.pin.y = r4(clampPinCoord(nm.y));
+          d.snapPreview = resolveTokenSnap(state.map, d.pin, d.pin.x, d.pin.y, { isKp: state.isKp });
           scheduleDraw();
         }
       } else if (d.mode === "pin_locked") {
@@ -1313,6 +1677,11 @@
         }
       } else if (d.mode === "pin") {
         if (d.moved) {
+          var snapped = resolveTokenSnap(state.map, d.pin, d.pin.x, d.pin.y, { isKp: state.isKp });
+          d.pin.x = snapped.x;
+          d.pin.y = snapped.y;
+          d.pin.zoneId = snapped.zoneId || "";
+          d.pin.zoneName = snapped.zoneName || "";
           state.onPinMove(d.pin);
           if (state.isKp) state.onMapMutate("move_pin");
         } else {
@@ -2030,9 +2399,11 @@
     ensurePcPinsInTray: ensurePcPinsInTray,
     removePcPins: removePcPins,
     normalizePin: normalizePin,
+    normalizeSnapZone: normalizeSnapZone,
     normalizeMap: normalizeMap,
     redactMap: redactMap,
     mapSig: mapSig,
+    resolveTokenSnap: resolveTokenSnap,
     togglePropState: togglePropState,
     resolveDrillTarget: resolveDrillTarget,
     resolveSiblingFloors: resolveSiblingFloors,
