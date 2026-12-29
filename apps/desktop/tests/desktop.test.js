@@ -254,6 +254,59 @@ test('map board engine normalizes coordinates, redacts secrets, toggles prop sta
   assert.equal(d8.loc.id, 'l_hosp');
 });
 
+test('reference cascade collector skips already-public and private refs, handles cycles and NPC locations', () => {
+  const sc = {
+    locations: [
+      {
+        id: 'l_pub', name: '旧书店', revealed: true, refs: [],
+        map: {
+          pins: [
+            { id: 'p1', hidden: false, refs: [{ t: 'c', id: 'c_unpub_1', pub: true }, { t: 'c', id: 'c_priv', pub: false }] },
+            { id: 'p2', hidden: true, refs: [{ t: 'c', id: 'c_from_hidden_pin', pub: true }] }
+          ]
+        }
+      },
+      { id: 'l_sec', name: '地下密室', revealed: false, refs: [{ t: 'c', id: 'c_unpub_2', pub: true }] }
+    ],
+    clues: [
+      { id: 'c_pub', title: '已公开报纸', revealed: true, refs: [{ t: 'c', id: 'c_unpub_3', pub: true }] },
+      { id: 'c_unpub_1', title: '未公开日记', revealed: false, refs: [{ t: 'l', id: 'l_sec', pub: true }, { t: 'c', id: 'c_pub', pub: true }] },
+      { id: 'c_unpub_2', title: '密室契约', revealed: false, refs: [{ t: 'c', id: 'c_unpub_1', pub: true }, { t: 'n', id: 'n_unpub', pub: true }] },
+      { id: 'c_unpub_3', title: '无关未公开', revealed: false, refs: [] },
+      { id: 'c_priv', title: '仅KP关联线索', revealed: false, refs: [] },
+      { id: 'c_from_hidden_pin', title: '隐藏图钉线索', revealed: false, refs: [] }
+    ],
+    npcs: [
+      { id: 'n_pub', name: '店主', appear: [{ loc: 'l_pub', visible: true }], refs: [] },
+      { id: 'n_unpub', name: '黑衣人', hrole: '教徒', appear: [{ loc: 'l_sec', visible: false }], refs: [] },
+      { id: 'n_noloc', name: '神秘声音', appear: [], refs: [] }
+    ]
+  };
+
+  // Already-revealed clue or NPC -> returns empty (never re-prompts!)
+  assert.deepEqual(mapBoard.collectRefCascade(sc, [{ t: 'c', id: 'c_pub' }]), []);
+  assert.deepEqual(mapBoard.collectRefCascade(sc, [{ t: 'n', id: 'n_pub' }]), []);
+
+  // Revealing l_pub collects only visible pin's pub:true ref -> chains c_unpub_1 -> l_sec -> c_unpub_2 -> n_unpub,
+  // skipping c_priv (pub:false), c_from_hidden_pin (hidden pin), c_pub (already revealed), c_unpub_3 (behind already-revealed c_pub),
+  // and safely terminating despite cycle c_unpub_2 -> c_unpub_1
+  const lPubSeeds = mapBoard.itemPublicRefs(sc, 'l', 'l_pub');
+  const cascade = mapBoard.collectRefCascade(sc, lPubSeeds, { ctxLocId: 'l_pub', excludeKeys: { 'l:l_pub': true } });
+  assert.deepEqual(cascade.map(x => `${x.t}:${x.id}`), ['c:c_unpub_1', 'l:l_sec', 'c:c_unpub_2', 'n:n_unpub']);
+  assert.equal(cascade[3].locId, 'l_sec');
+
+  // Unassigned NPC without ctxLocId is flagged needsLoc: true
+  const noLocCascade = mapBoard.collectRefCascade(sc, [{ t: 'n', id: 'n_noloc' }]);
+  assert.equal(noLocCascade.length, 1);
+  assert.equal(noLocCascade[0].needsLoc, true);
+
+  // Unassigned NPC with ctxLocId resolves to ctxLocId and includes ctxLocId if unrevealed
+  const withSecLoc = mapBoard.collectRefCascade(sc, [{ t: 'n', id: 'n_noloc', ctxLocId: 'l_sec' }]);
+  assert.equal(withSecLoc[0].t, 'l');
+  assert.equal(withSecLoc[0].id, 'l_sec');
+  assert.equal(withSecLoc.some(x => x.t === 'n' && x.id === 'n_noloc' && x.locId === 'l_sec' && !x.needsLoc), true);
+});
+
 test('embedded server enforces tokens, streams SSE, isolates private views/whispers, serves audio & web client', async () => {
   const port = await freePort();
   const dir = fs.mkdtempSync(path.join(root, 'tests', 'server-'));

@@ -1105,6 +1105,145 @@
     };
   }
 
+  function isNpcPublicInScenario(sc, n) {
+    if (!n || !Array.isArray(n.appear)) return false;
+    var locs = (sc && Array.isArray(sc.locations)) ? sc.locations : [];
+    for (var i = 0; i < n.appear.length; i++) {
+      var a = n.appear[i];
+      if (!a || !a.visible) continue;
+      for (var j = 0; j < locs.length; j++) {
+        if (locs[j] && locs[j].id === a.loc && locs[j].revealed) return true;
+      }
+    }
+    return false;
+  }
+
+  function findById(arr, id) {
+    if (!Array.isArray(arr) || !id) return null;
+    for (var i = 0; i < arr.length; i++) {
+      if (arr[i] && arr[i].id === id) return arr[i];
+    }
+    return null;
+  }
+
+  function npcTagText(n) {
+    if (!n || !n.hrole) return "";
+    return "（" + n.hrole + "）";
+  }
+
+  function resolveNpcCascadeLocId(sc, n, edgeCtxLocId, fallbackCtxLocId) {
+    var locs = (sc && Array.isArray(sc.locations)) ? sc.locations : [];
+    if (edgeCtxLocId && findById(locs, edgeCtxLocId)) return edgeCtxLocId;
+    var ap = (n && Array.isArray(n.appear)) ? n.appear : [];
+    for (var i = 0; i < ap.length; i++) {
+      var rl = ap[i] ? findById(locs, ap[i].loc) : null;
+      if (rl && rl.revealed) return rl.id;
+    }
+    for (var j = 0; j < ap.length; j++) {
+      var al = ap[j] ? findById(locs, ap[j].loc) : null;
+      if (al) return al.id;
+    }
+    if (fallbackCtxLocId && findById(locs, fallbackCtxLocId)) return fallbackCtxLocId;
+    return null;
+  }
+
+  function itemPublicRefs(sc, t, id) {
+    sc = sc || {};
+    var out = [];
+    function pushPub(arr, ctxLocId) {
+      if (!Array.isArray(arr)) return;
+      for (var i = 0; i < arr.length; i++) {
+        var r = arr[i];
+        if (r && r.id && r.pub !== false && (r.t === "l" || r.t === "c" || r.t === "n")) {
+          out.push({ t: r.t, id: r.id, ctxLocId: ctxLocId || null });
+        }
+      }
+    }
+    if (t === "l") {
+      var l = findById(sc.locations, id);
+      if (!l) return out;
+      pushPub(l.refs, l.id);
+      if (l.map && Array.isArray(l.map.pins)) {
+        for (var p = 0; p < l.map.pins.length; p++) {
+          var pin = l.map.pins[p];
+          if (!pin || pin.hidden) continue;
+          pushPub(pin.refs, l.id);
+        }
+      }
+      return out;
+    }
+    if (t === "c") {
+      var c = findById(sc.clues, id);
+      if (c) pushPub(c.refs, null);
+      return out;
+    }
+    if (t === "n") {
+      var n = findById(sc.npcs, id);
+      if (n) pushPub(n.refs, null);
+      return out;
+    }
+    return out;
+  }
+
+  function collectRefCascade(sc, seedRefs, opts) {
+    sc = sc || {};
+    opts = opts || {};
+    var exclude = opts.excludeKeys || {};
+    var visited = {};
+    var result = [];
+    var queue = Array.isArray(seedRefs) ? seedRefs.slice() : [];
+
+    while (queue.length) {
+      var item = queue.shift();
+      if (!item || !item.id || (item.t !== "l" && item.t !== "c" && item.t !== "n")) continue;
+      var key = item.t + ":" + item.id;
+      if (visited[key] || exclude[key]) continue;
+      visited[key] = true;
+
+      var ctxLoc = item.ctxLocId || opts.ctxLocId || null;
+
+      if (item.t === "l") {
+        var l = findById(sc.locations, item.id);
+        if (!l || l.revealed) continue;
+        result.push({ t: "l", id: l.id, kind: "地点", name: l.name || "无名地点", note: item.note || "" });
+        var lRefs = itemPublicRefs(sc, "l", l.id);
+        for (var li = 0; li < lRefs.length; li++) queue.push(lRefs[li]);
+      } else if (item.t === "c") {
+        var c = findById(sc.clues, item.id);
+        if (!c || c.revealed) continue;
+        result.push({ t: "c", id: c.id, kind: "线索", name: c.title || "无名线索", note: item.note || "" });
+        var cRefs = itemPublicRefs(sc, "c", c.id);
+        for (var ci = 0; ci < cRefs.length; ci++) queue.push(cRefs[ci]);
+      } else if (item.t === "n") {
+        var n = findById(sc.npcs, item.id);
+        if (!n || isNpcPublicInScenario(sc, n)) continue;
+        var locId = resolveNpcCascadeLocId(sc, n, item.ctxLocId || null, opts.ctxLocId || null);
+        var locObj = locId ? findById(sc.locations, locId) : null;
+        if (locObj && !locObj.revealed && !visited["l:" + locObj.id] && !exclude["l:" + locObj.id]) {
+          visited["l:" + locObj.id] = true;
+          result.push({ t: "l", id: locObj.id, kind: "地点", name: locObj.name || "无名地点", note: "（为让 NPC 露面）" });
+          var nlRefs = itemPublicRefs(sc, "l", locObj.id);
+          for (var nli = 0; nli < nlRefs.length; nli++) queue.push(nlRefs[nli]);
+        }
+        result.push({
+          t: "n",
+          id: n.id,
+          kind: "NPC",
+          name: (n.name || "无名 NPC") + npcTagText(n),
+          locId: locObj ? locObj.id : null,
+          locName: locObj ? (locObj.name || "无名地点") : "",
+          needsLoc: !locObj,
+          note: locObj ? ("（将在「" + (locObj.name || "无名地点") + "」公开露面）") : "（尚未分配地点，需先在 NPC 名册分配地点）"
+        });
+        var nRefs = itemPublicRefs(sc, "n", n.id);
+        for (var ni = 0; ni < nRefs.length; ni++) {
+          queue.push({ t: nRefs[ni].t, id: nRefs[ni].id, ctxLocId: locObj ? locObj.id : ctxLoc });
+        }
+      }
+    }
+    return result;
+  }
+
   var api = {
     PROP_PRESETS: PROP_PRESETS,
     normalizeMap: normalizeMap,
@@ -1112,6 +1251,8 @@
     mapSig: mapSig,
     togglePropState: togglePropState,
     resolveDrillTarget: resolveDrillTarget,
+    itemPublicRefs: itemPublicRefs,
+    collectRefCascade: collectRefCascade,
     createBoard: createBoard
   };
 

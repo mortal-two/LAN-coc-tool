@@ -1934,20 +1934,73 @@ function pickOptHtml(p, blank) {
   });
   return s;
 }
-/* NPC 在某个地点露面：地点没公开先公开地点，没分配过就先分配，再点可见——全程走原有函数，播报与同步自动跟上 */
-function publishNpcAt(nid, lid) {
+/* 内部公开辅助（不弹级联确认框，供顺带公开与各公开入口复用） */
+function revealLocCore(id, opts) {
+  opts = opts || {};
+  var l = findIn(state.scenario.locations || [], id);
+  if (!l || l.revealed) return false;
+  l.revealed = true;
+  l.visibleTo = [];
+  l.pubAt = Date.now();
+  var who = (state.scenario.npcs || []).filter(function (n) {
+    return (n.appear || []).some(function (a) { return a.visible && a.loc === id; });
+  });
+  var withTxt = "";
+  if (who.length) withTxt = " · 这里出现了：" + who.map(function (n) { return "「" + esc(n.name || "无名 NPC") + npcHtag(n) + "」"; }).join("、");
+  logShow("展示了你们可以前往的地点：" + esc(l.name || "（无名）") + imgNote(l) + withTxt);
+  if (!opts.silent) { save(); renderLocations(); renderPool(); publishNow(); }
+  return true;
+}
+function revealClueCore(id, opts) {
+  opts = opts || {};
+  var c = findIn(state.scenario.clues || [], id);
+  if (!c || c.revealed) return false;
+  c.revealed = true;
+  c.visibleTo = [];
+  c.pubAt = Date.now();
+  logShow("展示了线索《" + esc(c.title || "（无名）") + "》" + imgNote(c));
+  if (!opts.silent) { save(); renderClues(); renderPool(); publishNow(); }
+  return true;
+}
+function publishNpcAtCore(nid, lid, opts) {
+  opts = opts || {};
   var sc = state.scenario || {};
-  var n = findIn(sc.npcs, nid), l = findIn(sc.locations, lid);
+  var n = findIn(sc.npcs || [], nid), l = findIn(sc.locations || [], lid);
   if (!n || !l) return "";
-  if (!l.revealed) app.revealLoc(lid);
-  n = findIn(state.scenario.npcs, nid);
-  if (!(n.appear || []).some(function (a) { return a.loc === lid; })) app.addNpcAppear(nid, lid);
-  var a = (findIn(state.scenario.npcs, nid).appear || []).filter(function (x) { return x.loc === lid; })[0];
-  if (a && !a.visible) app.toggleNpcAppear(nid, lid);
+  if (!l.revealed) revealLocCore(lid, { silent: true });
+  n.appear = n.appear || [];
+  var a = n.appear.filter(function (x) { return x.loc === lid; })[0];
+  if (!a) { a = { loc: lid, visible: false }; n.appear.push(a); }
+  if (!a.visible) {
+    a.visible = true;
+    logShow(npcSeenNote(n, true, [l.name]));
+  }
+  if (!opts.silent) { save(); renderLocations(); renderNpcs(); renderPool(); publishNow(); }
   return "「" + (n.name || "无名 NPC") + npcHrole(n) + "」已在「" + (l.name || "无名地点") + "」公开露面";
 }
-/* KP 新增任何跳转引用（剧本条目 / 跑团对话 / 地图图钉）统一二次确认：
-   绝不自动公开未公开的地点/线索/NPC；哪怕目标已公开，也要给 KP 弹窗确认后再挂接。 */
+/* NPC 在某个地点露面：地点没公开先公开地点，没分配过就先分配，再点可见，最后汇总检查是否需要顺带公开引用目标 */
+function publishNpcAt(nid, lid) {
+  var sc = state.scenario || {};
+  var n = findIn(sc.npcs || [], nid), l = findIn(sc.locations || [], lid);
+  if (!n || !l) return "";
+  var locWasRev = !!l.revealed;
+  var npcWasPub = kpRefTargetStatus("n", nid).isPub;
+  var msg = publishNpcAtCore(nid, lid);
+  var newly = [];
+  if (!locWasRev) newly.push({ t: "l", id: lid, ctxLocId: lid });
+  if (!npcWasPub) newly.push({ t: "n", id: nid, ctxLocId: lid });
+  if (newly.length) {
+    kpPromptCascadeForRevealed(newly, {
+      sourceLabel: (n.name || "无名 NPC") + npcHtag(n),
+      ctxLocId: lid
+    });
+  }
+  return msg;
+}
+/* KP 跳转引用与顺带公开确认：
+   - 一次弹窗（新建引用）与二次弹窗（顺带公开未公开目标）采用同一套三选确认：取消 / 🔒 暂不公开（仅KP）/ 👁 公开给PL；
+   - 已经公开过的内容（isPub === true）自动跳过，绝不重复弹出；
+   - 仅遍历 pub !== false 的公开引用，严格尊重已设为 🔒 暂不公开的引用。 */
 function kpRefTargetStatus(t, id) {
   var sc = state.scenario || {};
   if (t === "l") {
@@ -1970,13 +2023,135 @@ function kpRefTargetStatus(t, id) {
   return { kind: "条目", name: String(id || ""), isPub: false };
 }
 
+function kpCollectCascadeTargets(seedRefs, opts) {
+  if (window.COC_MAP && typeof window.COC_MAP.collectRefCascade === "function") {
+    return window.COC_MAP.collectRefCascade(state.scenario || {}, seedRefs, opts);
+  }
+  return [];
+}
+
+function kpApplyCascadePublish(items) {
+  var published = [];
+  var list = Array.isArray(items) ? items : [];
+  list.forEach(function (it) {
+    if (it && it.t === "l" && revealLocCore(it.id, { silent: true })) published.push(it);
+  });
+  list.forEach(function (it) {
+    if (it && it.t === "c" && revealClueCore(it.id, { silent: true })) published.push(it);
+  });
+  list.forEach(function (it) {
+    if (it && it.t === "n" && it.locId) {
+      var was = kpRefTargetStatus("n", it.id).isPub;
+      publishNpcAtCore(it.id, it.locId, { silent: true });
+      if (!was && kpRefTargetStatus("n", it.id).isPub) published.push(it);
+    }
+  });
+  if (published.length) {
+    save(); renderAll(); publishNow();
+  }
+  return published;
+}
+
+function kpFormatCascadeLines(items) {
+  return (items || []).map(function (it) {
+    return "• " + it.kind + "：" + it.name + (it.note ? (" " + it.note) : "");
+  }).join("\n");
+}
+
+function kpConfirmCascadePublish(opts, onDecision) {
+  var items = opts.items || [];
+  if (!items.length) {
+    if (typeof onDecision === "function") onDecision("none");
+    return;
+  }
+  var heading = opts.heading || "已选择公开此跳转引用，但以下关联内容目前尚未公开：";
+  var msg = heading + "\n\n" + kpFormatCascadeLines(items) + "\n\n是否将这些需要顺带公开的内容一并公开给玩家（PL）？";
+  var tip = opts.tip || "说明：选「👁 一并公开给PL」会立即同步公开上述内容；选「🔒 暂不公开（仅KP）」则保持上述内容继续隐藏（引用照常保留）；之前已经公开过的内容不会重复弹出。";
+  ui.choose(msg, {
+    title: opts.title || "确认顺带公开关联内容",
+    icon: "🔗",
+    tip: tip,
+    choices: [
+      { label: "取消", value: null, cls: "ghost" },
+      { label: "🔒 暂不公开（仅KP）", value: "private", cls: "ghost" },
+      { label: "👁 一并公开给PL", value: "public", cls: "", primary: true }
+    ]
+  }).then(function (choice) {
+    if (typeof onDecision === "function") onDecision(choice);
+  });
+}
+
+function kpConfirmPublishExistingRef(opts, onApply) {
+  var exclude = {};
+  if (opts.sourceKey) exclude[opts.sourceKey] = true;
+  var cascade = kpCollectCascadeTargets([{ t: opts.t, id: opts.id, ctxLocId: opts.ctxLocId || null }], {
+    ctxLocId: opts.ctxLocId || null,
+    excludeKeys: exclude
+  });
+  if (!cascade.length) {
+    if (typeof onApply === "function") onApply([], []);
+    return;
+  }
+  var info = kpRefTargetStatus(opts.t, opts.id);
+  kpConfirmCascadePublish({
+    heading: "即将公开引用「" + info.kind + "：" + info.name + "」，以下关联内容目前尚未公开：",
+    items: cascade
+  }, function (c2) {
+    if (c2 === null) return;
+    var published = (c2 === "public") ? kpApplyCascadePublish(cascade) : [];
+    if (typeof onApply === "function") onApply(published, c2 === "private" ? cascade : []);
+  });
+}
+
+function kpPromptCascadeForRevealed(itemsSeed, opts) {
+  if (!isKpSide()) return;
+  opts = opts || {};
+  var sc = state.scenario || {};
+  var exclude = Object.assign({}, opts.excludeKeys || {});
+  var seeds = [];
+  (itemsSeed || []).forEach(function (src) {
+    if (!src || !src.t || !src.id) return;
+    exclude[src.t + ":" + src.id] = true;
+    var refs = (window.COC_MAP && typeof window.COC_MAP.itemPublicRefs === "function")
+      ? window.COC_MAP.itemPublicRefs(sc, src.t, src.id)
+      : [];
+    refs.forEach(function (r) {
+      seeds.push({ t: r.t, id: r.id, ctxLocId: r.ctxLocId || src.ctxLocId || opts.ctxLocId || null });
+    });
+  });
+  if (!seeds.length) return;
+  var cascade = kpCollectCascadeTargets(seeds, {
+    ctxLocId: opts.ctxLocId || null,
+    excludeKeys: exclude
+  });
+  if (!cascade.length) return;
+  var srcLabel = opts.sourceLabel || "当前条目";
+  kpConfirmCascadePublish({
+    heading: "「" + srcLabel + "」已公开，其下已选公开的跳转引用还指向以下尚未公开的内容：",
+    items: cascade,
+    tip: "说明：选「👁 一并公开给PL」会立即把上述未公开内容一并公开；选「🔒 暂不公开（仅KP）」或「取消」则只公开当前条目，上述内容继续隐藏；之前已经公开过的内容不会重复弹出。"
+  }, function (c2) {
+    if (c2 === "public") {
+      var published = kpApplyCascadePublish(cascade);
+      var needsLoc = cascade.filter(function (x) { return x.needsLoc; });
+      if (published.length) {
+        flashChip("👁 已顺带公开 " + published.length + " 项关联内容给 PL" + (needsLoc.length ? "（另有未分配地点的 NPC 需手动分配）" : ""));
+      } else if (needsLoc.length) {
+        flashChip("有未分配地点的 NPC 无法直接露面，请先在 NPC 名册分配地点", true);
+      }
+    } else if (c2 === "private") {
+      flashChip("🔒 已保留关联内容为暂不公开（仅 KP 可见）");
+    }
+  });
+}
+
 function kpConfirmAddRef(opts, onDecision) {
   var info = kpRefTargetStatus(opts.t, opts.id);
   var src = opts.sourceLabel || "当前条目";
   var msg = "为「" + src + "」建立跳转引用 → 「" + info.kind + "：" + info.name + "」\n\n是否将这条关联关系立即公开给玩家（PL）？";
   var tip = info.isPub
-    ? "说明：即使目标条目已公开，你也可以先选择「🔒 暂不公开（仅 KP 可见）」来隐藏这条关联关系，之后随时点标签旁的 👁 一键公开。"
-    : "⚠ 目标条目当前【尚未公开】：系统绝不会自动公布该条目。选「🔒 暂不公开」仅 KP 可见；选「👁 公开此引用」后，需等目标条目也手动公开时玩家才会看到。";
+    ? "说明：目标条目已对玩家公开。选「👁 建立并公开给PL」会直接生效（不再重复弹窗）；选「🔒 暂不公开（仅KP）」可先隐藏这条关联关系。"
+    : "说明：目标条目当前尚未公开。选「👁 建立并公开给PL」后，会再弹出一次相同确认框询问是否顺带公开目标内容；选「🔒 暂不公开（仅KP）」则仅 KP 可见。";
   ui.choose(msg, {
     title: "确认新增跳转引用",
     icon: "🔗",
@@ -1987,9 +2162,29 @@ function kpConfirmAddRef(opts, onDecision) {
       { label: "👁 建立并公开给PL", value: "public", cls: "", primary: true }
     ]
   }).then(function (choice) {
-    if ((choice === "public" || choice === "private") && typeof onDecision === "function") {
-      onDecision(choice === "public", info);
+    if (choice === "private") {
+      if (typeof onDecision === "function") onDecision(false, info, [], []);
+      return;
     }
+    if (choice !== "public") return;
+    var exclude = {};
+    if (opts.sourceKey) exclude[opts.sourceKey] = true;
+    var cascade = kpCollectCascadeTargets([{ t: opts.t, id: opts.id, ctxLocId: opts.ctxLocId || null }], {
+      ctxLocId: opts.ctxLocId || null,
+      excludeKeys: exclude
+    });
+    if (!cascade.length) {
+      if (typeof onDecision === "function") onDecision(true, info, [], []);
+      return;
+    }
+    kpConfirmCascadePublish({
+      heading: "已选择公开「" + src + " → " + info.kind + "：" + info.name + "」，以下关联内容目前尚未公开：",
+      items: cascade
+    }, function (c2) {
+      if (c2 === null) return;
+      var published = (c2 === "public") ? kpApplyCascadePublish(cascade) : [];
+      if (typeof onDecision === "function") onDecision(true, info, published, c2 === "private" ? cascade : []);
+    });
   });
 }
 function flushFields(host, upd){ host.querySelectorAll("[data-field]").forEach(function(el){ upd(el.getAttribute("data-id"), el.getAttribute("data-field"), el.value); }); }
@@ -2164,12 +2359,16 @@ app.toggleClueOpen = function(id){ var c=findIn(state.scenario.clues,id); if(c){
 app.toggleAllClues = function(){ var list=state.scenario.clues||[]; if(!list.length) return; var open=list.some(function(c){ return !c.open; }); list.forEach(function(c){ c.open=open; }); save(); renderClues(); flashChip(open?"已展开全部线索":"已收起全部线索"); };
 app.addLocation=function(pid){ var sc=state.scenario; sc.locations=sc.locations||[]; var l={id:uid(),parent:pid||null,refs:[],name:"新地点",desc:"",secret:"",revealed:false,lines:[]}; sc.locations.push(l); save(); renderLocations(); focusRowName("locrow_"+l.id); };
 app.updLoc=function(id,k,v){ var l=findIn(state.scenario.locations,id); if(l){ l[k]=v; save(); } };
-app.revealLoc=function(id){ var l=findIn(state.scenario.locations,id); if(l){ l.revealed=!l.revealed;
-  if (l.revealed) l.pubAt = Date.now();
-  var who = l.revealed ? (state.scenario.npcs||[]).filter(function(n){ return (n.appear||[]).some(function(a){ return a.visible && a.loc===id; }); }) : [];
-  var withTxt = "";
-  if (who.length) withTxt = " · 这里出现了：" + who.map(function(n){ return "「"+esc(n.name||"无名 NPC")+npcHtag(n)+"」"; }).join("、");
-  logShow(l.revealed ? ("展示了你们可以前往的地点："+esc(l.name||"（无名）")+imgNote(l)+withTxt) : ("把地点「"+esc(l.name||"（无名）")+"」收回为机密")); save(); renderLocations(); renderPool(); publishNow(); } };
+app.revealLoc=function(id){ var l=findIn(state.scenario.locations,id); if(!l) return;
+  if (!l.revealed) {
+    revealLocCore(id);
+    kpPromptCascadeForRevealed([{ t: "l", id: id, ctxLocId: id }], { sourceLabel: "地点：" + (l.name || "无名地点"), ctxLocId: id });
+  } else {
+    l.revealed = false;
+    logShow("把地点「"+esc(l.name||"（无名）")+"」收回为机密");
+    save(); renderLocations(); renderPool(); publishNow();
+  }
+};
 app.delLocation=function(id){ var l=findIn(state.scenario.locations,id)||{};
   ui.ask("删除地点「"+(l.name||"（无名）")+"」？", { title:"删除地点", icon:"🗑", ok:"删除", danger:true,
     tip:"它的子地点会一并删除，挂在上面的图片与备团台词也一起清掉。" }).then(function(yes){
@@ -2188,7 +2387,16 @@ app.openLocDisplay=function(){
 app.closeLocDisplay=function(){ $("locDispModal").style.display="none"; };
 app.addClue=function(){ var c={id:uid(),refs:[],title:"新线索",text:"",revealed:false,lines:[],open:true}; state.scenario.clues.push(c); save(); renderClues(); focusRowName("cluerow_"+c.id); };
 app.updClue=function(id,k,v){ var c=findIn(state.scenario.clues,id); if(c){ c[k]=v; save(); } };
-app.toggleClue=function(id){ var c=findIn(state.scenario.clues,id); if(c){ c.revealed=!c.revealed; if (c.revealed) c.pubAt = Date.now(); logShow(c.revealed ? ("展示了线索《"+esc(c.title||"（无名）")+"》"+imgNote(c)) : ("收回了线索《"+esc(c.title||"（无名）")+"》")); save(); renderClues(); renderPool(); publishNow(); } };
+app.toggleClue=function(id){ var c=findIn(state.scenario.clues,id); if(!c) return;
+  if (!c.revealed) {
+    revealClueCore(id);
+    kpPromptCascadeForRevealed([{ t: "c", id: id }], { sourceLabel: "线索：" + (c.title || "无名线索") });
+  } else {
+    c.revealed = false;
+    logShow("收回了线索《"+esc(c.title||"（无名）")+"》");
+    save(); renderClues(); renderPool(); publishNow();
+  }
+};
 app.delClue=function(id){ var c=findIn(state.scenario.clues,id)||{};
   ui.ask("删除线索《"+(c.title||"（无名）")+"》？", { title:"删除线索", icon:"🗑", ok:"删除", danger:true,
     tip:"正文、图片和挂着的索引一起删除；已公开给玩家的记录不会被追回。" }).then(function(yes){
@@ -2984,10 +3192,17 @@ app.addNpcAppear = function (nid, lid) {
 app.toggleNpcAppear = function (nid, lid) {
   var n = findIn(state.scenario.npcs, nid); if (!n) return;
   var a = (n.appear || []).filter(function (x) { return x.loc === lid; })[0]; if (!a) return;
+  var wasPub = kpRefTargetStatus("n", nid).isPub;
   a.visible = !a.visible;
   var l = findIn(state.scenario.locations, lid) || {};
   logShow(npcSeenNote(n, a.visible, [l.name]));
   save(); renderNpcs(); renderPool(); publishNow();
+  if (!wasPub && kpRefTargetStatus("n", nid).isPub) {
+    kpPromptCascadeForRevealed([{ t: "n", id: nid, ctxLocId: lid }], {
+      sourceLabel: "NPC：" + (n.name || "无名 NPC") + npcHtag(n),
+      ctxLocId: lid
+    });
+  }
 };
 app.delNpcAppear = function (nid, lid) { var n = findIn(state.scenario.npcs, nid); if (!n) return; n.appear = (n.appear || []).filter(function (x) { return x.loc !== lid; }); save(); renderNpcs(); };
 app.setNpcVisibleAll = function (nid, on) {
@@ -2996,20 +3211,37 @@ app.setNpcVisibleAll = function (nid, on) {
   if (!ap.length) { flashChip("这条 NPC 还没分配到地点：先在上面选地点，玩家才看得到", true); return; }
   var changed = ap.filter(function (a) { return !!a.visible !== on; });
   if (!changed.length) { flashChip(on ? "该 NPC 在所有已分配地点都已经是可见的" : "该 NPC 本来就没对玩家公开", true); return; }
+  var wasPub = kpRefTargetStatus("n", nid).isPub;
   ap.forEach(function (a) { a.visible = on; });
   logShow(npcSeenNote(n, on, locNamesOf(changed)));
   save(); renderNpcs(); renderPool(); publishNow();
+  if (on && !wasPub && kpRefTargetStatus("n", nid).isPub) {
+    kpPromptCascadeForRevealed([{ t: "n", id: nid }], {
+      sourceLabel: "NPC：" + (n.name || "无名 NPC") + npcHtag(n)
+    });
+  }
 };
 /* 「仅」：只在这个地点露面——这里公开，其他已公开的地点一起收回，省得先收回再挑 */
 app.showNpcOnlyAt = function (nid, lid) {
   var n = findIn(state.scenario.npcs, nid); if (!n || !lid) return;
+  var l = findIn(state.scenario.locations, lid);
+  var locWasRev = !!(l && l.revealed);
+  var npcWasPub = kpRefTargetStatus("n", nid).isPub;
   var others = (n.appear || []).filter(function (a) { return a.loc !== lid && a.visible; });
   var names = locNamesOf(others);
   if (others.length) logShow(npcSeenNote(n, false, names));
   others.forEach(function (a) { a.visible = false; });
-  var msg = publishNpcAt(nid, lid);
-  save(); renderNpcs(); renderPool(); publishNow();
+  var msg = publishNpcAtCore(nid, lid);
   flashChip(msg + (others.length ? "；同时收回 " + others.length + " 个地点：" + names.filter(Boolean).map(function (s) { return "「" + s + "」"; }).join("、") : "；他没有别处需要收回"));
+  var newly = [];
+  if (!locWasRev && l) newly.push({ t: "l", id: lid, ctxLocId: lid });
+  if (!npcWasPub) newly.push({ t: "n", id: nid, ctxLocId: lid });
+  if (newly.length) {
+    kpPromptCascadeForRevealed(newly, {
+      sourceLabel: "NPC：" + (n.name || "无名 NPC") + npcHtag(n),
+      ctxLocId: lid
+    });
+  }
 };
 
 /* ---- PL-local encounter memory ---- */
@@ -3085,12 +3317,15 @@ function refChips(ownerId, refs, p, delKind, ctx, own) {
   refs.forEach(function (r, i) {
     var info = refInfo(r, p);
     var isPriv = !own && r.pub === false;
+    var waitTarget = !own && !isPriv && isKpSide() && !kpRefTargetStatus(r.t, r.id).isPub;
     var op = info.ok ? "" : ";opacity:.5";
     var lab = info.kind + "：" + info.label;
     var cls = "chip" + (own ? " own" : (isPriv ? " ref-priv" : ""));
     var pre = own ? "✎ " : (isPriv ? "🔒 " : "");
+    var suf = waitTarget ? " ·待目标公开" : "";
     var canTogglePub = !own && delKind && delKind !== "note" && isKpSide();
-    s += '<span class="refpair"><span class="' + cls + '" style="cursor:pointer' + op + '" data-jump="' + ctx + '|' + r.t + '|' + r.id + '" title="' + esc(lab + (isPriv ? "（仅KP可见，未公开给PL）" : "")) + '">' + pre + esc(lab) + "</span>" +
+    var tipTitle = lab + (isPriv ? "（仅KP可见，未公开给PL）" : waitTarget ? "（引用已公开，目标条目尚未公开，玩家暂不可见）" : "");
+    s += '<span class="refpair"><span class="' + cls + '" style="cursor:pointer' + op + '" data-jump="' + ctx + '|' + r.t + '|' + r.id + '" title="' + esc(tipTitle) + '">' + pre + esc(lab + suf) + "</span>" +
       (canTogglePub ? '<button class="sm ghost" data-togref="' + delKind + "|" + ownerId + "|" + i + '" title="' + (isPriv ? '点击公开此关联引用给 PL' : '点击隐藏此关联引用（仅KP可见）') + '" style="padding:2px 6px">' + (isPriv ? "👁" : "🔒") + "</button>" : "") +
       (delKind ? '<button class="sm ghost" data-delref="' + delKind + "|" + ownerId + "|" + i + '" title="移除该索引" style="padding:2px 7px">×</button>' : "") + "</span>";
   });
@@ -3098,7 +3333,7 @@ function refChips(ownerId, refs, p, delKind, ctx, own) {
 }
 function refPicker(ownerId, p, addKind, label) {
   var s = '<div class="row" style="margin-top:8px;align-items:flex-end"><div style="flex:1;min-width:180px"><label>' + (label || "给这条内容挂上 地点 / 线索 / NPC 索引（点索引即可跳转）") + "</label>";
-  /* owner 本身是地点时，NPC 的公开状态就看他在这个地点露没露脸——索引时自动公开的也是这个地点的他 */
+  /* owner 本身是地点时，NPC 的公开状态就看他在这个地点露没露脸——顺带公开时也以这个地点为准 */
   s += '<select data-addref="' + addKind + "|" + ownerId + '">' + pickOptHtml(pubPick(p, addKind === "loc" ? ownerId : null), '<option value="">— 选择要跳转的目标 —</option>');
   return s + "</select></div></div>";
 }
@@ -3114,7 +3349,7 @@ function bindRefControls(host, rerender, flush) {
       app.addIndexRef(o[0], o[1], a[0], a[1], rerender);
     };
   });
-  host.querySelectorAll("[data-togref]").forEach(function (b) { b.onclick = function () { var o = b.getAttribute("data-togref").split("|"); if (flush) flush(); app.toggleIndexRefPub(o[0], o[1], parseInt(o[2], 10)); if (rerender) rerender(); }; });
+  host.querySelectorAll("[data-togref]").forEach(function (b) { b.onclick = function () { var o = b.getAttribute("data-togref").split("|"); if (flush) flush(); app.toggleIndexRefPub(o[0], o[1], parseInt(o[2], 10), rerender); }; });
   host.querySelectorAll("[data-delref]").forEach(function (b) { b.onclick = function () { var o = b.getAttribute("data-delref").split("|"); if (flush) flush(); app.delIndexRef(o[0], o[1], parseInt(o[2], 10)); if (rerender) rerender(); }; });
 }
 var SCN_ARR = { loc: "locations", clue: "clues", npc: "npcs" };
@@ -3132,24 +3367,54 @@ app.addIndexRef = function (kind, ownerId, t, id, onDone) {
     flashChip("该跳转引用已存在");
     return;
   }
+  var srcPrefix = kind === "loc" ? "l" : kind === "clue" ? "c" : "n";
   var srcLabel = (kind === "loc" ? "地点：" : kind === "clue" ? "线索：" : "NPC：") + (it.name || it.title || "当前条目");
-  kpConfirmAddRef({ sourceLabel: srcLabel, t: t, id: id }, function (isPublic) {
+  kpConfirmAddRef({
+    sourceLabel: srcLabel,
+    sourceKey: srcPrefix + ":" + ownerId,
+    ctxLocId: kind === "loc" ? ownerId : null,
+    t: t,
+    id: id
+  }, function (isPublic, info, published, keptPriv) {
     it.refs = it.refs || [];
     if (!it.refs.some(function (r) { return r.t === t && r.id === id; })) it.refs.push({ t: t, id: id, pub: !!isPublic });
     save(); publishNow();
-    if (typeof onDone === "function") onDone();
-    flashChip(isPublic ? "👁 已建立跳转引用并公开给 PL" : "🔒 已建立跳转引用（暂不公开，仅 KP 可见）");
+    if (published && published.length) renderAll();
+    else if (typeof onDone === "function") onDone();
+    if (!isPublic) flashChip("🔒 已建立跳转引用（暂不公开，仅 KP 可见）");
+    else if (published && published.length) flashChip("👁 已建立公开引用，并顺带公开 " + published.length + " 项关联内容给 PL");
+    else if (keptPriv && keptPriv.length) flashChip("👁 已建立公开引用（关联目标保持暂不公开，待手动公开后对 PL 生效）");
+    else flashChip("👁 已建立跳转引用并公开给 PL");
   });
 };
-app.toggleIndexRefPub = function (kind, ownerId, idx) {
+app.toggleIndexRefPub = function (kind, ownerId, idx, onDone) {
   if (!isKpSide()) return;
   var arrName = SCN_ARR[kind]; if (!arrName) return;
   var it = findIn(state.scenario[arrName] || [], ownerId);
   if (!it || !Array.isArray(it.refs) || !it.refs[idx]) return;
   var r = it.refs[idx];
-  r.pub = (r.pub === false);
-  save(); publishNow();
-  flashChip(r.pub ? "👁 该跳转引用已公开给 PL" : "🔒 该跳转引用已设为仅 KP 可见");
+  if (r.pub !== false) {
+    r.pub = false;
+    save(); publishNow();
+    if (typeof onDone === "function") onDone();
+    flashChip("🔒 该跳转引用已设为仅 KP 可见");
+    return;
+  }
+  var srcPrefix = kind === "loc" ? "l" : kind === "clue" ? "c" : "n";
+  kpConfirmPublishExistingRef({
+    sourceKey: srcPrefix + ":" + ownerId,
+    ctxLocId: kind === "loc" ? ownerId : null,
+    t: r.t,
+    id: r.id
+  }, function (published, keptPriv) {
+    r.pub = true;
+    save(); publishNow();
+    if (published && published.length) renderAll();
+    else if (typeof onDone === "function") onDone();
+    if (published && published.length) flashChip("👁 已公开此引用，并顺带公开 " + published.length + " 项关联内容给 PL");
+    else if (keptPriv && keptPriv.length) flashChip("👁 已设为公开引用（关联目标保持暂不公开，待手动公开后生效）");
+    else flashChip("👁 该跳转引用已公开给 PL");
+  });
 };
 app.delIndexRef = function (kind, ownerId, idx) {
   if (kind === "note") {
@@ -3349,7 +3614,8 @@ function renderNlComposer() {
       ? '<span class="dim">已挂索引：</span>' + NLREFS.map(function (r, i) {
           var info = refInfo(r, p);
           var isPriv = isKpSide() && r.pub === false;
-          return '<span class="refpair"><span class="chip' + (isPriv ? " ref-priv" : (info.ok ? "" : " on")) + '" style="cursor:pointer" data-jump="scn|' + r.t + "|" + r.id + '">' + (isPriv ? "🔒 " : "") + esc(info.kind + "：" + info.label) + (info.ok ? "" : "（已失效）") + "</span>" +
+          var waitTarget = isKpSide() && !isPriv && !kpRefTargetStatus(r.t, r.id).isPub;
+          return '<span class="refpair"><span class="chip' + (isPriv ? " ref-priv" : (info.ok ? "" : " on")) + '" style="cursor:pointer" data-jump="scn|' + r.t + "|" + r.id + '">' + (isPriv ? "🔒 " : "") + esc(info.kind + "：" + info.label + (waitTarget ? " ·待目标公开" : "")) + (info.ok ? "" : "（已失效）") + "</span>" +
             (isKpSide() ? '<button class="sm ghost" data-nltog="' + i + '" title="' + (isPriv ? '改为公开给PL' : '改为仅KP可见') + '" style="padding:2px 6px">' + (isPriv ? "👁" : "🔒") + "</button>" : "") +
             '<button class="sm ghost" data-nldel="' + i + '" title="移除" style="padding:2px 7px">×</button></span>';
         }).join("")
@@ -3382,10 +3648,14 @@ app.nlAddRef = function (t, id) {
     return;
   }
   if (isKpSide()) {
-    kpConfirmAddRef({ sourceLabel: "本条跑团对话", t: t, id: id }, function (isPublic) {
+    var locInMsg = t === "n" ? (NLREFS.filter(function (r) { return r.t === "l"; })[0] || {}).id : null;
+    kpConfirmAddRef({ sourceLabel: "本条跑团对话", ctxLocId: locInMsg || null, t: t, id: id }, function (isPublic, info, published, keptPriv) {
       if (!NLREFS.some(function (r) { return r.t === t && r.id === id; })) NLREFS.push({ t: t, id: id, pub: !!isPublic });
       renderNlComposer();
-      flashChip(isPublic ? "👁 已挂接引用到当前对话（对 PL 可见）" : "🔒 已挂接引用到当前对话（暂不公开，仅 KP 可见）");
+      if (!isPublic) flashChip("🔒 已挂接引用到当前对话（暂不公开，仅 KP 可见）");
+      else if (published && published.length) flashChip("👁 已挂接公开引用，并顺带公开 " + published.length + " 项关联内容给 PL");
+      else if (keptPriv && keptPriv.length) flashChip("👁 已挂接公开引用（关联目标保持暂不公开，待手动公开后生效）");
+      else flashChip("👁 已挂接引用到当前对话（对 PL 可见）");
     });
     return;
   }
@@ -3394,8 +3664,22 @@ app.nlAddRef = function (t, id) {
 };
 app.nlToggleRef = function (i) {
   if (!isKpSide() || !NLREFS[i]) return;
-  NLREFS[i].pub = (NLREFS[i].pub === false);
-  renderNlComposer();
+  var r = NLREFS[i];
+  if (r.pub !== false) {
+    r.pub = false;
+    renderNlComposer();
+    flashChip("🔒 该对话引用已设为仅 KP 可见");
+    return;
+  }
+  var locInMsg = r.t === "n" ? (NLREFS.filter(function (x) { return x.t === "l"; })[0] || {}).id : null;
+  kpConfirmPublishExistingRef({ ctxLocId: locInMsg || null, t: r.t, id: r.id }, function (published, keptPriv) {
+    if (!NLREFS[i]) return;
+    NLREFS[i].pub = true;
+    renderNlComposer();
+    if (published && published.length) flashChip("👁 已公开该对话引用，并顺带公开 " + published.length + " 项关联内容给 PL");
+    else if (keptPriv && keptPriv.length) flashChip("👁 已设为公开引用（关联目标保持暂不公开）");
+    else flashChip("👁 该对话引用已公开给 PL");
+  });
 };
 app.nlDelRef = function (i) { NLREFS.splice(i, 1); renderNlComposer(); };
 app.nlClear = function () { NLREFS = []; NLIMGS.slice().forEach(function (m) { imgDrop(m.id); }); NLIMGS = []; var ta = $("nlText"); if (ta) ta.value = ""; renderNlComposer(); };
@@ -6753,6 +7037,7 @@ app.clearTargetVis = function (kind, itemId) {
   if (!isKpSide()) return;
   var arr = kind === "clue" ? (state.scenario.clues || []) : (state.scenario.locations || []);
   var item = findIn(arr, itemId); if (!item) return;
+  var wasRev = !!item.revealed;
   item.visibleTo = [];
   item.revealed = true;
   item.pubAt = Date.now();
@@ -6760,6 +7045,13 @@ app.clearTargetVis = function (kind, itemId) {
   if (kind === "clue") renderClues(); else renderLocations();
   publishNow();
   flashChip("已切换为全员公开");
+  if (!wasRev) {
+    var t = kind === "clue" ? "c" : "l";
+    kpPromptCascadeForRevealed([{ t: t, id: itemId, ctxLocId: t === "l" ? itemId : null }], {
+      sourceLabel: (t === "c" ? "线索：" : "地点：") + (item.name || item.title || "当前条目"),
+      ctxLocId: t === "l" ? itemId : null
+    });
+  }
 };
 
 /* ---- Whisper Target Selectors (Play Talk & OOC Chat) ---- */
@@ -7789,8 +8081,10 @@ function renderMapInspector() {
     pinRefsList.map(function (r, idx) {
       var ri = refInfo(r, state.scenario || {});
       var isPriv = r.pub === false;
+      var waitTarget = !isPriv && !kpRefTargetStatus(r.t, r.id).isPub;
       var lbl = (ri ? (ri.kind + "：" + ri.label) : (r.t + ":" + r.id));
-      return '<span class="refpair"><button type="button" class="map-pin-ref-chip' + (isPriv ? ' priv' : '') + '" onclick="app.jmp(\'scn\',\'' + r.t + '\',\'' + r.id + '\')" title="' + esc(lbl + (isPriv ? "（仅KP可见）" : "（已公开给PL）")) + '">' + (isPriv ? "🔒 " : "") + esc(lbl) + ' ▸</button>' +
+      var tip = lbl + (isPriv ? "（仅KP可见）" : waitTarget ? "（引用已公开，目标条目尚未公开）" : "（已公开给PL）");
+      return '<span class="refpair"><button type="button" class="map-pin-ref-chip' + (isPriv ? ' priv' : '') + '" onclick="app.jmp(\'scn\',\'' + r.t + '\',\'' + r.id + '\')" title="' + esc(tip) + '">' + (isPriv ? "🔒 " : "") + esc(lbl + (waitTarget ? " ·待目标公开" : "")) + ' ▸</button>' +
         '<button type="button" class="sm ghost" style="padding:1px 6px;min-height:22px" title="' + (isPriv ? '一键公开此引用给PL' : '隐藏此引用（仅KP可见）') + '" onclick="app.mapPinToggleRef(\'' + sel.id + '\',' + idx + ')">' + (isPriv ? "👁" : "🔒") + '</button>' +
         '<button type="button" class="sm ghost" style="padding:1px 6px;min-height:22px" title="移除引用" onclick="app.mapPinDelRef(\'' + sel.id + '\',' + idx + ')">×</button></span>';
     }).join("") +
@@ -8031,9 +8325,12 @@ app.mapProjectCurrent = function () {
       title: "公开并投放地图", icon: "📺", ok: "公开并投放"
     }).then(function (yes) {
       if (!yes) return;
-      loc.revealed = true;
-      loc.pubAt = Date.now();
+      revealLocCore(loc.id, { silent: true });
       doProject();
+      kpPromptCascadeForRevealed([{ t: "l", id: loc.id, ctxLocId: loc.id }], {
+        sourceLabel: "地点：" + (loc.name || "无名地点"),
+        ctxLocId: loc.id
+      });
     });
   } else {
     doProject();
@@ -8150,13 +8447,28 @@ app.mapPinAddRef = function (pinId, rawVal) {
   }
   var pinMeta = mapResolvePinMeta(pin);
   var srcLabel = "地图图钉：" + (pinMeta.text || pin.label || "标记");
-  kpConfirmAddRef({ sourceLabel: srcLabel, t: t, id: id }, function (isPublic) {
+  var pinSrcKey = (pin.refId && (pin.kind === "loc" || pin.kind === "clue" || pin.kind === "npc"))
+    ? ((pin.kind === "loc" ? "l" : pin.kind === "clue" ? "c" : "n") + ":" + pin.refId)
+    : null;
+  kpConfirmAddRef({
+    sourceLabel: srcLabel,
+    sourceKey: pinSrcKey,
+    ctxLocId: loc.id,
+    t: t,
+    id: id
+  }, function (isPublic, info, published, keptPriv) {
     pin.refs = Array.isArray(pin.refs) ? pin.refs : [];
     if (!pin.refs.some(function (r) { return r && r.t === t && r.id === id; })) {
       pin.refs.push({ t: t, id: id, pub: !!isPublic });
     }
-    save(); renderMapView(); publishNow();
-    flashChip(isPublic ? "👁 已为图钉建立跳转引用并公开给 PL" : "🔒 已为图钉建立跳转引用（暂不公开，仅 KP 可见）");
+    save();
+    if (published && published.length) renderAll();
+    else renderMapView();
+    publishNow();
+    if (!isPublic) flashChip("🔒 已为图钉建立跳转引用（暂不公开，仅 KP 可见）");
+    else if (published && published.length) flashChip("👁 已建立公开图钉引用，并顺带公开 " + published.length + " 项关联内容给 PL");
+    else if (keptPriv && keptPriv.length) flashChip("👁 已建立公开图钉引用（关联目标保持暂不公开，待手动公开后生效）");
+    else flashChip("👁 已为图钉建立跳转引用并公开给 PL");
   });
 };
 app.mapPinToggleRef = function (pinId, idx) {
@@ -8164,9 +8476,31 @@ app.mapPinToggleRef = function (pinId, idx) {
   var loc = mapFindLoc(MAP_UI.locId); if (!loc || !loc.map) return;
   var pin = (loc.map.pins || []).filter(function (p) { return p.id === pinId; })[0];
   if (!pin || !Array.isArray(pin.refs) || !pin.refs[idx]) return;
-  pin.refs[idx].pub = (pin.refs[idx].pub === false);
-  save(); renderMapView(); publishNow();
-  flashChip(pin.refs[idx].pub ? "👁 该图钉跳转引用已公开给 PL" : "🔒 该图钉跳转引用已设为仅 KP 可见");
+  var r = pin.refs[idx];
+  if (r.pub !== false) {
+    r.pub = false;
+    save(); renderMapView(); publishNow();
+    flashChip("🔒 该图钉跳转引用已设为仅 KP 可见");
+    return;
+  }
+  var pinSrcKey = (pin.refId && (pin.kind === "loc" || pin.kind === "clue" || pin.kind === "npc"))
+    ? ((pin.kind === "loc" ? "l" : pin.kind === "clue" ? "c" : "n") + ":" + pin.refId)
+    : null;
+  kpConfirmPublishExistingRef({
+    sourceKey: pinSrcKey,
+    ctxLocId: loc.id,
+    t: r.t,
+    id: r.id
+  }, function (published, keptPriv) {
+    r.pub = true;
+    save();
+    if (published && published.length) renderAll();
+    else renderMapView();
+    publishNow();
+    if (published && published.length) flashChip("👁 已公开图钉引用，并顺带公开 " + published.length + " 项关联内容给 PL");
+    else if (keptPriv && keptPriv.length) flashChip("👁 已设为公开图钉引用（关联目标保持暂不公开）");
+    else flashChip("👁 该图钉跳转引用已公开给 PL");
+  });
 };
 app.mapPinDelRef = function (pinId, idx) {
   if (!isKpSide()) return;
