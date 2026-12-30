@@ -82,7 +82,7 @@
 <button id="mapLauncher" class="map-float-launcher" onclick="app.mapFloatToggle()" title="打开 / 收起全局悬浮互动地图（可在任意页面边看边操作）">🗺 互动地图</button>
 <div class="float-dock" aria-label="快捷工具坞">
   <button id="modLauncher" class="kp-only" onclick="app.modToggle()" title="把这个团本的模组原文（Word / PDF）挂在右边读">📖 原文</button>
-  <button id="noteLauncher" class="pl-only ob-hide" onclick="app.noteToggle()" title="本机记事本：仅存本机，不发给 KP">📝 笔记</button>
+  <button id="noteLauncher" class="ob-hide" onclick="app.noteToggle()" title="本机随手便签：仅存本机，绝不同步">📝 笔记</button>
   <button id="boardLauncher" onclick="app.boardToggle()" title="侦探红线推理白板（无限画布 · 全员实时协作）">📌 推理墙</button>
   <button id="audioLauncher" onclick="app.audioToggle()" title="氛围音效、多轨音景与 BGM 同步板">🎵 音效</button>
   <button id="chatLauncher" onclick="app.chatToggle()" title="场外聊天与小纸条">💬 聊天</button>
@@ -250,9 +250,9 @@
   <div id="modBody"></div>
   <input type="file" id="modPickInput" accept=".docx,.pdf,.txt,.md,.markdown,.doc" style="display:none" onchange="app.modUsePick(this)">
 </div>
-<div id="noteDrawer" class="pl-only ob-hide" ondragover="return app.noteDrag(event)" ondragleave="app.noteDragEnd(event)" ondrop="return app.noteDropFile(event)">
+<div id="noteDrawer" class="ob-hide" ondragover="return app.noteDrag(event)" ondragleave="app.noteDragEnd(event)" ondrop="return app.noteDropFile(event)">
   <div class="mod-hd" id="noteHead" onmousedown="return app.noteGrab(event)">
-    <b>笔记</b><span id="noteSaved">还没写</span>
+    <b id="noteTitle">笔记</b><span id="noteSaved">还没写</span>
     <button class="sm ghost mod-x" id="noteX" onclick="app.noteToggle(false)" title="收起（下次点右下角「📝 笔记」）">×</button>
   </div>
   <div class="mod-bar">

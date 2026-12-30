@@ -75,10 +75,14 @@ function initCampaigns(){
   ensureNet(CUR);
 }
 function setCur(slug){
+  if (typeof app !== "undefined" && typeof app.noteBlur === "function") { try { app.noteBlur(); } catch (e) {} }
   CUR=findCampBySlug(slug); ensureNet(CUR);
   try{ localStorage.setItem(LS_CAMP+"#cur", slug); }catch(e){}
   if (window.COC_MEDIA && CUR) {
     window.COC_MEDIA.hydrateBucket(PKG, CUR.slug, function(){ try{ bindImgs(document); }catch(e){} });
+  }
+  if (typeof isKpSide === "function" && isKpSide() && typeof noteLoad === "function" && typeof noteRender === "function") {
+    try { noteLoad(); noteRender(); } catch (e) {}
   }
 }
 
@@ -5404,7 +5408,11 @@ app.modDropFile = function (e) {
    存的只有本机 localStorage 三个键：note_v1（正文 + 贴图清单 + 上次保存时间）、note_img_v1#<id>（每张贴图的缩略数据）、
    note_ui_v1（抽屉还是悬浮窗和位置大小）。它不在 state 里，所以团本存档、快照、导出日志、联机下发都带不上它；
    「复制」只写剪贴板，不生成任何文件。 */
-function noteOk(){ return MODE === "pl"; }
+function noteOk(){ return MODE === "pl" || MODE === "kp"; }
+function noteStoreKey(){
+  return isKpSide() ? (NOTE_KEY + "_" + ((CUR && CUR.slug) || "default")) : NOTE_KEY;
+}
+function noteLabelText(){ return isKpSide() ? "🗒 KP 暗记" : "📝 笔记"; }
 function noteImgKey(id){ return NOTE_IMG + "#" + id; }
 function noteImgGet(id){
   if (!id) return "";
@@ -5429,7 +5437,8 @@ function noteImgBytes(){
 }
 function noteCount(){ return (NOTE.text || "").length; }
 function noteLoad(){
-  var o = null; try { o = JSON.parse(localStorage.getItem(NOTE_KEY) || "null"); } catch (e) {}
+  NOTE.text = ""; NOTE.imgs = []; NOTE.at = 0; NOTE.pending = false; NOTE.full = false;
+  var o = null; try { o = JSON.parse(localStorage.getItem(noteStoreKey()) || "null"); } catch (e) {}
   if (!o || typeof o !== "object") return;
   NOTE.text = String(o.text || "");
   NOTE.imgs = Array.isArray(o.imgs) ? o.imgs.filter(function (m) { return m && m.id; }) : [];
@@ -5439,15 +5448,18 @@ function noteSave(){
   if (!noteOk()) return false;
   NOTE.pending = false;
   var ts = Date.now();
-  try { localStorage.setItem(NOTE_KEY, JSON.stringify({ text: NOTE.text, imgs: NOTE.imgs, at: ts })); NOTE.at = ts; NOTE.full = false; }
+  try { localStorage.setItem(noteStoreKey(), JSON.stringify({ text: NOTE.text, imgs: NOTE.imgs, at: ts })); NOTE.at = ts; NOTE.full = false; }
   catch (e) { NOTE.full = true; }          /* 本机存储满了：文字留在屏幕上，别装作存好了 */
   notePaint();
-  if (typeof scheduleCloudBackup === "function") scheduleCloudBackup();
+  if (!isKpSide() && typeof scheduleCloudBackup === "function") scheduleCloudBackup();
   return !NOTE.full;
 }
 function noteStatus(msg, bad){
   var s = $("noteStatus"); if (!s) return;
-  s.textContent = msg || "「贴图」选图、Ctrl+V 粘截图、图片也能直接拖进来 · 这本笔记只存本机：不发 KP、不进团本存档和快照、导出日志里也没有";
+  var def = isKpSide()
+    ? "「贴图」选图、Ctrl+V 粘截图、图片也能直接拖进来 · 仅 KP 本机按团本保存：绝不同步给玩家、不进导出日志"
+    : "「贴图」选图、Ctrl+V 粘截图、图片也能直接拖进来 · 这本笔记只存本机：不发 KP、不进团本存档和快照、导出日志里也没有";
+  s.textContent = msg || def;
   s.className = bad ? "bad" : "";
 }
 function notePaint(){
@@ -5457,11 +5469,24 @@ function notePaint(){
     : NOTE.at ? "已存本机 · " + modWhen(NOTE.at) + " · " + noteCount() + " 字 · " + NOTE.imgs.length + " 张贴图"
     : (noteCount() || NOTE.imgs.length ? "还没存上" : "还没写");
   var l = $("noteLauncher");
-  if (l) l.innerHTML = "📝 笔记" + (noteCount() || NOTE.imgs.length ? '<span class="dot"></span>' : "");
+  if (l) {
+    l.innerHTML = noteLabelText() + (noteCount() || NOTE.imgs.length ? '<span class="dot"></span>' : "");
+    l.title = isKpSide()
+      ? "KP 现场暗记便签：按团本仅存本机，绝不同步给玩家（适合随手记好感、偷藏物品、临时伏笔）"
+      : "本机记事本：仅存本机，不发给 KP";
+  }
+  var nt = $("noteTitle");
+  if (nt) nt.textContent = isKpSide() ? "🗒 KP 现场暗记便签" : "📝 笔记";
+  var ta = $("noteText");
+  if (ta) {
+    ta.placeholder = isKpSide()
+      ? "随手记本团临时备忘（如：管家好感 -1 / 林晚晴偷偷藏了银钥匙 / 书房半小时后塌陷）……\n贴图：点「贴图」选图、Ctrl+V 粘贴截图，或直接把图片拖进来。\n按团本仅存在 KP 本机，绝不同步给玩家、不进导出日志。"
+      : "随手记点什么……\n贴图：点「贴图」选图、Ctrl+V 粘贴截图，或直接把图片拖进来。\n这本笔记只存在你这台电脑的浏览器里：不发给 KP、不进团本存档和快照、导出日志里也没有。";
+  }
 }
 function noteFloatApply(){
   pnlApply($("noteDrawer"), NOTE.ui);
-  pnlFloatSkin(!!NOTE.ui.float, $("noteFloatBtn"), $("noteHead"), $("noteX"), "📝 笔记");
+  pnlFloatSkin(!!NOTE.ui.float, $("noteFloatBtn"), $("noteHead"), $("noteX"), noteLabelText());
   syncCorner();
 }
 function bindNote(){
