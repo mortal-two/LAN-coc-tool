@@ -449,9 +449,14 @@ function renderMapPinPopover() {
     : '<div class="map-pin-card-foot"><span class="map-pin-card-hint">点击常驻此文字框' + (pin.kind === "loc" ? ' · 双击进入内部图' : '') + '</span></div>';
 
   var locReadout = formatPinLocationText(pin);
-  var locLineHtml = locReadout
-    ? '<div style="margin:4px 0 6px;padding:3px 7px;border-radius:6px;background:rgba(200,162,75,0.13);border:1px solid rgba(200,162,75,0.34);font-size:12px;color:#f5dc96">📍 当前位置：<b>' + esc(locReadout) + '</b></div>'
-    : '';
+  var locLineHtml = "";
+  if (locReadout) {
+    if (pin.zoneName) {
+      locLineHtml = '<button type="button" style="display:block;width:100%;text-align:left;cursor:pointer;margin:4px 0 6px;padding:4px 8px;border-radius:6px;background:rgba(200,162,75,0.16);border:1px solid rgba(200,162,75,0.48);font-size:12px;color:#f5dc96" onclick="app.mapFlashZone(\'' + esc(pin.zoneId || "") + '\',\'' + esc(pin.zoneName) + '\')" title="点击在地图上闪烁高亮该房间/地点，并点名同位置的所有角色">📍 当前位置：<b>' + esc(locReadout) + '</b> <span style="opacity:.75;font-size:11px">· 点此高亮同区全员</span></button>';
+    } else {
+      locLineHtml = '<div style="margin:4px 0 6px;padding:3px 7px;border-radius:6px;background:rgba(200,162,75,0.11);border:1px solid rgba(200,162,75,0.3);font-size:12px;color:#f5dc96">📍 当前位置：<b>' + esc(locReadout) + '</b></div>';
+    }
+  }
 
   card.className = "map-pin-card" + (isPinned ? " pinned" : "");
   card.innerHTML =
@@ -1116,8 +1121,13 @@ function renderMapInspector() {
       : '';
     var plCanLock = canAct() && sel.kind === "pc";
     var plLocTxt = formatPinLocationText(sel);
+    var plLocBadge = plLocTxt
+      ? (sel.zoneName
+          ? '<button type="button" class="tag" style="cursor:pointer;border-color:rgba(200,162,75,0.65);color:#f5dc96;background:rgba(200,162,75,0.14)" onclick="app.mapFlashZone(\'' + esc(sel.zoneId || "") + '\',\'' + esc(sel.zoneName) + '\')" title="点击高亮此位置范围与同区角色">📍 位置：' + esc(plLocTxt) + ' ✦</button>'
+          : '<span class="tag" style="border-color:rgba(200,162,75,0.55);color:#f5dc96">📍 位置：' + esc(plLocTxt) + '</span>')
+      : '';
     box.innerHTML = '<div class="row" style="align-items:center;gap:6px;flex-wrap:wrap"><b>' + esc((sel.icon || "") + " " + (meta.text || sel.label || "标记")) + '</b>' +
-      (plLocTxt ? '<span class="tag" style="border-color:rgba(200,162,75,0.55);color:#f5dc96">📍 位置：' + esc(plLocTxt) + '</span>' : '') +
+      plLocBadge +
       (sel.status ? '<span class="tag">' + esc(sel.status) + '</span>' : '') +
       (sel.locked ? '<span class="tag" style="border-color:#f2cf74;color:#ffe699">🔒 已锁定</span>' : (plCanLock ? '<span class="tag">✋ 可拖动</span>' : '')) +
       '<div class="spacer"></div>' +
@@ -1194,10 +1204,15 @@ function renderMapInspector() {
   '</div>';
 
   var kpLocTxt = formatPinLocationText(sel);
+  var kpLocBadge = kpLocTxt
+    ? (sel.zoneName
+        ? '<button type="button" class="tag" style="cursor:pointer;border-color:rgba(200,162,75,0.65);color:#f5dc96;background:rgba(200,162,75,0.14)" onclick="app.mapFlashZone(\'' + esc(sel.zoneId || "") + '\',\'' + esc(sel.zoneName) + '\')" title="点击在地图上高亮该位置范围并点名同区全员">📍 位置：' + esc(kpLocTxt) + ' ✦</button>'
+        : '<span class="tag" style="border-color:rgba(200,162,75,0.55);color:#f5dc96">📍 位置：' + esc(kpLocTxt) + '</span>')
+    : '';
   box.innerHTML =
     '<div class="row" style="align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px">' +
       '<b>编辑标记：' + esc(km.text || sel.label || "标记") + '</b>' +
-      (kpLocTxt ? '<span class="tag" style="border-color:rgba(200,162,75,0.55);color:#f5dc96">📍 位置：' + esc(kpLocTxt) + '</span>' : '') +
+      kpLocBadge +
       (sel.locked ? '<span class="tag" style="border-color:#f2cf74;color:#ffe699">🔒 已锁定</span>' : '<span class="tag">✋ 可拖动</span>') +
       (km.hidden ? '<span class="tag">👁 当前对玩家不可见</span>' : '<span class="tag">👁 玩家可见</span>') +
       '<div class="spacer"></div>' +
@@ -1482,6 +1497,25 @@ app.mapToggleSnapZones = function () {
   }
   renderMapToolButtons(mapFindLoc(MAP_UI.locId));
   flashChip(MAP_UI.showSnapZones ? "🧲 已开启吸附区范围预览（青框为房间/地点吸附区，紫框为未公开密室）" : "已关闭吸附区范围预览");
+};
+app.mapFlashZone = function (zoneId, zoneName) {
+  var curLoc = mapFindLoc(MAP_UI.locId);
+  var map = curLoc && curLoc.map && curLoc.map.imgId ? curLoc.map : null;
+  if (!map) return;
+  var res = (MAP_UI.board && typeof MAP_UI.board.flashZone === "function")
+    ? MAP_UI.board.flashZone(zoneId, zoneName)
+    : (window.COC_MAP && typeof window.COC_MAP.findCoLocatedPins === "function"
+        ? window.COC_MAP.findCoLocatedPins(map, zoneId, zoneName, { isKp: isKpSide() })
+        : { label: zoneName || "该区域", pins: [] });
+  var names = (res.pins || []).map(function (p) {
+    var m = mapResolvePinMeta(p);
+    return (m && m.text) || p.label || (p.kind === "pc" ? "调查员" : "NPC");
+  });
+  if (names.length) {
+    flashChip("📍 「" + (res.label || zoneName) + "」内当前共 " + names.length + " 人：" + names.join("、") + "（已在图上高亮）");
+  } else {
+    flashChip("📍 已在图上高亮「" + (res.label || zoneName) + "」范围");
+  }
 };
 app.mapTogglePlDoodle = function () {
   if (!canAct()) return;

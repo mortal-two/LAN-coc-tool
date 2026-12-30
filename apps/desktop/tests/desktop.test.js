@@ -1069,4 +1069,10 @@ test('tokens auto-snap to rooms/items/landmarks without overlapping, record live
   assert.equal(altFree.zoneName, '');
   const altDist = Math.hypot((altFree.x - map.pins[2].x) * 1600, (altFree.y - map.pins[2].y) * 1000);
   assert.ok(altDist >= 36, `Alt free placement still avoids overlap (dist=${altDist.toFixed(1)}px)`);
+
+  // 6. Clicking a token's location ("主人书房 · 红木书桌") rolls up everyone in "主人书房"
+  const coLoc = mapBoard.findCoLocatedPins(map, 'z_desk', '主人书房 · 红木书桌', { isKp: false });
+  assert.equal(coLoc.label, '主人书房');
+  assert.equal(coLoc.zone && coLoc.zone.id, 'z_study');
+  assert.ok(coLoc.pins.length >= 3, 'finds all co-located investigators in 主人书房');
 });

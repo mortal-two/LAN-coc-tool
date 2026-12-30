@@ -677,6 +677,50 @@
     };
   }
 
+  /** Finds a visible snap zone and all character tokens (PC/NPC/KP) currently located inside that room/landmark */
+  function findCoLocatedPins(map, zoneId, zoneName, opts) {
+    opts = opts || {};
+    var isKp = !!opts.isKp;
+    var cleanId = String(zoneId || "").trim();
+    var cleanName = String(zoneName || "").trim();
+    var roomPrefix = cleanName.indexOf(" · ") > 0 ? cleanName.split(" · ")[0].trim() : cleanName;
+    var zones = collectVisibleSnapZones(map, null, isKp);
+    var targetZone = null;
+
+    // Prefer the containing room zone when zoneName is "Room · Object" so roll-call covers the whole room
+    if (roomPrefix && roomPrefix !== cleanName) {
+      for (var r = 0; r < zones.length; r++) {
+        if (zones[r].kind === "room" && zones[r].name === roomPrefix) { targetZone = zones[r]; break; }
+      }
+    }
+    if (!targetZone && cleanId) {
+      for (var i = 0; i < zones.length; i++) {
+        if (zones[i].id === cleanId) { targetZone = zones[i]; break; }
+      }
+    }
+    if (!targetZone && cleanName) {
+      for (var j = 0; j < zones.length; j++) {
+        if (zones[j].name === cleanName || zones[j].name === roomPrefix) { targetZone = zones[j]; break; }
+      }
+    }
+
+    var label = (targetZone && targetZone.name) || roomPrefix || cleanName || "该区域";
+    var matchedPins = [];
+    var pins = Array.isArray(map && map.pins) ? map.pins : [];
+    for (var pIdx = 0; pIdx < pins.length; pIdx++) {
+      var p = pins[pIdx];
+      if (!p || (p.kind !== "pc" && p.kind !== "npc" && p.kind !== "kp")) continue;
+      if (!isKp && p.hidden) continue;
+      if (p.x > 1.005 || p.x < -0.005 || p.y < -0.005 || p.y > 1.005) continue;
+      var pzn = String(p.zoneName || "").trim();
+      var byName = !!(label && (pzn === label || pzn.indexOf(label + " · ") === 0 || (cleanName && pzn === cleanName)));
+      var byId = !!(targetZone && p.zoneId && p.zoneId === targetZone.id);
+      var byGeom = !!(targetZone && pointInSnapZone(p.x, p.y, targetZone, 0.004));
+      if (byName || byId || byGeom) matchedPins.push(p);
+    }
+    return { zone: targetZone, label: label, pins: matchedPins };
+  }
+
   function togglePropState(pin) {
     if (!pin || pin.kind !== "prop") return false;
     for (var i = 0; i < PROP_PRESETS.length; i++) {
@@ -844,6 +888,7 @@
       ty: 0,
       fittedFor: "",
       pings: [], // [{ x, y, label, startedAt, duration }]
+      zoneFlashes: [], // [{ zone, label, pinIds, startedAt, duration }]
       drag: null, // active pointer interaction
       hoverPinId: null,
       doodles: [], // ephemeral tactical strokes [{ points:[[x,y],...], color, by, at, ttl }]
@@ -1518,10 +1563,96 @@
 
       var now = Date.now();
       var hasAnim = drawPings(now);
+      if (drawZoneFlashes(now, dw, dh)) hasAnim = true;
       if (drawDoodles(now)) hasAnim = true;
       ctx.restore();
       state.onViewChange();
       if (hasAnim) scheduleDraw();
+    }
+
+    function drawZoneFlashes(now, dw, dh) {
+      var list = state.zoneFlashes || [];
+      if (!list.length) return false;
+      var alive = [];
+      for (var i = 0; i < list.length; i++) {
+        var fl = list[i];
+        var age = now - fl.startedAt;
+        if (age < 0 || age > fl.duration) continue;
+        alive.push(fl);
+        var t = age / fl.duration;
+        var pulse = 0.55 + 0.45 * Math.sin(age / 130);
+        var alpha = (t > 0.72 ? (1 - t) / 0.28 : 1) * (0.65 + 0.35 * pulse);
+
+        ctx.save();
+        if (fl.zone) {
+          var z = fl.zone;
+          var zx = state.tx + z.x * dw;
+          var zy = state.ty + z.y * dh;
+          var zw = z.w * dw;
+          var zh = z.h * dh;
+          ctx.fillStyle = "rgba(64, 220, 255, " + (alpha * 0.2).toFixed(3) + ")";
+          ctx.strokeStyle = "rgba(255, 222, 118, " + alpha.toFixed(3) + ")";
+          ctx.lineWidth = 3;
+          if (z.shape === "ellipse") {
+            ctx.beginPath();
+            ctx.ellipse(zx + zw / 2, zy + zh / 2, Math.max(8, zw / 2), Math.max(8, zh / 2), 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          } else {
+            roundRectPath(ctx, zx, zy, Math.max(12, zw), Math.max(12, zh), 7);
+            ctx.fill();
+            ctx.stroke();
+          }
+          var ftag = "📍 " + fl.label + "（同区 " + fl.pinIds.length + " 人）";
+          ctx.font = "700 12px 'Microsoft YaHei', sans-serif";
+          var ftw = ctx.measureText(ftag).width;
+          var fbw = ftw + 16, fbh = 22;
+          var fbx = Math.max(8, zx + zw / 2 - fbw / 2);
+          var fby = Math.max(8, zy - fbh - 6);
+          roundRectPath(ctx, fbx, fby, fbw, fbh, 6);
+          ctx.fillStyle = "rgba(18, 22, 34, " + Math.min(0.95, alpha + 0.2).toFixed(3) + ")";
+          ctx.fill();
+          ctx.strokeStyle = "rgba(255, 222, 118, " + alpha.toFixed(3) + ")";
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+          ctx.fillStyle = "#ffe89e";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(ftag, fbx + fbw / 2, fby + fbh / 2 + 0.5);
+        }
+
+        // Pulsing highlight rings around every co-located token
+        var pins = (state.map && state.map.pins) || [];
+        for (var j = 0; j < pins.length; j++) {
+          var p = pins[j];
+          if (!p || fl.pinIds.indexOf(p.id) < 0) continue;
+          var pt = normToScreen(p.x, p.y);
+          var r = 24 + pulse * 10;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
+          ctx.strokeStyle = "rgba(111, 227, 176, " + alpha.toFixed(3) + ")";
+          ctx.lineWidth = 3;
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+      state.zoneFlashes = alive;
+      return alive.length > 0;
+    }
+
+    function flashZone(zoneId, zoneName) {
+      if (!state.map) return { zone: null, label: zoneName || "", pins: [] };
+      var res = findCoLocatedPins(state.map, zoneId, zoneName, { isKp: state.isKp });
+      state.zoneFlashes.push({
+        zone: res.zone,
+        label: res.label,
+        pinIds: res.pins.map(function (p) { return p.id; }),
+        startedAt: Date.now(),
+        duration: 2800
+      });
+      if (state.zoneFlashes.length > 4) state.zoneFlashes.shift();
+      scheduleDraw();
+      return res;
     }
 
     function drawDoodles(now) {
@@ -1954,6 +2085,7 @@
       },
       addDoodle: addDoodle,
       clearDoodles: clearDoodles,
+      flashZone: flashZone,
       setBrushSize: function (r) { state.brushSize = Math.max(0.02, Math.min(0.2, +r || 0.055)); },
       selectPin: function (id) { state.selectedPinId = id || null; scheduleDraw(); },
       getSelectedPinId: function () { return state.selectedPinId; },
@@ -2488,6 +2620,7 @@
     redactMap: redactMap,
     mapSig: mapSig,
     resolveTokenSnap: resolveTokenSnap,
+    findCoLocatedPins: findCoLocatedPins,
     togglePropState: togglePropState,
     resolveDrillTarget: resolveDrillTarget,
     resolveSiblingFloors: resolveSiblingFloors,
