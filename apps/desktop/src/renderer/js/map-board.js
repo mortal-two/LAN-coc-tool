@@ -1912,37 +1912,6 @@
 
       var pins = state.map.pins || [];
 
-      if (meta.factionColor) {
-        // Crisp colored combat faction pennant flag at bottom-left of token
-        ctx.save();
-        ctx.globalAlpha = 1;
-        var fx = pt.x - rad - 1;
-        var fy = pt.y + rad + 2;
-        ctx.beginPath();
-        ctx.arc(fx + 5, fy - 7, 9.5, 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(12, 10, 18, 0.92)";
-        ctx.fill();
-        ctx.lineWidth = 1.4;
-        ctx.strokeStyle = meta.factionColor;
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(fx + 1.5, fy - 1.5);
-        ctx.lineTo(fx + 1.5, fy - 13);
-        ctx.lineWidth = 1.7;
-        ctx.strokeStyle = "#f4f0e6";
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(fx + 2.2, fy - 13);
-        ctx.lineTo(fx + 12.2, fy - 9.8);
-        ctx.lineTo(fx + 2.2, fy - 6.2);
-        ctx.closePath();
-        ctx.fillStyle = meta.factionColor;
-        ctx.fill();
-        ctx.lineWidth = 0.8;
-        ctx.strokeStyle = "#ffffff";
-        ctx.stroke();
-        ctx.restore();
-      }
       if (state.isKp) {
         // KP sees semi-transparent fog below pins so all pins remain crisp & draggable
         if (fogOn && fogCanvas) ctx.drawImage(fogCanvas, state.tx, state.ty, dw, dh);

@@ -102,9 +102,9 @@ async function evaluateSafe(client, expression) {
   assert.equal(await client.evaluate('Object.keys(localStorage).some(k => k.startsWith("coc_pl_") || k.startsWith("coc_ob_"))'), false);
   const alive = await fetch('http://127.0.0.1:7788/alive', { method: 'POST', body: '{}' }).then(r => r.json());
   assert.equal(alive.ok, true);
-  // Smoke-test the interactive Map Board on KP side
+  // Smoke-test the bottom-left global floating Map Board on KP side
   await client.evaluate(`(() => {
-    document.querySelector('[data-view="map"]').click();
+    document.getElementById('mapLauncher').click();
     app.mapCreateFirstLoc();
     const loc = __coc.state.scenario.locations[0];
     loc.map = { imgId: 'smoke_m1', w: 800, h: 600, name: 'smoke.png', fog: { enabled: true, ops: [] }, pins: [] };
@@ -149,7 +149,7 @@ async function evaluateSafe(client, expression) {
   assert.equal(await client.evaluate('document.body.classList.contains("mode-ob")'), true);
   assert.equal(await client.evaluate('document.querySelectorAll(".ob-hide").length > 0'), true);
   assert.equal(await client.evaluate('Object.keys(localStorage).some(k => k.startsWith("coc_ob_"))'), true);
-  await client.evaluate('document.querySelector(\'[data-view="map"]\').click(); app.mapCreateFirstLoc();');
+  await client.evaluate('document.getElementById("mapLauncher").click(); app.mapCreateFirstLoc();');
   assert.equal(await client.evaluate('(__coc.state.scenario.locations || []).length'), 0);
   const ob = await client.send('Page.captureScreenshot', { format: 'png' });
   fs.writeFileSync(path.join(shots, 'ob.png'), Buffer.from(ob.data, 'base64'));
