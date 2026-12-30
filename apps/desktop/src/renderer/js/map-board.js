@@ -9,6 +9,24 @@
 (function (root) {
   "use strict";
 
+  var COMBAT_FACTIONS = [
+    { key: "ally",    name: "调查方", short: "蓝", color: "#3b82f6", bg: "rgba(59, 130, 246, 0.28)", border: "#60a5fa", text: "#dbeafe" },
+    { key: "enemy",   name: "敌对方", short: "红", color: "#ef4444", bg: "rgba(239, 68, 68, 0.28)", border: "#f87171", text: "#fee2e2" },
+    { key: "green",   name: "援军方", short: "绿", color: "#22c55e", bg: "rgba(34, 197, 94, 0.26)", border: "#4ade80", text: "#dcfce7" },
+    { key: "neutral", name: "中立方", short: "黄", color: "#eab308", bg: "rgba(234, 179, 8, 0.25)", border: "#facc15", text: "#fef9c3" },
+    { key: "purple",  name: "神秘方", short: "紫", color: "#a855f7", bg: "rgba(168, 85, 247, 0.28)", border: "#c084fc", text: "#f3e8ff" },
+    { key: "cyan",    name: "第三方", short: "青", color: "#06b6d4", bg: "rgba(6, 182, 212, 0.26)", border: "#22d3ee", text: "#cffafe" }
+  ];
+
+  function getFactionInfo(key, fallbackSide) {
+    var k = String(key || "").trim();
+    if (!k) k = fallbackSide === "npc" ? "enemy" : "ally";
+    for (var i = 0; i < COMBAT_FACTIONS.length; i++) {
+      if (COMBAT_FACTIONS[i].key === k) return COMBAT_FACTIONS[i];
+    }
+    return COMBAT_FACTIONS[0];
+  }
+
   var PROP_PRESETS = [
     { key: "door_locked", icon: "🔒", label: "上锁的门", status: "上锁", color: "#d67a5c", alt: { icon: "🚪", label: "已开的门", status: "已开", color: "#7cc97e" } },
     { key: "door_open", icon: "🚪", label: "已开的门", status: "已开", color: "#7cc97e", alt: { icon: "🔒", label: "上锁的门", status: "上锁", color: "#d67a5c" } },
@@ -926,6 +944,55 @@
     };
   }
 
+  /* ============================================================
+     Group Visible Tokens by Room / Location (for "按同房间分组" + 1-click room broadcast)
+     ============================================================ */
+  function groupTokensByLocation(locations, opts) {
+    opts = opts || {};
+    var curLocId = opts.curLocId || "";
+    var dir = collectAllTokensDirectory(locations, opts);
+    var all = opts.isKp ? dir.publicItems.concat(dir.privateItems) : dir.publicItems;
+    var map = {};
+    var order = [];
+
+    for (var i = 0; i < all.length; i++) {
+      var it = all[i];
+      var subKey = it.offMap ? "__tray__" : (it.zoneName ? ("z:" + it.zoneName) : "__free__");
+      var gKey = it.locId + "::" + subKey;
+      if (!map[gKey]) {
+        var subLabel = it.offMap ? "♟ 备选区" : (it.zoneName ? ("📍 " + it.zoneName) : "📍 地图自由区");
+        map[gKey] = {
+          key: gKey,
+          locId: it.locId,
+          locName: it.locName,
+          zoneId: it.offMap ? "" : (it.zoneId || ""),
+          zoneName: it.offMap ? "" : (it.zoneName || ""),
+          offMap: !!it.offMap,
+          subLabel: subLabel,
+          groupLabel: it.locName + " · " + subLabel,
+          items: [],
+          pcIds: []
+        };
+        order.push(map[gKey]);
+      }
+      var g = map[gKey];
+      g.items.push(it);
+      if (it.kind === "pc" && it.refId && g.pcIds.indexOf(it.refId) < 0) {
+        g.pcIds.push(it.refId);
+      }
+    }
+
+    order.sort(function (a, b) {
+      var ac = a.locId === curLocId ? 0 : 1;
+      var bc = b.locId === curLocId ? 0 : 1;
+      if (ac !== bc) return ac - bc;
+      if (a.offMap !== b.offMap) return a.offMap ? 1 : -1;
+      if ((b.pcIds.length > 0) !== (a.pcIds.length > 0)) return b.pcIds.length > 0 ? 1 : -1;
+      return String(a.groupLabel).localeCompare(String(b.groupLabel), "zh-Hans-CN");
+    });
+    return order;
+  }
+
   function findCoLocatedPins(map, zoneId, zoneName, opts) {
     opts = opts || {};
     var isKp = !!opts.isKp;
@@ -1353,7 +1420,19 @@
         ? (selected ? 22 : (hovered ? 20.5 : 19))
         : (selected ? 20 : (hovered ? 19 : 17));
 
-      // 1. High-contrast outer dark halo so the circular pin pops on both bright parchment & dark maps
+      // 1. High-contrast outer dark halo + golden combat active-turn ring
+      if (meta.isCombatActive) {
+        ctx.save();
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, rad + 9.5, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(255, 214, 92, 0.24)";
+        ctx.fill();
+        ctx.lineWidth = 2.6;
+        ctx.strokeStyle = "#ffe066";
+        ctx.stroke();
+        ctx.restore();
+      }
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, rad + 5, 0, Math.PI * 2);
       ctx.fillStyle = "rgba(8, 6, 12, 0.76)";
@@ -1485,6 +1564,37 @@
         ctx.textBaseline = "middle";
         ctx.fillStyle = "#ffe699";
         ctx.fillText("🔒", pt.x - rad + 2, pt.y - rad + 2.5);
+      }
+      if (meta.factionColor) {
+        // Crisp colored combat faction pennant flag at bottom-left of token
+        ctx.save();
+        ctx.globalAlpha = 1;
+        var fx = pt.x - rad - 1;
+        var fy = pt.y + rad + 2;
+        ctx.beginPath();
+        ctx.arc(fx + 5, fy - 7, 9.5, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(12, 10, 18, 0.92)";
+        ctx.fill();
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = meta.factionColor;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(fx + 1.5, fy - 1.5);
+        ctx.lineTo(fx + 1.5, fy - 13);
+        ctx.lineWidth = 1.7;
+        ctx.strokeStyle = "#f4f0e6";
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(fx + 2.2, fy - 13);
+        ctx.lineTo(fx + 12.2, fy - 9.8);
+        ctx.lineTo(fx + 2.2, fy - 6.2);
+        ctx.closePath();
+        ctx.fillStyle = meta.factionColor;
+        ctx.fill();
+        ctx.lineWidth = 0.8;
+        ctx.strokeStyle = "#ffffff";
+        ctx.stroke();
+        ctx.restore();
       }
       if (state.isKp) {
         ctx.save();
@@ -1802,6 +1912,37 @@
 
       var pins = state.map.pins || [];
 
+      if (meta.factionColor) {
+        // Crisp colored combat faction pennant flag at bottom-left of token
+        ctx.save();
+        ctx.globalAlpha = 1;
+        var fx = pt.x - rad - 1;
+        var fy = pt.y + rad + 2;
+        ctx.beginPath();
+        ctx.arc(fx + 5, fy - 7, 9.5, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(12, 10, 18, 0.92)";
+        ctx.fill();
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = meta.factionColor;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(fx + 1.5, fy - 1.5);
+        ctx.lineTo(fx + 1.5, fy - 13);
+        ctx.lineWidth = 1.7;
+        ctx.strokeStyle = "#f4f0e6";
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(fx + 2.2, fy - 13);
+        ctx.lineTo(fx + 12.2, fy - 9.8);
+        ctx.lineTo(fx + 2.2, fy - 6.2);
+        ctx.closePath();
+        ctx.fillStyle = meta.factionColor;
+        ctx.fill();
+        ctx.lineWidth = 0.8;
+        ctx.strokeStyle = "#ffffff";
+        ctx.stroke();
+        ctx.restore();
+      }
       if (state.isKp) {
         // KP sees semi-transparent fog below pins so all pins remain crisp & draggable
         if (fogOn && fogCanvas) ctx.drawImage(fogCanvas, state.tx, state.ty, dw, dh);
@@ -2370,6 +2511,7 @@
       },
       markFogDirty: function () { state.fogDirty = true; scheduleDraw(); },
       fit: fitView,
+      resize: function () { ensureCanvasSize(); fitView(); scheduleDraw(); },
       zoomIn: function () { zoomBy(1.25); },
       zoomOut: function () { zoomBy(1 / 1.25); },
       ping: addPing,
@@ -2874,6 +3016,8 @@
 
   var api = {
     PROP_PRESETS: PROP_PRESETS,
+    COMBAT_FACTIONS: COMBAT_FACTIONS,
+    getFactionInfo: getFactionInfo,
     avatarInitials: avatarInitials,
     avatarColor: avatarColor,
     canDragPin: canDragPin,
@@ -2889,6 +3033,7 @@
     resolveTokenSnap: resolveTokenSnap,
     reconcileMapTokens: reconcileMapTokens,
     collectAllTokensDirectory: collectAllTokensDirectory,
+    groupTokensByLocation: groupTokensByLocation,
     findCoLocatedPins: findCoLocatedPins,
     togglePropState: togglePropState,
     resolveDrillTarget: resolveDrillTarget,

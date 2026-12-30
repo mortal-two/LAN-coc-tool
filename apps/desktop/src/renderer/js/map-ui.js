@@ -20,7 +20,34 @@
       kpPromptCascadeForRevealed = rt.kpPromptCascadeForRevealed, revealLocCore = rt.revealLocCore,
       netPost = rt.netPost;
 
-var MAP_UI = { locId: null, tool: "select", board: null, selectedPinId: null, hoverPinId: null, parentStack: [], doodleColor: "", showSnapZones: false };
+var MAP_UI = { locId: null, tool: "select", board: null, selectedPinId: null, hoverPinId: null, parentStack: [], doodleColor: "", showSnapZones: false, rosterMode: "pub" };
+var MAP_FLOAT_KEY = rt.ls ? rt.ls("map_float_v1") : "coc_map_float_v1";
+var MAP_FLOAT = { open: false, max: false, ui: { float: true, x: 0, y: 0, w: 0, h: 0 } };
+function isMapOpen() {
+  var d = $("mapFloatDrawer");
+  return !!(d && d.classList.contains("open"));
+}
+function mapCombatMetaFor(kind, refId) {
+  if (!refId || (kind !== "pc" && kind !== "npc")) return null;
+  var cv = rt.cview ? rt.cview() : null;
+  if (!cv || !cv.on || !Array.isArray(cv.units) || !cv.units.length) return null;
+  var matchK = kind === "pc" ? "inv" : "npc";
+  var units = cv.units.filter(function (u) { return u && u.k === matchK && u.ref === refId; });
+  if (!units.length) return null;
+  var activeUid = rt.cuActive ? rt.cuActive(cv.units) : null;
+  var isAct = units.some(function (u) { return u.u === activeUid; });
+  var chosen = units.filter(function (u) { return u.u === activeUid; })[0] || units[0];
+  var fi = rt.cuFactionInfo ? rt.cuFactionInfo(chosen) : (window.COC_MAP && window.COC_MAP.getFactionInfo ? window.COC_MAP.getFactionInfo(chosen.faction, chosen.side) : null);
+  return {
+    faction: fi ? fi.key : "",
+    factionColor: fi ? fi.color : "",
+    factionName: fi ? fi.name : "",
+    factionBg: fi ? fi.bg : "",
+    factionBorder: fi ? fi.border : "",
+    factionText: fi ? fi.text : "",
+    isCombatActive: isAct
+  };
+}
 var DOODLE_COLOR_KEY = rt.ls("doodle_color_v1");
 var PL_DOODLE_PALETTE = [
   { c: "#6ef3d6", name: "青绿" },
@@ -150,26 +177,28 @@ function mapEnsureSelection() {
 function mapResolvePinMeta(p) {
   if (!p) return { text: "", hidden: false, dead: false, hasMap: false };
   var sc = rt.state.scenario || {};
+  var cm = mapCombatMetaFor(p.kind, p.refId);
+  var withCombat = function (obj) { return cm ? Object.assign(obj, cm) : obj; };
   if (isKpSide()) {
     var revLoc = {};
     (sc.locations || []).forEach(function (l) { if (l.revealed) revLoc[l.id] = 1; });
     if (p.kind === "pc") {
       var inv = p.refId ? findInv(p.refId) : null;
-      return {
+      return withCombat({
         text: p.label || (inv ? invPlain(inv) : "调查员"),
         hidden: !!p.hidden,
         dead: !!(inv && inv.status && inv.status.dead),
         avatar: (inv && inv.avatar) || p.avatar || ""
-      };
+      });
     }
     if (p.kind === "npc") {
       var n = p.refId ? findIn(sc.npcs || [], p.refId) : null;
       var pubNpc = !!(n && (n.appear || []).some(function (a) { return a.visible && revLoc[a.loc]; }));
-      return {
+      return withCombat({
         text: p.label || (n ? ((n.name || "NPC") + npcHtag(n)) : "NPC"),
         hidden: !!p.hidden || !pubNpc,
         avatar: (n && n.avatar) || p.avatar || ""
-      };
+      });
     }
     if (p.kind === "kp") {
       return {
@@ -198,20 +227,20 @@ function mapResolvePinMeta(p) {
   /* PL / OB read-only view */
   if (p.kind === "pc") {
     var pi = p.refId ? findInv(p.refId) : null;
-    return {
+    return withCombat({
       text: p.label || p.liveName || (pi ? invPlain(pi) : "调查员"),
       hidden: false,
       dead: !!(p.dead || (pi && pi.status && pi.status.dead)),
       avatar: p.avatar || (pi && pi.avatar) || ""
-    };
+    });
   }
   if (p.kind === "npc") {
     var pn = p.refId ? findIn(sc.npcs || [], p.refId) : null;
-    return {
+    return withCombat({
       text: p.label || p.liveName || (pn ? ((pn.name || "NPC") + npcHtag(pn)) : "NPC"),
       hidden: false,
       avatar: p.avatar || (pn && pn.avatar) || ""
-    };
+    });
   }
   if (p.kind === "kp") {
     return {
@@ -431,6 +460,12 @@ function renderMapPinPopover() {
     : '';
 
   var badges = '';
+  if (meta.factionColor) {
+    badges += '<span class="tag" style="border-color:' + meta.factionBorder + ';background:' + meta.factionBg + ';color:' + meta.factionText + '">🚩 ' + esc(meta.factionName || '阵营') + '</span>';
+  }
+  if (meta.isCombatActive) {
+    badges += '<span class="tag" style="border-color:#ffe066;color:#ffe066">⚔ 当前行动</span>';
+  }
   if (pin.status) badges += '<span class="tag">' + esc(pin.status) + '</span>';
   if (pin.locked) badges += '<span class="tag" style="border-color:#f2cf74;color:#ffe699">🔒 已锁定</span>';
   if (isKpSide()) {
@@ -595,19 +630,38 @@ function bindMapBoard() {
       return '<span class="chip" onclick="app.mapAddProp(\'' + pr.key + '\')" title="放置「' + esc(pr.label) + '」圆形小图标标记到地图中心">' + pr.icon + " " + esc(pr.label) + "</span>";
     }).join("") + '<span class="chip" onclick="app.mapAddProp(\'custom\')">📌 自定义</span>';
   }
+  var stageEl = $("mapStage");
+  if (stageEl && typeof ResizeObserver === "function" && !stageEl.__roBound) {
+    stageEl.__roBound = 1;
+    var roTimer = 0;
+    new ResizeObserver(function () {
+      if (!isMapOpen() || !MAP_UI.board) return;
+      clearTimeout(roTimer);
+      roTimer = setTimeout(function () {
+        if (MAP_UI.board && typeof MAP_UI.board.resize === "function") MAP_UI.board.resize();
+        positionMapPinPopover(MAP_UI.selectedPinId || MAP_UI.hoverPinId);
+      }, 60);
+    }).observe(stageEl);
+  }
+  if (rt.pnlUiLoad) rt.pnlUiLoad(MAP_FLOAT_KEY, MAP_FLOAT.ui);
+  document.addEventListener("mouseup", function () {
+    if (rt.pnlResizeCheck && isMapOpen() && !MAP_FLOAT.max) {
+      rt.pnlResizeCheck("mapFloatDrawer", MAP_FLOAT.ui, true, MAP_FLOAT_KEY);
+    }
+  });
 }
 
 function handleMapPingEvent(p) {
   if (!p || !p.locId) return;
   var loc = mapFindLoc(p.locId);
   var nm = (loc && loc.name) || p.locName || "地图";
-  if (curTab() === "map" && MAP_UI.locId === p.locId && MAP_UI.board) {
+  if (isMapOpen() && MAP_UI.locId === p.locId && MAP_UI.board) {
     MAP_UI.board.ping(p.x, p.y, "🎯 守密人指点");
     return;
   }
   if (rt.bumpUnread) rt.bumpUnread("map", 1);
   flashChip("🎯 守密人在地图「" + nm + "」上指了指某个位置");
-  if (loc && loc.map && loc.map.imgId && curTab() === "map") {
+  if (loc && loc.map && loc.map.imgId && isMapOpen()) {
     MAP_UI.locId = loc.id;
     renderMapView(true);
     if (MAP_UI.board) MAP_UI.board.ping(p.x, p.y, "🎯 守密人指点");
@@ -616,7 +670,7 @@ function handleMapPingEvent(p) {
 
 function handleMapDoodleEvent(p) {
   if (!p || !p.locId || !Array.isArray(p.points) || p.points.length < 2) return;
-  if (curTab() !== "map" && rt.bumpUnread) rt.bumpUnread("map", 1);
+  if (!isMapOpen() && rt.bumpUnread) rt.bumpUnread("map", 1);
   if (MAP_UI.locId === p.locId && MAP_UI.board && typeof MAP_UI.board.addDoodle === "function") {
     MAP_UI.board.addDoodle({ points: p.points, color: p.color || "#6ef3d6", by: p.by || "" });
   }
@@ -913,13 +967,13 @@ function onProjectedMapChanged(locId) {
     return;
   }
   if (rt.MODE === "ob") {
-    if (curTab() !== "map" && rt.bumpUnread) rt.bumpUnread("map", 1);
+    if (!isMapOpen() && rt.bumpUnread) rt.bumpUnread("map", 1);
     renderMapView(true);
     if (rt.ob && rt.ob.renderObWatch) rt.ob.renderObWatch();
-    flashChip("🗺 守密人投放了地图「" + (loc.name || "地图") + "」");
+    flashChip("🗺 守密人投放了地图「" + (loc.name || "地图") + "」（点左下角「🗺 互动地图」查看）");
     return;
   }
-  switchTab("map");
+  app.mapFloatToggle(true);
   flashChip("🗺 守密人投放了地图「" + (loc.name || "地图") + "」");
 }
 
@@ -1244,6 +1298,47 @@ function renderMapInspector() {
     '</div>' + iconPaletteHtml + pinRefsHtml;
 }
 
+function renderMapCombatBar() {
+  var bar = $("mapCombatBar");
+  if (!bar) return;
+  var cv = rt.cview ? rt.cview() : null;
+  if (!cv || !cv.on || !Array.isArray(cv.units) || !cv.units.length) {
+    bar.style.display = "none";
+    bar.innerHTML = "";
+    return;
+  }
+  var actUid = rt.cuActive ? rt.cuActive(cv.units) : null;
+  var actUnit = actUid ? cv.units.filter(function (u) { return u && u.u === actUid; })[0] : null;
+  var actFac = actUnit && rt.cuFactionInfo ? rt.cuFactionInfo(actUnit) : null;
+  var actNameHtml = actUnit
+    ? '<span class="cb-nm has-faction" style="background:' + actFac.bg + ';border-color:' + actFac.border + ';color:' + actFac.text + '"><span style="color:' + actFac.color + '">🚩</span>' + esc(rt.cuNameOf ? rt.cuNameOf(actUnit) : actUnit.name) + '</span>'
+    : '<span class="dim">本轮已全部行动</span>';
+
+  var rightAct = "";
+  if (isKpSide()) {
+    if (actUnit) {
+      rightAct = '<button type="button" class="sm" onclick="app.cbToggleDone(\'' + esc(actUnit.u) + '\')" title="标记当前行动者已行动，切到下一位">✔ 行动完毕 ▸</button>';
+    }
+    rightAct += '<button type="button" class="sm ghost" onclick="app.cbNext()">下一轮</button>';
+  } else if (canAct() && rt.myOwnInvList) {
+    var ml = rt.myOwnInvList();
+    var me = ml.filter(function (i) { return i.onstage; })[0] || ml[0];
+    var mine = me ? cv.units.filter(function (u) { return u.k === "inv" && u.ref === me.id; })[0] : null;
+    if (mine && rt.cuFactionInfo && rt.cuFactionOptHtml) {
+      var mf = rt.cuFactionInfo(mine);
+      rightAct = '<span class="dim" style="font-size:11.5px">我的阵营：</span>' +
+        '<select class="cb-faction-sel" style="border-color:' + mf.border + ';background:' + mf.bg + ';color:' + mf.text + '" onchange="app.cbPlSetFaction(this.value)" title="随时切换你的阵营">' +
+        rt.cuFactionOptHtml(mf.key) + '</select>' +
+        '<button type="button" class="sm ghost" onclick="app.cbDone()">' + (mine.done ? '↺ 未行动' : '✔ 我已行动') + '</button>';
+    }
+  }
+
+  bar.style.display = "flex";
+  bar.innerHTML = '<span style="font-weight:700;color:var(--gold2)">⚔ 战斗第 ' + (cv.round || 1) + ' 轮</span>' +
+    '<span class="dim">当前行动：</span>' + actNameHtml +
+    '<div class="spacer"></div>' + rightAct;
+}
+
 function renderMapRosterSide() {
   var side = $("mapRosterSide");
   if (!side) return;
@@ -1254,6 +1349,7 @@ function renderMapRosterSide() {
   side.style.display = "";
   var sc = rt.state.scenario || {};
   var locs = isKpSide() ? (sc.locations || []) : mapVisibleLocations();
+  var mode = MAP_UI.rosterMode === "room" ? "room" : "pub";
   var dir = window.COC_MAP.collectAllTokensDirectory(locs, {
     isKp: isKpSide(),
     resolvePinMeta: function (p) { return mapResolvePinMeta(p); }
@@ -1261,13 +1357,15 @@ function renderMapRosterSide() {
   var pubList = dir.publicItems || [];
   var privList = dir.privateItems || [];
 
-  function rowHtml(it, isPub) {
+  function rowHtml(it, isPub, compactLoc) {
     var active = (it.locId === MAP_UI.locId && it.pinId === MAP_UI.selectedPinId);
     var reason = "";
     if (!isPub) {
       if (it.locHidden) reason = " · 地图未公开";
       else if (it.entityHidden) reason = " · 条目未公开";
     }
+    var cm = mapCombatMetaFor(it.kind, it.refId);
+    var flagDot = (cm && cm.factionColor) ? ('<span style="color:' + cm.factionColor + '" title="阵营：' + esc(cm.factionName) + '">🚩</span>') : '';
     var kpBtn = "";
     if (isKpSide()) {
       if (isPub) {
@@ -1280,14 +1378,20 @@ function renderMapRosterSide() {
           '">' + (it.pinHidden ? '👁 公开' : '定位') + '</button></div>';
       }
     }
+    var pubPill = (isKpSide() && compactLoc)
+      ? (isPub ? '<span style="color:#7ef5bd;font-size:10.5px">●公</span>' : '<span style="color:#e2c2ff;font-size:10.5px">●隐</span>')
+      : '';
     return '<div class="map-roster-item' + (active ? ' on' : '') + '" onclick="app.mapJumpToPin(\'' + esc(it.locId) + '\',\'' + esc(it.pinId) + '\')" title="点击跳转到「' + esc(it.locName) + '」并定位该棋子">' +
       '<div class="map-roster-main">' +
         '<div class="map-roster-name">' +
-          '<span>' + esc(it.icon) + '</span>' +
+          flagDot + '<span>' + esc(it.icon) + '</span>' +
           '<span>' + esc(it.name) + '</span>' +
+          pubPill +
           (it.locked ? '<span title="已锁定">🔒</span>' : '') +
         '</div>' +
-        '<div class="map-roster-meta">🗺 ' + esc(it.locName) + ' · ' + esc(it.posLabel) + esc(reason) + '</div>' +
+        (compactLoc
+          ? (reason ? '<div class="map-roster-meta">' + esc(reason.slice(3)) + '</div>' : '')
+          : '<div class="map-roster-meta">🗺 ' + esc(it.locName) + ' · ' + esc(it.posLabel) + esc(reason) + '</div>') +
       '</div>' + kpBtn +
     '</div>';
   }
@@ -1296,25 +1400,55 @@ function renderMapRosterSide() {
     ? ('<span class="dim" style="font-size:11px;font-weight:400">公 ' + pubList.length + ' · 隐 ' + privList.length + '</span>')
     : ('<span class="dim" style="font-size:11px;font-weight:400">' + pubList.length + ' 枚</span>');
 
-  var legendHtml = isKpSide()
-    ? '<div class="dim" style="font-size:11px;margin-bottom:6px">画布标识：<span style="color:#7ef5bd">🟢公</span>=已公开 · <span style="color:#e2c2ff">🟣隐</span>=仅KP · 点条目跳图</div>'
-    : '<div class="dim" style="font-size:11px;margin-bottom:6px">点击任意棋子即可跳转到对应地图定位</div>';
-
-  var pubBlock = '<div class="map-roster-group pub">' +
-    '<div class="map-roster-ghead"><span>👁 已公开棋子（PL 可见）</span><span>' + pubList.length + '</span></div>' +
-    (pubList.length ? pubList.map(function (it) { return rowHtml(it, true); }).join("") : '<div class="dim" style="font-size:11.5px">暂无公开棋子</div>') +
+  var tabsHtml = '<div class="map-roster-tabs">' +
+    '<button type="button" class="sm' + (mode === "pub" ? "" : " ghost") + '" onclick="app.mapSetRosterMode(\'pub\')">' + (isKpSide() ? '👁 公/隐分栏' : '👁 全部公开') + '</button>' +
+    '<button type="button" class="sm' + (mode === "room" ? "" : " ghost") + '" onclick="app.mapSetRosterMode(\'room\')">📍 按房间分组</button>' +
   '</div>';
 
-  var privBlock = isKpSide()
-    ? '<div class="map-roster-group priv">' +
-        '<div class="map-roster-ghead"><span>🔒 未公开棋子（仅 KP 可见）</span><span>' + privList.length + '</span></div>' +
-        (privList.length ? privList.map(function (it) { return rowHtml(it, false); }).join("") : '<div class="dim" style="font-size:11.5px">暂无未公开棋子</div>') +
-      '</div>'
-    : '';
+  var bodyHtml = "";
+  if (mode === "room" && typeof window.COC_MAP.groupTokensByLocation === "function") {
+    var groups = window.COC_MAP.groupTokensByLocation(locs, {
+      isKp: isKpSide(),
+      curLocId: MAP_UI.locId || "",
+      resolvePinMeta: function (p) { return mapResolvePinMeta(p); }
+    });
+    bodyHtml = groups.length ? groups.map(function (g) {
+      var pcIdsCsv = (g.pcIds || []).join(",");
+      var roomActs = (isKpSide() && g.pcIds && g.pcIds.length)
+        ? '<div class="map-room-acts">' +
+            '<button type="button" class="sm ghost" onclick="app.mapBroadcastRoom(\'' + esc(g.locId) + '\',\'' + esc(g.zoneName || g.locName) + '\',\'' + esc(pcIdsCsv) + '\',\'check\')" title="只向此房间内的 ' + g.pcIds.length + ' 名调查员发起检定广播">🎲 同区检定(' + g.pcIds.length + ')</button>' +
+            '<button type="button" class="sm ghost" onclick="app.mapBroadcastRoom(\'' + esc(g.locId) + '\',\'' + esc(g.zoneName || g.locName) + '\',\'' + esc(pcIdsCsv) + '\',\'san\')" title="只向此房间内的 ' + g.pcIds.length + ' 名调查员发起群体 SanCheck">🌀 同区 SC</button>' +
+          '</div>'
+        : '';
+      return '<div class="map-roster-group ' + (g.offMap ? '' : 'pub') + '">' +
+        '<div class="map-roster-ghead" style="cursor:pointer" onclick="app.mapJumpToPin(\'' + esc(g.locId) + '\',\'' + esc(g.items[0] ? g.items[0].pinId : '') + '\')" title="点击跳转到此房间所在地图">' +
+          '<span>🗺 ' + esc(g.groupLabel) + '</span><span>' + g.items.length + '</span>' +
+        '</div>' +
+        roomActs +
+        g.items.map(function (it) { return rowHtml(it, it.isPublic, true); }).join("") +
+      '</div>';
+    }).join("") : '<div class="dim" style="font-size:11.5px;padding:6px">暂无可分组的棋子</div>';
+  } else {
+    var pubBlock = '<div class="map-roster-group pub">' +
+      '<div class="map-roster-ghead"><span>👁 已公开棋子（PL 可见）</span><span>' + pubList.length + '</span></div>' +
+      (pubList.length ? pubList.map(function (it) { return rowHtml(it, true, false); }).join("") : '<div class="dim" style="font-size:11.5px">暂无公开棋子</div>') +
+    '</div>';
+    var privBlock = isKpSide()
+      ? '<div class="map-roster-group priv">' +
+          '<div class="map-roster-ghead"><span>🔒 未公开棋子（仅 KP 可见）</span><span>' + privList.length + '</span></div>' +
+          (privList.length ? privList.map(function (it) { return rowHtml(it, false, false); }).join("") : '<div class="dim" style="font-size:11.5px">暂无未公开棋子</div>') +
+        '</div>'
+      : '';
+    bodyHtml = pubBlock + privBlock;
+  }
+
+  var legendHtml = isKpSide()
+    ? '<div class="dim" style="font-size:11px;margin-bottom:6px">画布：<span style="color:#7ef5bd">🟢公</span>=公开 · <span style="color:#e2c2ff">🟣隐</span>=仅KP · 🚩=战斗阵营</div>'
+    : '<div class="dim" style="font-size:11px;margin-bottom:6px">点击条目直接跳图 · 🚩为战斗阵营小旗</div>';
 
   side.innerHTML = '<div class="map-roster-head"><span>♟ 棋子位置总览</span>' + headCount + '</div>' +
-    legendHtml +
-    '<div class="map-roster-scroll">' + pubBlock + privBlock + '</div>';
+    tabsHtml + legendHtml +
+    '<div class="map-roster-scroll">' + bodyHtml + '</div>';
 }
 
 var _reconcilingTokens = false;
@@ -1336,11 +1470,13 @@ function reconcileCurrentMapTokens(curLoc) {
 }
 
 function renderMapView(resetFit) {
-  var view = $("view-map"); if (!view) return;
+  var view = $("mapFloatDrawer"); if (!view) return;
   var curLoc = mapEnsureSelection();
   if (isKpSide() && curLoc && curLoc.map && curLoc.map.imgId) {
     reconcileCurrentMapTokens(curLoc);
   }
+  var ft = $("mapFloatTitle");
+  if (ft) ft.textContent = curLoc ? ("当前：「" + (curLoc.name || "地图") + "」· 拖标题栏移动") : "拖动标题栏移动 · 拽右下角调大小";
   var locs = mapVisibleLocations();
   var sel = $("mapLocSel");
   if (sel) {
@@ -1407,6 +1543,7 @@ function renderMapView(resetFit) {
 
   renderMapQuickAdds(curLoc);
   renderMapToolButtons(curLoc);
+  renderMapCombatBar();
   renderMapInspector();
   renderMapRosterSide();
 
@@ -1420,10 +1557,58 @@ function renderMapView(resetFit) {
   renderMapPinPopover();
 }
 
+app.mapFloatToggle = function (force) {
+  var d = $("mapFloatDrawer"); if (!d) return;
+  var want = (typeof force === "boolean") ? force : !d.classList.contains("open");
+  MAP_FLOAT.open = want;
+  d.classList.toggle("open", want);
+  var btn = $("mapLauncher");
+  if (btn) btn.classList.toggle("floating-on", want);
+  if (want) {
+    if (rt.clearUnread) rt.clearUnread("map");
+    if (!MAP_FLOAT.max && rt.pnlPlace && (MAP_FLOAT.ui.x || MAP_FLOAT.ui.y || MAP_FLOAT.ui.w || MAP_FLOAT.ui.h)) {
+      MAP_FLOAT.ui.float = true;
+      rt.pnlPlace(d, MAP_FLOAT.ui);
+    }
+    renderMapView(true);
+    setTimeout(function () {
+      if (MAP_UI.board && typeof MAP_UI.board.resize === "function") MAP_UI.board.resize();
+    }, 30);
+  }
+};
+app.mapFloatMax = function () {
+  var d = $("mapFloatDrawer"); if (!d) return;
+  MAP_FLOAT.max = !MAP_FLOAT.max;
+  d.classList.toggle("maximized", MAP_FLOAT.max);
+  var mb = $("mapFloatMaxBtn");
+  if (mb) mb.textContent = MAP_FLOAT.max ? "❐ 还原" : "⛶ 全屏";
+  setTimeout(function () {
+    if (MAP_UI.board && typeof MAP_UI.board.resize === "function") MAP_UI.board.resize();
+  }, 40);
+};
+app.mapFloatGrab = function (e) {
+  if (MAP_FLOAT.max) return;
+  MAP_FLOAT.ui.float = true;
+  return rt.pnlGrab ? rt.pnlGrab("mapFloatDrawer", MAP_FLOAT.ui, isMapOpen(), MAP_FLOAT_KEY, e) : undefined;
+};
+app.mapSetRosterMode = function (mode) {
+  MAP_UI.rosterMode = mode === "room" ? "room" : "pub";
+  renderMapRosterSide();
+};
+app.mapBroadcastRoom = function (locId, roomLabel, pcIds, mode) {
+  if (!isKpSide() || !rt.openBroadcastForTargets) return;
+  var ids = Array.isArray(pcIds) ? pcIds : String(pcIds || "").split(",").filter(Boolean);
+  var label = String(roomLabel || "同房间");
+  rt.openBroadcastForTargets(ids, {
+    mode: mode === "san" ? "san" : "check",
+    roomLabel: label,
+    note: "【" + label + "】" + (mode === "san" ? "同区理智检定" : "同区检定")
+  });
+};
 app.openLocMap = function (locId) {
   if (locId) MAP_UI.locId = locId;
   MAP_UI.selectedPinId = null;
-  switchTab("map");
+  app.mapFloatToggle(true);
 };
 app.mapSelectLoc = function (locId) {
   MAP_UI.locId = locId || null;

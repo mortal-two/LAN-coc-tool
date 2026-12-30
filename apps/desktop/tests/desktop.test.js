@@ -1161,3 +1161,50 @@ test('side token directory splits KP public/private tokens, hides private from P
   assert.equal(kpDirAfter.privateItems.some(i => i.pinId === 'p_npc_here'), true);
   assert.deepEqual(plDirAfter.publicItems.map(i => i.pinId), ['p_pc_tray']);
 });
+
+test('combat factions resolve colors, tokens group cleanly by room with pcIds for targeted broadcast, and map lives in bottom-left floating drawer', () => {
+  // 1. Combat factions
+  assert.ok(Array.isArray(mapBoard.COMBAT_FACTIONS) && mapBoard.COMBAT_FACTIONS.length >= 6);
+  const fPc = mapBoard.getFactionInfo('', 'pc');
+  const fNpc = mapBoard.getFactionInfo('', 'npc');
+  const fPur = mapBoard.getFactionInfo('purple', 'pc');
+  assert.equal(fPc.key, 'ally');
+  assert.equal(fNpc.key, 'enemy');
+  assert.equal(fPur.key, 'purple');
+  assert.notEqual(fPc.color, fNpc.color);
+  assert.notEqual(fPc.color, fPur.color);
+
+  // 2. Room grouping collects investigators per room and respects PL visibility redaction
+  const locs = [
+    {
+      id: 'l1', name: '山庄一楼', revealed: true,
+      map: {
+        imgId: 'img1',
+        pins: [
+          { id: 'p1', kind: 'pc', refId: 'inv1', x: 0.3, y: 0.3, zoneId: 'z1', zoneName: '书房', hidden: false },
+          { id: 'p2', kind: 'pc', refId: 'inv2', x: 0.35, y: 0.32, zoneId: 'z1', zoneName: '书房', hidden: false },
+          { id: 'p3', kind: 'npc', refId: 'n1', x: 0.32, y: 0.34, zoneId: 'z1', zoneName: '书房', hidden: true },
+          { id: 'p4', kind: 'pc', refId: 'inv3', x: 1.075, y: 0.11, hidden: false }
+        ]
+      }
+    }
+  ];
+  const kpGroups = mapBoard.groupTokensByLocation(locs, { isKp: true, curLocId: 'l1' });
+  const studyKp = kpGroups.find(g => g.zoneName === '书房');
+  assert.ok(studyKp);
+  assert.equal(studyKp.items.length, 3);
+  assert.deepEqual(studyKp.pcIds, ['inv1', 'inv2']);
+
+  const plGroups = mapBoard.groupTokensByLocation(locs, { isKp: false, curLocId: 'l1' });
+  const studyPl = plGroups.find(g => g.zoneName === '书房');
+  assert.ok(studyPl);
+  assert.equal(studyPl.items.length, 2); // hidden NPC excluded for PL
+  assert.deepEqual(studyPl.pcIds, ['inv1', 'inv2']);
+
+  // 3. Console HTML removed standalone map tab and hosts map inside bottom-left floating drawer
+  const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'console.html'), 'utf8');
+  assert.equal(html.includes('data-view="map"'), false);
+  assert.equal(html.includes('id="mapLauncher"'), true);
+  assert.equal(html.includes('id="mapFloatDrawer"'), true);
+  assert.equal(html.includes('id="mapCombatBar"'), true);
+});

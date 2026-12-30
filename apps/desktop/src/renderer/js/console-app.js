@@ -467,22 +467,21 @@ buildPlProfileBundle:function(){return buildPlProfileBundle();}, applyPlProfileB
 /* ---- tabs ---- */
 function curTab(){ var t = document.querySelector(".tab.active"); return t ? t.dataset.view : ""; }
 function switchTab(name){
+  /* 互动地图已收为左下角全局悬浮窗：任意程序化跳 map 都直接展开悬浮地图 */
+  if (name === "map") {
+    if (typeof app.mapFloatToggle === "function") app.mapFloatToggle(true);
+    return;
+  }
   /* 「剧本 · 线索 · NPC」和「日志 · 存档」只挂在守密人那一端：标签藏了还不够，程序化跳页也一并挡在门外 */
   if ((name === "scenario" || name === "log") && !isKpSide()) { flashChip("这一页只有守密人端有入口", true); return; }
   /* 检定广播没交：玩家这一端先在弹窗里掷完，期间不许切页。
-     聊天 / 笔记 / 团本原文都是浮窗，不经过这里，照常能用。 */
+     聊天 / 笔记 / 团本原文 / 悬浮地图都是浮窗，不经过这里，照常能用。 */
   if (name && name !== curTab() && bcPending()) { flashChip("检定广播还没掷：先在弹窗里选一项", true); return; }
   document.querySelectorAll(".tab").forEach(function(t){ t.classList.toggle("active", t.dataset.view===name); });
   document.querySelectorAll(".view").forEach(function(v){ v.classList.toggle("active", v.id==="view-"+name); });
-  /* 剧本与地图两屏要更宽的画布，只有它们激活时放宽 main */
   document.body.classList.toggle("tab-scenario", name==="scenario");
-  document.body.classList.toggle("tab-map", name==="map");
   if (name === "dice" || name === "obwatch") clearUnread("talk");
   if (name === "explore") clearUnread("explore");
-  if (name === "map") clearUnread("map");
-  if (name === "map" && typeof renderMapView === "function") {
-    renderMapView(true);
-  }
 }
 
 /* ---- 未读角标提醒（三端通用：场外聊天 / 推理墙 / 跑团对话 / 地点见闻 / 地图） ---- */
@@ -505,7 +504,7 @@ function renderUnreadBadges() {
   paintBadge(document.querySelector('.tab[data-view="obwatch"]'), UNREAD.talk);
   paintBadge($("mTabTalk"), UNREAD.talk);
   paintBadge(document.querySelector('.tab[data-view="explore"]'), UNREAD.explore);
-  paintBadge(document.querySelector('.tab[data-view="map"]'), UNREAD.map);
+  paintBadge($("mapLauncher"), UNREAD.map);
 }
 function bumpUnread(key, delta) {
   if (!Object.prototype.hasOwnProperty.call(UNREAD, key)) return;
@@ -4171,11 +4170,32 @@ function cuPlace(u){
 function cuDup(invId, npcId, idx){
   return combat().units.filter(function (u) { return u.k === "inv" ? u.ref === invId : (u.ref === npcId && u.idx === idx); })[0] || null;
 }
+function cuFactionList(){
+  return (window.COC_MAP && Array.isArray(window.COC_MAP.COMBAT_FACTIONS))
+    ? window.COC_MAP.COMBAT_FACTIONS
+    : [
+        { key: "ally", name: "调查方", short: "蓝", color: "#3b82f6", bg: "rgba(59,130,246,0.28)", border: "#60a5fa", text: "#dbeafe" },
+        { key: "enemy", name: "敌对方", short: "红", color: "#ef4444", bg: "rgba(239,68,68,0.28)", border: "#f87171", text: "#fee2e2" }
+      ];
+}
+function cuFactionInfo(u){
+  var fk = u && u.faction ? u.faction : ((u && u.side === "npc") ? "enemy" : "ally");
+  if (window.COC_MAP && typeof window.COC_MAP.getFactionInfo === "function") {
+    return window.COC_MAP.getFactionInfo(fk, u && u.side);
+  }
+  var list = cuFactionList();
+  return list.filter(function (f) { return f.key === fk; })[0] || list[0];
+}
+function cuFactionOptHtml(curKey){
+  return cuFactionList().map(function (f) {
+    return '<option value="' + f.key + '"' + (f.key === curKey ? ' selected' : '') + '>🚩 ' + esc(f.name) + '（' + esc(f.short) + '）</option>';
+  }).join("");
+}
 function cuAddInvU(inv){
   if (!inv) return null;
   var ex = cuDup(inv.id, null, 0); if (ex) return ex;
   var a = inv.attributes || {};
-  var u = { u: uid(), k: "inv", ref: inv.id, idx: 0, name: inv.name || "（无名）", side: "pc",
+  var u = { u: uid(), k: "inv", ref: inv.id, idx: 0, name: inv.name || "（无名）", side: "pc", faction: "ally",
     dex: +a.dex || 0, siz: +a.siz || 0, hp: +(inv.hp && inv.hp.cur) || 0, hpMax: derived(inv).hpMax,
     armor: 0, dmg: "1d6", done: false, down: false, owner: inv.owner || null, seq: cuSeqNo() };
   combat().units.push(u); if (combat().on) cuPlace(u); return u;
@@ -4189,7 +4209,7 @@ function cuAddNpcU(n, qty){
   if (!ct.mob && cuDup(null, n.id, 0)) return 0;
   var keep = (!ct.mob && n.ct && +n.ct.hp > 0) ? Math.min(+n.ct.hp, ct.hpMax) : null;
   for (var i = 1; i <= want; i++) {
-    var nu = { u: uid(), k: "npc", ref: n.id, idx: ct.mob ? (base + i) : 0, name: n.name || "（无名）", side: "npc",
+    var nu = { u: uid(), k: "npc", ref: n.id, idx: ct.mob ? (base + i) : 0, name: n.name || "（无名）", side: "npc", faction: "enemy",
       dex: ct.dex, siz: 0, hp: keep != null ? keep : ct.hpMax, hpMax: ct.hpMax, armor: ct.armor, dmg: ct.dmg,
       done: false, down: false, seq: cuSeqNo() };
     c.units.push(nu); if (c.on) cuPlace(nu);
@@ -4263,8 +4283,10 @@ function renderCombat(){
     } else {
       var inIt = !!(me && units.some(function (u) { return u.k === "inv" && u.ref === me.id; }));
       var mine = units.filter(function (u) { return me && u.k === "inv" && u.ref === me.id; })[0];
+      var myFac = mine ? cuFactionInfo(mine) : null;
       ctl.innerHTML = '<button class="sm' + (inIt ? " danger" : " onstage") + '" data-cb="join">' + (inIt ? "↩ 退出战斗" : "⚔ 加入战斗") + '</button>' +
         (inIt && mine ? '<button class="sm ghost" data-cb="done" data-u="' + mine.u + '">' + (mine.done ? "↺ 我还没行动" : "✔ 我已行动") + '</button>' : "") +
+        (inIt && mine ? '<select class="cb-faction-sel" style="border-color:' + myFac.border + ';background:' + myFac.bg + ';color:' + myFac.text + '" onchange="app.cbPlSetFaction(this.value)" title="随时切换你的战斗阵营（地图小旗与名字背景色实时同步）">' + cuFactionOptHtml(myFac.key) + '</select>' : "") +
         '<div class="spacer"></div><span class="chip' + (on ? " on" : "") + '">' + (on ? "🎬 第 " + (round || 1) + " 轮" : "🛠 还没开战") + '</span>';
     }
   }
@@ -4278,7 +4300,9 @@ function renderCombat(){
   } else {
     host.innerHTML = units.map(function (u, i) {
       var hp = cuHp(u), down = cuIsDown(u), isAct = u.u === activeUid;
+      var fac = cuFactionInfo(u);
       var nm = (u.k === "npc") ? esc(cuNameOf(u)) : (u.k === "inv" ? invLabel(findInv(u.ref)) : esc(u.name));
+      var nmHtml = '<span class="cb-nm has-faction" style="background:' + fac.bg + ';border-color:' + fac.border + ';color:' + fac.text + '"><span style="color:' + fac.color + '">🚩</span>' + nm + '</span>';
       var tags = [];
       if (down) tags.push('<span class="tag cb-tag" style="color:var(--danger)">倒地</span>');
       else if (u.done) tags.push('<span class="tag cb-tag">已行动</span>');
@@ -4289,14 +4313,20 @@ function renderCombat(){
       var num = showNum ? '<span class="dim cb-tag">敏 ' + (+u.dex || 0) + '</span>' +
         '<div class="cb-hp"><span class="dim">HP ' + hp.cur + " / " + hp.max + (kp && +u.armor ? "（护甲 " + u.armor + "）" : "") + '</span>' + cuBar(hp.cur, hp.max) + '</div>'
         : '<span class="dim cb-tag">🔒 血量只有 KP 看得见</span>';
+      var facPicker = kp
+        ? '<select class="cb-faction-sel" style="border-color:' + fac.border + ';background:' + fac.bg + ';color:' + fac.text + '" onchange="app.cbSetFaction(\'' + u.u + '\',this.value)" title="切换阵营（同步地图小旗与名字底色）">' + cuFactionOptHtml(fac.key) + '</select>'
+        : (canAct() && me && u.k === "inv" && u.ref === me.id
+            ? '<select class="cb-faction-sel" style="border-color:' + fac.border + ';background:' + fac.bg + ';color:' + fac.text + '" onchange="app.cbPlSetFaction(this.value)" title="切换你的阵营">' + cuFactionOptHtml(fac.key) + '</select>'
+            : '');
       var btns = kp
-        ? '<button class="sm ghost" data-cb="done" data-u="' + u.u + '">' + (u.done ? "↺ 还没行动" : "✔ 已行动") + '</button>' +
+        ? facPicker +
+          '<button class="sm ghost" data-cb="done" data-u="' + u.u + '">' + (u.done ? "↺ 还没行动" : "✔ 已行动") + '</button>' +
           '<button class="sm ghost" data-cb="up" data-u="' + u.u + '" title="往上挪一位">↑</button>' +
           '<button class="sm ghost" data-cb="dn" data-u="' + u.u + '" title="往下挪一位">↓</button>' +
           '<button class="sm danger ghost" data-cb="out" data-u="' + u.u + '" title="移出战斗序列">×</button>'
-        : (me && u.k === "inv" && u.ref === me.id ? '<button class="sm ghost" data-cb="done" data-u="' + u.u + '">' + (u.done ? "↺ 还没行动" : "✔ 我已行动") + '</button>' : "");
+        : (canAct() && me && u.k === "inv" && u.ref === me.id ? facPicker + '<button class="sm ghost" data-cb="done" data-u="' + u.u + '">' + (u.done ? "↺ 还没行动" : "✔ 我已行动") + '</button>' : "");
       return '<div class="cb-row ' + (u.side === "pc" ? "pc" : "npc") + (isAct ? " act" : "") + (u.done ? " done" : "") + (down ? " down" : "") + '">' +
-        '<span class="cb-no">' + (i + 1) + '</span><span class="cb-nm">' + nm + '</span>' + tags.join("") + num +
+        '<span class="cb-no">' + (i + 1) + '</span>' + nmHtml + tags.join("") + num +
         '<div class="spacer" style="flex:1"></div>' + btns + '</div>';
     }).join("");
   }
@@ -4347,7 +4377,7 @@ function cbAct(a, uidv, id){
   if (a === "cnpc") return app.cbPickAll();
 }
 function cbChanged(msg){ combat().units = combat().units.filter(function (u) { return u.k === "npc" ? findIn(state.scenario.npcs, u.ref) : (findInv(u.ref) || u.owner); });
-  save(); renderCombat(); renderDmgTargets(true); publishNow(); if (msg) flashChip(msg); }
+  save(); renderCombat(); renderDmgTargets(true); if (typeof renderMapView === "function") renderMapView(); publishNow(); if (msg) flashChip(msg); }
 app.cbStart = function () {
   var c = combat();
   if (!c.units.length) { flashChip("名单是空的：先勾 NPC 或等玩家加入战斗", true); return; }
@@ -4423,12 +4453,37 @@ app.cbPickAll = function () {
   document.querySelectorAll("#cbPool .cb-pick").forEach(function (b) { b.checked = true; });
   app.cbPick();
 };
-/* PL 侧：加入/退出只是发个请求，序列仍由 KP 那一份下发（保持全场一套权威状态） */
-function cbPlSend(act, invId) {
+app.cbSetFaction = function (u, factionKey) {
+  if (!isKpSide()) return;
+  var unit = cuBy(u); if (!unit) return;
+  var valid = cuFactionList().some(function (f) { return f.key === factionKey; });
+  if (!valid) return;
+  unit.faction = factionKey;
+  var fi = cuFactionInfo(unit);
+  logShow("🚩 " + esc(cuNameOf(unit)) + " 阵营切换为「" + esc(fi.name) + "（" + esc(fi.short) + "）」");
+  cbChanged(cuNameOf(unit) + " 已切至「" + fi.name + "」");
+};
+/* PL 侧：加入/退出/切换阵营只是发个请求，序列仍由 KP 那一份下发（保持全场一套权威状态） */
+function cbPlSend(act, invId, extra) {
   if (!NET.online) { flashChip("未联机：先攻表由 KP 维护，让他开房后再加入", true); return false; }
-  netPost("/event", { room: NET.room, from: NET.id, type: "combat", payload: { act: act, invId: invId } }).catch(function () {});
+  var payload = Object.assign({ act: act, invId: invId }, extra || {});
+  netPost("/event", { room: NET.room, from: NET.id, type: "combat", payload: payload }).catch(function () {});
   return true;
 }
+app.cbPlSetFaction = function (factionKey) {
+  if (!canAct()) return;
+  var ml = myOwnInvList(), me = ml.filter(function (i) { return i.onstage; })[0] || ml[0];
+  if (!me) { flashChip("先建卡并提交本团上阵", true); return; }
+  var valid = cuFactionList().some(function (f) { return f.key === factionKey; });
+  if (!valid) return;
+  var mine = cUnits().filter(function (u) { return u.k === "inv" && u.ref === me.id; })[0];
+  if (!mine) { flashChip("你还没加入战斗序列", true); return; }
+  mine.faction = factionKey;
+  renderCombat();
+  if (typeof renderMapView === "function") renderMapView();
+  var fi = cuFactionInfo(mine);
+  if (cbPlSend("faction", me.id, { faction: factionKey })) flashChip("🚩 已切换阵营为「" + fi.name + "（" + fi.short + "）」");
+};
 app.cbJoin = function () {
   var ml = myOwnInvList(), me = ml.filter(function (i) { return i.onstage; })[0] || ml[0];
   if (!me) { flashChip("先建卡并提交本团上阵，再谈加入战斗", true); switchTab("chars"); return; }
@@ -4460,6 +4515,14 @@ function cbPlEvent(from, p) {
     var want = p.act === "done";
     if (mine.every(function (u) { return !!u.done === want; })) return false;
     mine.forEach(function (u) { u.done = want; });
+  } else if (p.act === "faction") {
+    if (!mine.length) return false;
+    var fk = String(p.faction || "").trim();
+    if (!cuFactionList().some(function (f) { return f.key === fk; })) return false;
+    if (mine.every(function (u) { return u.faction === fk; })) return false;
+    mine.forEach(function (u) { u.faction = fk; });
+    var fi = cuFactionInfo(mine[0]);
+    logShow("🚩 " + invLabel(inv) + " 切换阵营为「" + esc(fi.name) + "（" + esc(fi.short) + "）」");
   } else return false;
   cbChanged();
   return true;
@@ -5675,7 +5738,7 @@ function redactView() {
     clock: { on: !!ck.on, t: ck.t },
     investigators: roster(),
     combat: { on: !!cb.on, round: +cb.round || 0, units: (cb.units || []).map(function (u) {
-      var o = { u: u.u, k: u.k, ref: u.ref, idx: +u.idx || 0, name: u.name, side: u.side, done: !!u.done, down: !!u.down };
+      var o = { u: u.u, k: u.k, ref: u.ref, idx: +u.idx || 0, name: u.name, side: u.side, faction: u.faction || (u.side === "npc" ? "enemy" : "ally"), done: !!u.done, down: !!u.down };
       if (u.k === "inv") { o.dex = +u.dex || 0; }
       return o;
     }) },
@@ -5796,7 +5859,7 @@ function refSig(o) { return ((o && o.refs) || []).map(function (r) { return r.t 
 function cbSig(c) {
   if (!c) return "-";
   return [(c.on ? 1 : 0), (+c.round || 0), (c.units || []).map(function (u) {
-    return [u.u, u.k, u.ref, +u.idx || 0, u.name || "", u.done ? 1 : 0, u.down ? 1 : 0, +u.dex || 0].join(".");
+    return [u.u, u.k, u.ref, +u.idx || 0, u.name || "", u.faction || "", u.done ? 1 : 0, u.down ? 1 : 0, +u.dex || 0].join(".");
   }).join("|")].join("/");
 }
 function hrSig(hr) {
@@ -6202,6 +6265,25 @@ function bcRenderKp() {
         " · 已交 " + got + "/" + total + "（<b>点上面这扇窗看进度</b>）"
       : (bcFull(b) ? "上一轮已收齐：" + esc(bcSummary(b)) : "上一轮已撤回：交了 " + got + "/" + total + " · " + esc(bcSummary(b))));
   if (pnlOpen("bcWin")) pnlPlace($("bcWin"), BC_UI);
+}
+function openBroadcastForTargets(invIds, opts) {
+  if (!isKpSide()) return;
+  opts = opts || {};
+  var ids = (invIds || []).filter(function (id) { return !!findInv(id); });
+  if (!ids.length) { flashChip("该房间内目前没有调查员可广播", true); return; }
+  if (state.bcast && !state.bcast.closed) {
+    app.bcToggle(true);
+    flashChip("当前已有进行中的检定广播，请先收齐或撤回后再发起同区广播", true);
+    return;
+  }
+  state.bcast = null;
+  BC_SEL.t = {};
+  ids.forEach(function (id) { BC_SEL.t[id] = 1; });
+  BC_SEL.o = (opts.mode === "san") ? { "__san": 1 } : {};
+  BC_SEL.q = "";
+  BC_SEL.note = String(opts.note || "").trim();
+  app.bcToggle(true);
+  flashChip((opts.mode === "san" ? "🧠 已为你勾好「" : "🎲 已为你勾好「") + (opts.roomLabel || "同房间") + "」的 " + ids.length + " 名调查员，选好项目即可点开始广播");
 }
 app.bcToggle = function (open) {
   var d = $("bcWin"); if (!d) return;
@@ -8169,7 +8251,9 @@ var __COC_RT = {
   ensureNet: ensureNet, writeCampaignIndex: writeCampaignIndex, setCur: setCur, ensureCampaignState: ensureCampaignState,
   bumpUnread: bumpUnread, clearUnread: clearUnread, triggerAutoSfx: triggerAutoSfx,
   bindPanel: bindPanel, pnlApply: pnlApply, pnlFloatSkin: pnlFloatSkin, pnlSeedFromRect: pnlSeedFromRect,
-  pnlUiSave: pnlUiSave, pnlGrab: pnlGrab, pnlOpen: pnlOpen, syncCorner: syncCorner,
+  pnlUiLoad: pnlUiLoad, pnlUiSave: pnlUiSave, pnlPlace: pnlPlace, pnlGrab: pnlGrab, pnlOpen: pnlOpen, pnlResizeCheck: pnlResizeCheck, syncCorner: syncCorner,
+  cview: cview, cuActive: cuActive, cuNameOf: cuNameOf, cuFactionInfo: cuFactionInfo, cuFactionOptHtml: cuFactionOptHtml,
+  myOwnInvList: myOwnInvList, openBroadcastForTargets: openBroadcastForTargets,
   download: download, stamp: stamp, vtLabel: vtLabel, isSpeech: isSpeech, modWhen: modWhen
 };
 Object.defineProperties(__COC_RT, {
@@ -8191,7 +8275,7 @@ function applyObGuard() {
 /* 观察者这一端唯一的写动作是场外聊天：下面这些"要动手"的入口统一在门口拦掉。
    界面已经用 .ob-hide 收掉了它们的按钮，这里再包一层是给程序化调用（和自检用例）兜底。
    必须放在最后一刻包：app 上的函数是散着往后定义的，早一步包会漏掉后面那些（笔记抽屉就在后面）。 */
-["cbStart", "cbNext", "cbEnd", "cbClear", "cbToggleDone", "cbOut", "cbMove", "cbAddInv", "cbAddNpc", "cbPick", "cbPickAll", "cbJoin", "cbDone",
+["cbStart", "cbNext", "cbEnd", "cbClear", "cbToggleDone", "cbOut", "cbMove", "cbAddInv", "cbAddNpc", "cbPick", "cbPickAll", "cbJoin", "cbDone", "cbSetFaction", "cbPlSetFaction",
  "newInvestigator", "addSampleInvestigator", "submitOnstage", "delInvestigator", "importCard", "importXlsx",
  "charField", "charAttrNum", "charAttr", "charSkill", "charAddSkill", "charDelSkill", "renameSkill", "renameInv", "setStatus",
  "addImgs", "delImg", "nlAddImg", "addIndexRef", "toggleIndexRefPub", "delIndexRef", "encNote",
@@ -8226,7 +8310,7 @@ function applyObGuard() {
  "clearAvatarCurrent",
  "mapCreateFirstLoc", "mapOpenStudio", "mapUploadBase", "mapUseExistingImg", "mapRemoveBase", "mapProjectCurrent",
  "mapToggleFog", "mapSetTool", "mapSetBrush", "mapFogUndo", "mapFogReset", "mapFogRevealAll",
- "mapQuickAdd", "mapAddProp", "mapPinField", "mapPinAddRef", "mapPinToggleRef", "mapPinDelRef", "mapPlPinAddRef", "mapPlPinDelRef", "mapPinToggleHide", "mapSetPinHidden", "mapPinToggleLock", "mapPinToggleProp", "mapPinDelete", "mapToggleOverlay", "mapTogglePlDoodle", "mapSetDoodleColor", "mapClearDoodles",
+ "mapQuickAdd", "mapAddProp", "mapPinField", "mapPinAddRef", "mapPinToggleRef", "mapPinDelRef", "mapPlPinAddRef", "mapPlPinDelRef", "mapPinToggleHide", "mapSetPinHidden", "mapPinToggleLock", "mapPinToggleProp", "mapPinDelete", "mapToggleOverlay", "mapTogglePlDoodle", "mapSetDoodleColor", "mapClearDoodles", "mapBroadcastRoom",
  "rebindOwner", "applyRebindOwner", "migrateCreate", "migrateClaim", "exportPlProfile", "importPlProfile",
  "cloudBindAndSave", "cloudLoad", "cloudCopyCred", "cloudUnbind"
 ].forEach(function (k) {
