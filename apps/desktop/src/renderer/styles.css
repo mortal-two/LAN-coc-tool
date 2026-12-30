@@ -620,8 +620,37 @@ body.tab-map main { max-width: 1560px; }
 .map-add-row select { width: auto; min-width: 112px; max-width: 170px; min-height: 28px; padding: 3px 7px; font-size: 12.5px; }
 .map-prop-chips { display: inline-flex; flex-wrap: wrap; gap: 5px; align-items: center; }
 .map-prop-chips .chip { padding: 2px 8px; min-height: 26px; font-size: 12px; cursor: pointer; }
+.map-workspace { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 10px; align-items: stretch; }
 .map-stage { position: relative; width: 100%; height: 62vh; min-height: 420px; max-height: 760px;
   border: 1px solid var(--gold); border-radius: 10px; overflow: hidden; background: #0e0c14; touch-action: none; }
+.map-roster-side { display: flex; flex-direction: column; height: 62vh; min-height: 420px; max-height: 760px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--bg2); padding: 9px 10px; overflow: hidden; }
+.map-roster-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding-bottom: 7px;
+  border-bottom: 1px solid var(--line); margin-bottom: 7px; font-size: 13px; font-weight: 700; color: var(--gold2); }
+.map-roster-scroll { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 2px; }
+.map-roster-group { border: 1px solid var(--line); border-radius: 8px; padding: 7px 8px; background: rgba(14, 11, 20, 0.55); }
+.map-roster-group.pub { border-color: rgba(78, 224, 158, 0.42); }
+.map-roster-group.priv { border-color: rgba(192, 132, 252, 0.45); background: rgba(46, 21, 74, 0.22); }
+.map-roster-ghead { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; font-weight: 700;
+  margin-bottom: 6px; }
+.map-roster-group.pub .map-roster-ghead { color: #7ef5bd; }
+.map-roster-group.priv .map-roster-ghead { color: #e2c2ff; }
+.map-roster-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 7px;
+  border: 1px solid transparent; border-radius: 7px; background: rgba(255, 255, 255, 0.03); cursor: pointer;
+  margin-bottom: 4px; transition: border-color .15s, background .15s; }
+.map-roster-item:last-child { margin-bottom: 0; }
+.map-roster-item:hover { border-color: rgba(200, 162, 75, 0.55); background: rgba(200, 162, 75, 0.1); }
+.map-roster-item.on { border-color: var(--gold); background: rgba(200, 162, 75, 0.18); }
+.map-roster-main { min-width: 0; flex: 1; }
+.map-roster-name { font-size: 12.5px; font-weight: 600; color: var(--ink); display: flex; align-items: center; gap: 4px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.map-roster-meta { font-size: 11px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.map-roster-act { flex-shrink: 0; }
+.map-roster-act button { min-height: 24px; padding: 1px 7px; font-size: 11px; }
+@media (max-width: 980px) {
+  .map-workspace { grid-template-columns: 1fr; }
+  .map-roster-side { height: auto; min-height: 0; max-height: 300px; }
+}
 .map-stage canvas { display: block; width: 100%; height: 100%; cursor: grab; }
 .map-zoom-ctl { position: absolute; right: 10px; top: 10px; display: flex; gap: 5px; z-index: 2; }
 .map-zoom-ctl button { background: rgba(18, 15, 24, 0.85); border-color: var(--gold); min-height: 28px; padding: 2px 9px; font-size: 12px; }

@@ -678,6 +678,254 @@
   }
 
   /** Finds a visible snap zone and all character tokens (PC/NPC/KP) currently located inside that room/landmark */
+  function isOffMapPos(x, y) {
+    return x > 1.005 || x < -0.005 || y < -0.005 || y > 1.005;
+  }
+
+  /* ============================================================
+     Reconcile Non-PC Tokens on Current Map:
+     - PC tokens (`kind === "pc"`) are STRICTLY excluded (always manual drag & snap)
+     - Non-PC tokens belonging to THIS map (matching curLoc / child room / snapZone) auto-snap onto the map
+     - Non-PC tokens belonging to ANOTHER map (or carrying a stale zoneId from another map) auto-return to off-map staging tray
+     ============================================================ */
+  function reconcileMapTokens(curLoc, scenario, opts) {
+    opts = opts || {};
+    var isKp = opts.isKp !== false;
+    if (!curLoc || !curLoc.map || !curLoc.map.imgId || !Array.isArray(curLoc.map.pins)) {
+      return { changed: false, snapped: [], returned: [] };
+    }
+    var map = curLoc.map;
+    var sc = scenario || {};
+    var allLocs = Array.isArray(sc.locations) ? sc.locations : [];
+    var allNpcs = Array.isArray(sc.npcs) ? sc.npcs : [];
+    var allClues = Array.isArray(sc.clues) ? sc.clues : [];
+
+    var locById = {};
+    var childLocIds = {};
+    for (var li = 0; li < allLocs.length; li++) {
+      var l = allLocs[li];
+      if (!l || !l.id) continue;
+      locById[l.id] = l;
+      if (l.parent === curLoc.id) childLocIds[l.id] = l;
+    }
+    var npcById = {};
+    for (var ni = 0; ni < allNpcs.length; ni++) {
+      if (allNpcs[ni] && allNpcs[ni].id) npcById[allNpcs[ni].id] = allNpcs[ni];
+    }
+    var clueById = {};
+    for (var ci = 0; ci < allClues.length; ci++) {
+      if (allClues[ci] && allClues[ci].id) clueById[allClues[ci].id] = allClues[ci];
+    }
+
+    var zones = collectVisibleSnapZones(map, null, isKp);
+    var zoneById = {};
+    var zoneByName = {};
+    for (var zi = 0; zi < zones.length; zi++) {
+      var z = zones[zi];
+      if (!z) continue;
+      zoneById[z.id] = z;
+      var zn = String(z.name || "").trim();
+      if (zn && !zoneByName[zn]) zoneByName[zn] = z;
+    }
+
+    // Build reverse map: clueId -> array of locIds referencing this clue
+    var clueLocIds = {};
+    for (var rli = 0; rli < allLocs.length; rli++) {
+      var rl = allLocs[rli];
+      if (!rl || !Array.isArray(rl.refs)) continue;
+      for (var rri = 0; rri < rl.refs.length; rri++) {
+        var rf = rl.refs[rri];
+        if (rf && rf.t === "c" && rf.id) {
+          clueLocIds[rf.id] = clueLocIds[rf.id] || [];
+          if (clueLocIds[rf.id].indexOf(rl.id) < 0) clueLocIds[rf.id].push(rl.id);
+        }
+      }
+    }
+
+    function matchZoneForLocIds(locIds) {
+      var onThisMap = false;
+      var bestZone = null;
+      for (var k = 0; k < locIds.length; k++) {
+        var lid = locIds[k];
+        if (!lid) continue;
+        var lo = locById[lid];
+        var lname = lo ? String(lo.name || "").trim() : "";
+        if (lid === curLoc.id) {
+          onThisMap = true;
+          if (!bestZone && lname && zoneByName[lname]) bestZone = zoneByName[lname];
+        } else if (childLocIds[lid]) {
+          onThisMap = true;
+          if (lname && zoneByName[lname]) bestZone = zoneByName[lname];
+        } else if (lname && zoneByName[lname]) {
+          onThisMap = true;
+          bestZone = zoneByName[lname];
+        }
+      }
+      return { onThisMap: onThisMap, zone: bestZone };
+    }
+
+    var changed = false;
+    var snapped = [];
+    var returned = [];
+
+    for (var pi = 0; pi < map.pins.length; pi++) {
+      var p = map.pins[pi];
+      if (!p) continue;
+      // Player investigator tokens (pc) ALWAYS require manual drag & snap
+      if (p.kind === "pc") continue;
+
+      var status = "neutral"; // "on_map" | "off_map" | "neutral"
+      var targetZone = null;
+
+      if (p.kind === "npc" && p.refId) {
+        var npc = npcById[p.refId];
+        if (npc) {
+          var appLocs = (npc.appear || []).map(function (a) { return a && a.loc; }).filter(Boolean);
+          if (appLocs.length) {
+            var nm = matchZoneForLocIds(appLocs);
+            if (nm.onThisMap) { status = "on_map"; targetZone = nm.zone; }
+            else { status = "off_map"; }
+          }
+        }
+      } else if (p.kind === "loc" && p.refId) {
+        var tl = locById[p.refId];
+        if (tl) {
+          var tname = String(tl.name || "").trim();
+          if (tl.parent === curLoc.id || (tname && zoneByName[tname])) {
+            status = "on_map";
+            targetZone = (tname && zoneByName[tname]) || null;
+          } else if (tl.id !== curLoc.id) {
+            status = "off_map";
+          }
+        }
+      } else if (p.kind === "clue" && p.refId) {
+        var cl = clueById[p.refId];
+        if (cl) {
+          var cLocs = (clueLocIds[cl.id] || []).slice();
+          (cl.refs || []).forEach(function (r) {
+            if (r && r.t === "l" && r.id && cLocs.indexOf(r.id) < 0) cLocs.push(r.id);
+          });
+          var cname = String(cl.title || "").trim();
+          if (cLocs.length) {
+            var cm = matchZoneForLocIds(cLocs);
+            if (cm.onThisMap) { status = "on_map"; targetZone = cm.zone || (cname && zoneByName[cname]) || null; }
+            else { status = "off_map"; }
+          } else if (cname && zoneByName[cname]) {
+            status = "on_map";
+            targetZone = zoneByName[cname];
+          }
+        }
+      } else if (p.kind === "prop" || p.kind === "kp") {
+        var plbl = String(p.label || "").trim();
+        if (p.zoneId && !zoneById[p.zoneId]) {
+          status = "off_map";
+        } else if (plbl && zoneByName[plbl]) {
+          status = "on_map";
+          targetZone = zoneByName[plbl];
+        }
+      }
+
+      var offNow = isOffMapPos(p.x, p.y);
+      if (status === "off_map") {
+        if (!offNow || p.zoneId || p.zoneName) {
+          var trayPos = nextOffMapPos(map.pins.filter(function (x) { return x && x.id !== p.id; }));
+          p.x = trayPos.x;
+          p.y = trayPos.y;
+          delete p.zoneId;
+          delete p.zoneName;
+          changed = true;
+          returned.push(p.id);
+        }
+      } else if (status === "on_map") {
+        if (!offNow) continue;
+        var gx = targetZone ? targetZone.cx : (zones[0] ? zones[0].cx : 0.5);
+        var gy = targetZone ? targetZone.cy : (zones[0] ? zones[0].cy : 0.5);
+        var snapRes = resolveTokenSnap(map, p, gx, gy, { isKp: isKp });
+        p.x = snapRes.x;
+        p.y = snapRes.y;
+        if (snapRes.zoneId) p.zoneId = snapRes.zoneId;
+        else if (targetZone) p.zoneId = targetZone.id;
+        else delete p.zoneId;
+        if (snapRes.zoneName) p.zoneName = snapRes.zoneName;
+        else if (targetZone) p.zoneName = targetZone.name;
+        else if (curLoc.name) p.zoneName = curLoc.name;
+        changed = true;
+        snapped.push(p.id);
+      }
+    }
+
+    return { changed: changed, snapped: snapped, returned: returned };
+  }
+
+  /* ============================================================
+     Cross-Map Token Location Directory (Public vs Non-Public split)
+     - KP sees ALL tokens across ALL maps split into `publicItems` and `privateItems`
+     - PL / OB strictly see ONLY `publicItems` on revealed/accessible maps
+     ============================================================ */
+  function collectAllTokensDirectory(locations, opts) {
+    opts = opts || {};
+    var isKp = !!opts.isKp;
+    var resolveMeta = typeof opts.resolvePinMeta === "function" ? opts.resolvePinMeta : null;
+    var locs = Array.isArray(locations) ? locations : [];
+    var publicItems = [];
+    var privateItems = [];
+
+    for (var li = 0; li < locs.length; li++) {
+      var loc = locs[li];
+      if (!loc || !loc.map || !loc.map.imgId || !Array.isArray(loc.map.pins)) continue;
+      if (!isKp && loc.revealed === false) continue;
+      var locHidden = isKp && loc.revealed === false;
+      var pins = loc.map.pins;
+      for (var pi = 0; pi < pins.length; pi++) {
+        var p = pins[pi];
+        if (!p || !p.id) continue;
+        var meta = resolveMeta ? (resolveMeta(p, loc) || {}) : {};
+        var isPinHidden = !!(p.hidden || meta.hidden || locHidden);
+        if (!isKp && isPinHidden) continue;
+        var offMap = isOffMapPos(p.x, p.y);
+        var posLabel = offMap ? "♟ 备选区" : (p.zoneName ? ("📍 " + p.zoneName) : "📍 自由位置");
+        var entry = {
+          locId: loc.id,
+          locName: loc.name || "未命名地图",
+          locRevealed: loc.revealed !== false,
+          pinId: p.id,
+          kind: p.kind || "prop",
+          refId: p.refId || "",
+          name: meta.text || p.liveName || p.label || (p.kind === "pc" ? "调查员" : p.kind === "npc" ? "NPC" : p.kind === "kp" ? "KP" : "标记"),
+          icon: p.icon || (p.kind === "pc" ? "🕵️" : p.kind === "npc" ? "👤" : p.kind === "kp" ? "★" : p.kind === "loc" ? "📍" : p.kind === "clue" ? "🔎" : "📌"),
+          avatar: meta.avatar || p.avatar || "",
+          dead: !!(meta.dead || p.dead),
+          locked: !!p.locked,
+          pinHidden: !!p.hidden,
+          entityHidden: !!meta.hidden && !p.hidden,
+          locHidden: locHidden,
+          isPublic: !isPinHidden,
+          offMap: offMap,
+          zoneId: p.zoneId || "",
+          zoneName: p.zoneName || "",
+          posLabel: posLabel
+        };
+        if (entry.isPublic) publicItems.push(entry);
+        else privateItems.push(entry);
+      }
+    }
+
+    var kindRank = { pc: 1, npc: 2, kp: 3, loc: 4, clue: 5, prop: 6 };
+    var sortFn = function (a, b) {
+      var ra = kindRank[a.kind] || 9, rb = kindRank[b.kind] || 9;
+      if (ra !== rb) return ra - rb;
+      if (a.offMap !== b.offMap) return a.offMap ? 1 : -1;
+      return String(a.name || "").localeCompare(String(b.name || ""), "zh-Hans-CN");
+    };
+    publicItems.sort(sortFn);
+    privateItems.sort(sortFn);
+
+    return {
+      publicItems: publicItems,
+      privateItems: isKp ? privateItems : []
+    };
+  }
+
   function findCoLocatedPins(map, zoneId, zoneName, opts) {
     opts = opts || {};
     var isKp = !!opts.isKp;
@@ -1099,7 +1347,7 @@
       var isAvatarPin = (p.kind === "pc" || p.kind === "npc" || p.kind === "kp");
 
       ctx.save();
-      if (isHidden && state.isKp) ctx.globalAlpha = 0.68;
+      if (isHidden && state.isKp) ctx.globalAlpha = 0.72;
 
       var rad = isAvatarPin
         ? (selected ? 22 : (hovered ? 20.5 : 19))
@@ -1108,15 +1356,19 @@
       // 1. High-contrast outer dark halo so the circular pin pops on both bright parchment & dark maps
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, rad + 5, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(8, 6, 12, 0.72)";
+      ctx.fillStyle = "rgba(8, 6, 12, 0.76)";
       ctx.fill();
 
-      // 2. Outer attention ring (extra-obvious circle around every icon pin; golden double ring for selected / enterable loc)
+      // 2. Outer attention ring (for KP: unmistakable emerald solid ring for PUBLIC vs vivid purple dashed ring for NON-PUBLIC)
       ctx.beginPath();
-      ctx.arc(pt.x, pt.y, rad + 3.5, 0, Math.PI * 2);
-      ctx.lineWidth = selected ? 2.6 : (hovered || hasSubMap ? 2 : 1.5);
-      if (isHidden) ctx.setLineDash([4, 3]);
-      ctx.strokeStyle = selected ? "#ffe48f" : (hasSubMap ? "#ffd86b" : vis.border);
+      ctx.arc(pt.x, pt.y, rad + 3.8, 0, Math.PI * 2);
+      ctx.lineWidth = selected ? 2.8 : (state.isKp ? 2.2 : (hovered || hasSubMap ? 2 : 1.5));
+      if (isHidden && state.isKp) ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = selected
+        ? "#ffe48f"
+        : (state.isKp
+            ? (isHidden ? "#c084fc" : "#4ee09e")
+            : (hasSubMap ? "#ffd86b" : vis.border));
       ctx.stroke();
       ctx.setLineDash([]);
 
@@ -1234,9 +1486,24 @@
         ctx.fillStyle = "#ffe699";
         ctx.fillText("🔒", pt.x - rad + 2, pt.y - rad + 2.5);
       }
-      if (isHidden && state.isKp) {
-        ctx.font = "11px sans-serif";
-        ctx.fillText("👁", pt.x + rad - 1, pt.y - rad + 1);
+      if (state.isKp) {
+        ctx.save();
+        ctx.globalAlpha = 1;
+        var bx = pt.x + rad - 1;
+        var by = pt.y - rad + 1;
+        ctx.beginPath();
+        ctx.arc(bx, by, 8.2, 0, Math.PI * 2);
+        ctx.fillStyle = isHidden ? "#2f154a" : "#123c2a";
+        ctx.fill();
+        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = isHidden ? "#d8b4fe" : "#5ef2ae";
+        ctx.stroke();
+        ctx.font = "700 9.5px 'Microsoft YaHei','PingFang SC',sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = isHidden ? "#f3e5ff" : "#c7ffe5";
+        ctx.fillText(isHidden ? "隐" : "公", bx, by + 0.5);
+        ctx.restore();
       }
       if (hasSubMap) {
         ctx.beginPath();
@@ -2620,6 +2887,8 @@
     redactMap: redactMap,
     mapSig: mapSig,
     resolveTokenSnap: resolveTokenSnap,
+    reconcileMapTokens: reconcileMapTokens,
+    collectAllTokensDirectory: collectAllTokensDirectory,
     findCoLocatedPins: findCoLocatedPins,
     togglePropState: togglePropState,
     resolveDrillTarget: resolveDrillTarget,

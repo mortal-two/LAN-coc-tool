@@ -1076,3 +1076,88 @@ test('tokens auto-snap to rooms/items/landmarks without overlapping, record live
   assert.equal(coLoc.zone && coLoc.zone.id, 'z_study');
   assert.ok(coLoc.pins.length >= 3, 'finds all co-located investigators in 主人书房');
 });
+
+test('side token directory splits KP public/private tokens, hides private from PL, and auto-reconciles non-PC tokens (excluding PC)', () => {
+  const locHall = {
+    id: 'loc_hall',
+    name: '山庄一楼',
+    revealed: true,
+    map: {
+      imgId: 'img_hall',
+      w: 1600,
+      h: 1000,
+      snapZones: [
+        { id: 'z_study', name: '书房', kind: 'room', shape: 'rect', x: 0.2, y: 0.2, w: 0.3, h: 0.3, cx: 0.35, cy: 0.35 }
+      ],
+      pins: [
+        { id: 'p_pc_tray', kind: 'pc', refId: 'inv1', x: 1.075, y: 0.11, hidden: false },
+        { id: 'p_npc_here', kind: 'npc', refId: 'n_here', x: 1.155, y: 0.11, hidden: false },
+        { id: 'p_npc_elsewhere', kind: 'npc', refId: 'n_away', x: 0.35, y: 0.35, zoneId: 'z_study', zoneName: '书房', hidden: false },
+        { id: 'p_recalled', kind: 'prop', icon: '🔑', label: '铜钥匙', x: 0.5, y: 0.5, hidden: true }
+      ]
+    }
+  };
+  const locStudy = { id: 'loc_study', name: '书房', parent: 'loc_hall', revealed: true };
+  const locBasement = {
+    id: 'loc_base',
+    name: '地下室',
+    revealed: false,
+    map: {
+      imgId: 'img_base',
+      w: 1200,
+      h: 800,
+      pins: [
+        { id: 'p_sec_npc', kind: 'npc', refId: 'n_away', x: 0.4, y: 0.4, hidden: false }
+      ]
+    }
+  };
+  const scenario = {
+    locations: [locHall, locStudy, locBasement],
+    npcs: [
+      { id: 'n_here', name: '老管家', appear: [{ loc: 'loc_study', visible: true }] },
+      { id: 'n_away', name: '神秘教徒', appear: [{ loc: 'loc_base', visible: false }] }
+    ],
+    clues: []
+  };
+
+  // 1. Reconcile non-PC tokens on locHall:
+  // - n_here appears in child room '书房' -> auto-snaps from off-map tray onto z_study!
+  // - n_away only appears in '地下室' (different map) -> auto-returns to off-map tray & clears zone!
+  // - pc (inv1) stays untouched in the off-map tray (PC always requires manual snap!)
+  const rec = mapBoard.reconcileMapTokens(locHall, scenario, { isKp: true });
+  assert.equal(rec.changed, true);
+  assert.deepEqual(rec.snapped, ['p_npc_here']);
+  assert.deepEqual(rec.returned, ['p_npc_elsewhere']);
+
+  const pcPin = locHall.map.pins.find(p => p.id === 'p_pc_tray');
+  const herePin = locHall.map.pins.find(p => p.id === 'p_npc_here');
+  const awayPin = locHall.map.pins.find(p => p.id === 'p_npc_elsewhere');
+  assert.ok(pcPin.x > 1.0, 'PC token must NOT auto-snap');
+  assert.ok(herePin.x >= 0 && herePin.x <= 1, 'NPC on this map auto-snaps onto map');
+  assert.equal(herePin.zoneName, '书房');
+  assert.ok(awayPin.x > 1.0, 'NPC not on this map auto-returns to off-map staging tray');
+  assert.equal(awayPin.zoneName, undefined);
+
+  // 2. Cross-map directory: KP sees public & private split; PL sees ONLY public tokens on public maps
+  const kpMeta = p => {
+    if (p.kind === 'npc' && p.refId === 'n_away') return { text: '神秘教徒', hidden: true };
+    if (p.kind === 'npc' && p.refId === 'n_here') return { text: '老管家', hidden: false };
+    if (p.kind === 'pc') return { text: '沈明远', hidden: !!p.hidden };
+    return { text: p.label || '标记', hidden: !!p.hidden };
+  };
+  const kpDir = mapBoard.collectAllTokensDirectory(scenario.locations, { isKp: true, resolvePinMeta: kpMeta });
+  assert.deepEqual(kpDir.publicItems.map(i => i.pinId).sort(), ['p_npc_here', 'p_pc_tray']);
+  assert.deepEqual(kpDir.privateItems.map(i => i.pinId).sort(), ['p_npc_elsewhere', 'p_recalled', 'p_sec_npc']);
+
+  const plDir = mapBoard.collectAllTokensDirectory(scenario.locations, { isKp: false, resolvePinMeta: kpMeta });
+  assert.deepEqual(plDir.publicItems.map(i => i.pinId).sort(), ['p_npc_here', 'p_pc_tray']);
+  assert.equal(plDir.privateItems.length, 0);
+
+  // 3. KP recalls public token (p_npc_here.hidden = true) -> immediately moves to KP private & disappears from PL
+  herePin.hidden = true;
+  const kpDirAfter = mapBoard.collectAllTokensDirectory(scenario.locations, { isKp: true, resolvePinMeta: kpMeta });
+  const plDirAfter = mapBoard.collectAllTokensDirectory(scenario.locations, { isKp: false, resolvePinMeta: kpMeta });
+  assert.deepEqual(kpDirAfter.publicItems.map(i => i.pinId), ['p_pc_tray']);
+  assert.equal(kpDirAfter.privateItems.some(i => i.pinId === 'p_npc_here'), true);
+  assert.deepEqual(plDirAfter.publicItems.map(i => i.pinId), ['p_pc_tray']);
+});

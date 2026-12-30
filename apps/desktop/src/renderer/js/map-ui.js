@@ -433,12 +433,20 @@ function renderMapPinPopover() {
   var badges = '';
   if (pin.status) badges += '<span class="tag">' + esc(pin.status) + '</span>';
   if (pin.locked) badges += '<span class="tag" style="border-color:#f2cf74;color:#ffe699">🔒 已锁定</span>';
-  if (isKpSide() && meta.hidden) badges += '<span class="tag">👁 仅KP</span>';
+  if (isKpSide()) {
+    badges += meta.hidden
+      ? '<span class="tag" style="border-color:#c084fc;color:#e9d5ff;background:rgba(168,85,247,0.16)">🟣 未公开</span>'
+      : '<span class="tag" style="border-color:#4ee09e;color:#bbf7d0;background:rgba(34,197,94,0.16)">🟢 已公开</span>';
+  }
   if (isPinned) badges += '<span class="tag" style="border-color:#f2cf74;color:#ffe699">📌 常驻</span>';
 
   var canLockThis = window.COC_MAP && typeof window.COC_MAP.canToggleLockPin === "function"
     ? window.COC_MAP.canToggleLockPin(pin, { isKp: isKpSide(), canAct: canAct() })
     : isKpSide();
+  if (isPinned && isKpSide()) {
+    extraBtns = '<button class="sm ghost" onclick="app.mapSetPinHidden(\'' + esc(curLoc.id) + '\',\'' + esc(pin.id) + '\',' + (pin.hidden ? 'false' : 'true') + ')" title="收回公开棋子（对玩家隐藏）或重新公开">' +
+      (pin.hidden ? '👁 公开棋子' : '↩ 收回棋子') + '</button>' + extraBtns;
+  }
   if (isPinned && canLockThis) {
     extraBtns = '<button class="sm' + (pin.locked ? '' : ' ghost') + '" onclick="app.mapPinToggleLock(\'' + pin.id + '\')" title="锁定与解锁由 KP 与 PL 共享（调查员棋子双方均可操作）">' +
       (pin.locked ? '🔓 解锁棋子' : '🔒 锁定棋子') + '</button>' + extraBtns;
@@ -735,6 +743,9 @@ function applyPushedMapToLoc(loc, item, replacePins) {
   };
   if (!hadMap) {
     syncPcTokensAdd((rt.state.investigators || []).map(function (i) { return i && i.id; }), [loc]);
+  }
+  if (window.COC_MAP && typeof window.COC_MAP.reconcileMapTokens === "function") {
+    window.COC_MAP.reconcileMapTokens(loc, rt.state.scenario || {}, { isKp: true });
   }
   return { serveIds: serveIds, overlaysCount: nextOverlays.length, pinsCount: syncedCount, snapZonesCount: nextSnapZones.length };
 }
@@ -1214,11 +1225,13 @@ function renderMapInspector() {
       '<b>编辑标记：' + esc(km.text || sel.label || "标记") + '</b>' +
       kpLocBadge +
       (sel.locked ? '<span class="tag" style="border-color:#f2cf74;color:#ffe699">🔒 已锁定</span>' : '<span class="tag">✋ 可拖动</span>') +
-      (km.hidden ? '<span class="tag">👁 当前对玩家不可见</span>' : '<span class="tag">👁 玩家可见</span>') +
+      (km.hidden
+        ? '<span class="tag" style="border-color:#c084fc;color:#e9d5ff;background:rgba(168,85,247,0.16)">🟣 未公开（仅 KP）</span>'
+        : '<span class="tag" style="border-color:#4ee09e;color:#bbf7d0;background:rgba(34,197,94,0.16)">🟢 已公开（PL 可见）</span>') +
       '<div class="spacer"></div>' +
       '<button class="sm' + (sel.locked ? '' : ' ghost') + '" onclick="app.mapPinToggleLock(\'' + sel.id + '\')" title="锁定后无法被拖动，可随时解锁（调查员棋子 KP 与 PL 均可操作）">' + (sel.locked ? '🔓 解锁位置' : '🔒 锁定位置') + '</button>' +
       (canFlip ? '<button class="sm" onclick="app.mapPinToggleProp(\'' + sel.id + '\')">🔄 切换开关状态</button>' : '') +
-      '<button class="sm ghost" onclick="app.mapPinToggleHide(\'' + sel.id + '\')">' + (sel.hidden ? '👁 取消手动隐藏' : '🔒 仅KP可见') + '</button>' +
+      '<button class="sm ghost" onclick="app.mapPinToggleHide(\'' + sel.id + '\')">' + (sel.hidden ? '👁 公开棋子' : '↩ 收回棋子') + '</button>' +
       extraAct +
       '<button class="sm danger ghost" onclick="app.mapPinDelete(\'' + sel.id + '\')">删除标记</button>' +
       '<button class="sm ghost" onclick="app.mapFocusPin(null)">取消选中</button>' +
@@ -1231,9 +1244,103 @@ function renderMapInspector() {
     '</div>' + iconPaletteHtml + pinRefsHtml;
 }
 
+function renderMapRosterSide() {
+  var side = $("mapRosterSide");
+  if (!side) return;
+  if (!window.COC_MAP || typeof window.COC_MAP.collectAllTokensDirectory !== "function") {
+    side.style.display = "none";
+    return;
+  }
+  side.style.display = "";
+  var sc = rt.state.scenario || {};
+  var locs = isKpSide() ? (sc.locations || []) : mapVisibleLocations();
+  var dir = window.COC_MAP.collectAllTokensDirectory(locs, {
+    isKp: isKpSide(),
+    resolvePinMeta: function (p) { return mapResolvePinMeta(p); }
+  });
+  var pubList = dir.publicItems || [];
+  var privList = dir.privateItems || [];
+
+  function rowHtml(it, isPub) {
+    var active = (it.locId === MAP_UI.locId && it.pinId === MAP_UI.selectedPinId);
+    var reason = "";
+    if (!isPub) {
+      if (it.locHidden) reason = " · 地图未公开";
+      else if (it.entityHidden) reason = " · 条目未公开";
+    }
+    var kpBtn = "";
+    if (isKpSide()) {
+      if (isPub) {
+        kpBtn = '<div class="map-roster-act"><button type="button" class="sm ghost" title="收回该公开棋子（对玩家隐藏）" onclick="event.stopPropagation();app.mapSetPinHidden(\'' + esc(it.locId) + '\',\'' + esc(it.pinId) + '\',true)">↩ 收回</button></div>';
+      } else {
+        kpBtn = '<div class="map-roster-act"><button type="button" class="sm ghost" title="' + (it.pinHidden ? '公开该棋子给玩家' : '该棋子因关联条目或地图未公开而隐藏，点击定位') + '" onclick="event.stopPropagation();' +
+          (it.pinHidden
+            ? ('app.mapSetPinHidden(\'' + esc(it.locId) + '\',\'' + esc(it.pinId) + '\',false)')
+            : ('app.mapJumpToPin(\'' + esc(it.locId) + '\',\'' + esc(it.pinId) + '\')')) +
+          '">' + (it.pinHidden ? '👁 公开' : '定位') + '</button></div>';
+      }
+    }
+    return '<div class="map-roster-item' + (active ? ' on' : '') + '" onclick="app.mapJumpToPin(\'' + esc(it.locId) + '\',\'' + esc(it.pinId) + '\')" title="点击跳转到「' + esc(it.locName) + '」并定位该棋子">' +
+      '<div class="map-roster-main">' +
+        '<div class="map-roster-name">' +
+          '<span>' + esc(it.icon) + '</span>' +
+          '<span>' + esc(it.name) + '</span>' +
+          (it.locked ? '<span title="已锁定">🔒</span>' : '') +
+        '</div>' +
+        '<div class="map-roster-meta">🗺 ' + esc(it.locName) + ' · ' + esc(it.posLabel) + esc(reason) + '</div>' +
+      '</div>' + kpBtn +
+    '</div>';
+  }
+
+  var headCount = isKpSide()
+    ? ('<span class="dim" style="font-size:11px;font-weight:400">公 ' + pubList.length + ' · 隐 ' + privList.length + '</span>')
+    : ('<span class="dim" style="font-size:11px;font-weight:400">' + pubList.length + ' 枚</span>');
+
+  var legendHtml = isKpSide()
+    ? '<div class="dim" style="font-size:11px;margin-bottom:6px">画布标识：<span style="color:#7ef5bd">🟢公</span>=已公开 · <span style="color:#e2c2ff">🟣隐</span>=仅KP · 点条目跳图</div>'
+    : '<div class="dim" style="font-size:11px;margin-bottom:6px">点击任意棋子即可跳转到对应地图定位</div>';
+
+  var pubBlock = '<div class="map-roster-group pub">' +
+    '<div class="map-roster-ghead"><span>👁 已公开棋子（PL 可见）</span><span>' + pubList.length + '</span></div>' +
+    (pubList.length ? pubList.map(function (it) { return rowHtml(it, true); }).join("") : '<div class="dim" style="font-size:11.5px">暂无公开棋子</div>') +
+  '</div>';
+
+  var privBlock = isKpSide()
+    ? '<div class="map-roster-group priv">' +
+        '<div class="map-roster-ghead"><span>🔒 未公开棋子（仅 KP 可见）</span><span>' + privList.length + '</span></div>' +
+        (privList.length ? privList.map(function (it) { return rowHtml(it, false); }).join("") : '<div class="dim" style="font-size:11.5px">暂无未公开棋子</div>') +
+      '</div>'
+    : '';
+
+  side.innerHTML = '<div class="map-roster-head"><span>♟ 棋子位置总览</span>' + headCount + '</div>' +
+    legendHtml +
+    '<div class="map-roster-scroll">' + pubBlock + privBlock + '</div>';
+}
+
+var _reconcilingTokens = false;
+function reconcileCurrentMapTokens(curLoc) {
+  if (_reconcilingTokens || !isKpSide() || !curLoc || !curLoc.map || !curLoc.map.imgId) return false;
+  if (!window.COC_MAP || typeof window.COC_MAP.reconcileMapTokens !== "function") return false;
+  _reconcilingTokens = true;
+  try {
+    var res = window.COC_MAP.reconcileMapTokens(curLoc, rt.state.scenario || {}, { isKp: true });
+    if (res && res.changed) {
+      save();
+      publishNow();
+      return true;
+    }
+  } finally {
+    _reconcilingTokens = false;
+  }
+  return false;
+}
+
 function renderMapView(resetFit) {
   var view = $("view-map"); if (!view) return;
   var curLoc = mapEnsureSelection();
+  if (isKpSide() && curLoc && curLoc.map && curLoc.map.imgId) {
+    reconcileCurrentMapTokens(curLoc);
+  }
   var locs = mapVisibleLocations();
   var sel = $("mapLocSel");
   if (sel) {
@@ -1301,6 +1408,7 @@ function renderMapView(resetFit) {
   renderMapQuickAdds(curLoc);
   renderMapToolButtons(curLoc);
   renderMapInspector();
+  renderMapRosterSide();
 
   if (MAP_UI.board) {
     MAP_UI.board.setIsKp(isKpSide());
@@ -1592,10 +1700,21 @@ app.mapQuickAdd = function (kind, refId) {
   var pos = mapDropPos(loc.map.pins);
   var pin = { id: "p_" + uid(), kind: kind, refId: refId, x: pos.x, y: pos.y, label: "", icon: "", color: "", status: "", hidden: false, locked: false, kpNote: "" };
   loc.map.pins.push(pin);
+  var autoSnapped = false;
+  if (kind !== "pc" && window.COC_MAP && typeof window.COC_MAP.reconcileMapTokens === "function") {
+    var rec = window.COC_MAP.reconcileMapTokens(loc, rt.state.scenario || {}, { isKp: true });
+    autoSnapped = !!(rec && rec.snapped && rec.snapped.indexOf(pin.id) >= 0);
+  }
   MAP_UI.selectedPinId = pin.id;
   if (MAP_UI.board) MAP_UI.board.selectPin(pin.id);
   save(); renderMapView(); publishNow();
-  flashChip("♟ 已生成在地图右侧备选区，直接拖到地图上（放好后可点击锁定）");
+  if (autoSnapped) {
+    flashChip("🧲 该棋子属于当前地图，已自动吸附到「" + (pin.zoneName || loc.name || "对应位置") + "」");
+  } else {
+    flashChip(kind === "pc"
+      ? "♟ 调查员棋子已生成在右侧备选区，请手动拖到地图上吸附定位"
+      : "♟ 该棋子不在当前地图范围内，已留在右侧备选区（可手动拖进地图）");
+  }
 };
 app.mapAddProp = function (key) {
   if (!isKpSide()) return;
@@ -1770,12 +1889,63 @@ app.mapToggleOverlay = function (ovId) {
   if (ov.revealed && rt.NET.online && ov.imgId) serveImgs([ov.imgId]);
   flashChip(ov.revealed ? ("✨ 已向玩家显现隐藏区域「" + (ov.name || "密室") + "」") : ("🔒 已重新隐藏区域「" + (ov.name || "密室") + "」"));
 };
+app.mapJumpToPin = function (locId, pinId) {
+  if (!locId) return;
+  var target = mapFindLoc(locId);
+  if (!target || !target.map || !target.map.imgId) {
+    flashChip("该地点暂无互动地图", true);
+    return;
+  }
+  if (!isKpSide() && target.revealed === false) {
+    flashChip("该地图尚未公开", true);
+    return;
+  }
+  var switched = MAP_UI.locId !== locId;
+  if (switched && MAP_UI.locId) {
+    MAP_UI.parentStack = MAP_UI.parentStack || [];
+    if (MAP_UI.parentStack[MAP_UI.parentStack.length - 1] !== MAP_UI.locId) {
+      MAP_UI.parentStack.push(MAP_UI.locId);
+    }
+  }
+  MAP_UI.locId = locId;
+  MAP_UI.selectedPinId = pinId || null;
+  MAP_UI.hoverPinId = null;
+  renderMapView(switched);
+  if (MAP_UI.board) MAP_UI.board.selectPin(pinId || null);
+  var pin = (target.map.pins || []).filter(function (p) { return p && p.id === pinId; })[0];
+  if (pin) {
+    if (pin.zoneName && MAP_UI.board && typeof MAP_UI.board.flashZone === "function") {
+      MAP_UI.board.flashZone(pin.zoneId || "", pin.zoneName);
+    }
+    var m = mapResolvePinMeta(pin);
+    var nm = (m && m.text) || pin.label || "棋子";
+    var pos = formatPinLocationText(pin);
+    flashChip("🗺 已定位到「" + (target.name || "地图") + "」→ " + nm + (pos ? ("（📍 " + pos + "）") : ""));
+  }
+};
+app.mapSetPinHidden = function (locId, pinId, hidden) {
+  if (!isKpSide()) return;
+  var loc = mapFindLoc(locId || MAP_UI.locId);
+  if (!loc || !loc.map || !Array.isArray(loc.map.pins)) return;
+  var pin = loc.map.pins.filter(function (p) { return p && p.id === pinId; })[0];
+  if (!pin) return;
+  pin.hidden = !!hidden;
+  save(); renderMapView(); publishNow();
+  var m = mapResolvePinMeta(pin);
+  var nm = (m && m.text) || pin.label || "棋子";
+  if (pin.hidden) {
+    flashChip("↩ 已收回棋子「" + nm + "」（对玩家隐藏，KP 仍可在未公开栏与画布紫环查看）");
+  } else if (m.hidden || loc.revealed === false) {
+    flashChip("👁 已取消棋子「" + nm + "」的手动隐藏，但对应条目或地图本身尚未公开，玩家暂时仍不可见");
+  } else {
+    flashChip("👁 已公开棋子「" + nm + "」给玩家");
+  }
+};
 app.mapPinToggleHide = function (pinId) {
   if (!isKpSide()) return;
   var loc = mapFindLoc(MAP_UI.locId); if (!loc || !loc.map) return;
   var pin = (loc.map.pins || []).filter(function (p) { return p.id === pinId; })[0]; if (!pin) return;
-  pin.hidden = !pin.hidden;
-  save(); renderMapView(); publishNow();
+  app.mapSetPinHidden(loc.id, pin.id, !pin.hidden);
 };
 app.mapPinToggleProp = function (pinId) {
   if (!isKpSide() || !window.COC_MAP) return;
