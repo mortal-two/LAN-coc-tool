@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld('cocDesktop', {
   mediaPurge: (role, bucket) => ipcRenderer.invoke('desktop:media-purge', role, bucket),
   switchRole: role => ipcRenderer.invoke('desktop:switch-role', role),
   checkUpdate: () => ipcRenderer.invoke('desktop:check-update'),
+  downloadUpdate: () => ipcRenderer.invoke('desktop:download-update'),
   installUpdate: () => ipcRenderer.invoke('desktop:install-update'),
   uninstall: () => ipcRenderer.invoke('desktop:uninstall'),
   onUpdate: callback => {

@@ -1208,3 +1208,85 @@ test('combat factions resolve colors, tokens group cleanly by room with pcIds fo
   assert.equal(html.includes('id="mapFloatDrawer"'), true);
   assert.equal(html.includes('id="mapCombatBar"'), true);
 });
+
+test('update version check ignores same/older releases and help resolver avoids app.asar paths', () => {
+  const os = require('node:os');
+  const helpers = require('../src/main/desktop-helpers');
+
+  // 0. Launcher & preload wire up user-confirmed in-app downloadUpdate flow
+  const preloadSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'preload', 'preload.js'), 'utf8');
+  const launcherHtml = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'launcher.html'), 'utf8');
+  assert.equal(preloadSrc.includes('downloadUpdate'), true);
+  assert.equal(launcherHtml.includes('id="updatePanel"'), true);
+
+  // 1. Semver comparison & evaluateUpdateResult
+  assert.equal(helpers.isNewerVersion('1.7.0', '1.7.0'), false);
+  assert.equal(helpers.isNewerVersion('v1.7.0', '1.7.0'), false);
+  assert.equal(helpers.isNewerVersion('1.6.9', '1.7.0'), false);
+  assert.equal(helpers.isNewerVersion('1.7.1', '1.7.0'), true);
+  assert.equal(helpers.isNewerVersion('1.10.0', '1.7.0'), true);
+  assert.equal(helpers.isNewerVersion('2.0.0', '1.9.9'), true);
+  assert.equal(helpers.isNewerVersion('1.7.0', '1.7.0-beta.1'), true);
+  assert.equal(helpers.isNewerVersion('1.7.0-beta.1', '1.7.0'), false);
+
+  const sameRes = helpers.evaluateUpdateResult({ isUpdateAvailable: false, updateInfo: { version: '1.7.0' } }, '1.7.0');
+  assert.equal(sameRes.ok, true);
+  assert.equal(sameRes.available, false);
+  assert.equal(sameRes.version, '');
+  assert.equal(sameRes.currentVersion, '1.7.0');
+
+  const sameWithoutFlag = helpers.evaluateUpdateResult({ updateInfo: { version: '1.7.0' } }, '1.7.0');
+  assert.equal(sameWithoutFlag.available, false);
+  assert.equal(sameWithoutFlag.version, '');
+
+  const newerRes = helpers.evaluateUpdateResult({ isUpdateAvailable: true, updateInfo: { version: '1.7.1' } }, '1.7.0');
+  assert.equal(newerRes.ok, true);
+  assert.equal(newerRes.available, true);
+  assert.equal(newerRes.version, '1.7.1');
+
+  // 2. Help file resolution: dev mode points to resources/联机使用说明.txt
+  const devHelp = helpers.resolveHelpFilePath({
+    isPackaged: false,
+    rootDir: path.join(__dirname, '..', 'src', 'main')
+  });
+  assert.equal(fs.existsSync(devHelp), true);
+  assert.equal(helpers.isInsideAsar(devHelp), false);
+
+  // 3. Packaged mode prefers real extraResources path and NEVER returns an app.asar path
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'coc-help-test-'));
+  try {
+    const resDir = path.join(tmpDir, 'resources');
+    const asarMain = path.join(resDir, 'app.asar', 'src', 'main');
+    const extraHelp = path.join(resDir, '联机使用说明.txt');
+    fs.mkdirSync(resDir, { recursive: true });
+    fs.writeFileSync(extraHelp, 'help text', 'utf8');
+
+    const pkgDirect = helpers.resolveHelpFilePath({
+      isPackaged: true,
+      resourcesPath: resDir,
+      rootDir: asarMain,
+      userDataDir: path.join(tmpDir, 'userdata')
+    });
+    assert.equal(pkgDirect, extraHelp);
+    assert.equal(helpers.isInsideAsar(pkgDirect), false);
+
+    // 4. Fallback: if extraResources file is missing, extracts from bundled asar path into real userData directory
+    fs.unlinkSync(extraHelp);
+    const fakeAsarHelp = path.join(resDir, 'app.asar', 'resources', '联机使用说明.txt');
+    fs.mkdirSync(path.dirname(fakeAsarHelp), { recursive: true });
+    fs.writeFileSync(fakeAsarHelp, 'extracted help', 'utf8');
+
+    const userData = path.join(tmpDir, 'userdata');
+    const extracted = helpers.resolveHelpFilePath({
+      isPackaged: true,
+      resourcesPath: resDir,
+      rootDir: asarMain,
+      userDataDir: userData
+    });
+    assert.equal(extracted, path.join(userData, '联机使用说明.txt'));
+    assert.equal(helpers.isInsideAsar(extracted), false);
+    assert.equal(fs.readFileSync(extracted, 'utf8'), 'extracted help');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

@@ -5,6 +5,7 @@ const path = require('path');
 const os = require('os');
 const { spawn } = require('child_process');
 const { findUninstaller, uninstallArguments } = require('./uninstall');
+const { isNewerVersion, evaluateUpdateResult, resolveHelpFilePath } = require('./desktop-helpers');
 const { readManifest, discoverPluginDirs } = require('../server/plugin-host');
 
 const ROOT = __dirname;
@@ -26,6 +27,9 @@ let serverStarting = null;
 let stopping = false;
 let tunnelProc = null;
 let tunnelState = { running: false, provider: '', url: '', startedAt: 0, error: '' };
+let pendingUpdateVersion = '';
+let updateDownloading = false;
+let updateDownloadedVersion = '';
 
 app.setName('跑团助手');
 if (process.platform === 'win32') app.setAppUserModelId('com.mortaltwo.coc-assistant');
@@ -636,7 +640,12 @@ function registerIpc() {
   });
 
   ipcMain.handle('desktop:open-help', async () => {
-    const help = path.join(ROOT, '..', '..', 'resources', '联机使用说明.txt');
+    const help = resolveHelpFilePath({
+      isPackaged: app.isPackaged,
+      resourcesPath: process.resourcesPath,
+      rootDir: ROOT,
+      userDataDir: app.getPath('userData')
+    });
     const error = await shell.openPath(help);
     if (error) throw new Error(error);
   });
@@ -681,12 +690,36 @@ function registerIpc() {
   ipcMain.handle('desktop:check-update', async () => {
     if (!app.isPackaged) return { ok: false, message: '开发模式不检查更新' };
     const result = await autoUpdater.checkForUpdates();
-    return { ok: true, version: result && result.updateInfo && result.updateInfo.version };
+    const evaluated = evaluateUpdateResult(result, app.getVersion());
+    pendingUpdateVersion = evaluated.available ? evaluated.version : '';
+    return evaluated;
+  });
+
+  ipcMain.handle('desktop:download-update', async () => {
+    if (!app.isPackaged) return { ok: false, message: '开发模式不下载更新' };
+    if (updateDownloadedVersion) {
+      sendUpdate({ status: 'downloaded', version: updateDownloadedVersion });
+      return { ok: true, status: 'downloaded', version: updateDownloadedVersion };
+    }
+    if (updateDownloading) {
+      return { ok: true, status: 'downloading', version: pendingUpdateVersion };
+    }
+    updateDownloading = true;
+    sendUpdate({ status: 'downloading', version: pendingUpdateVersion, percent: 0 });
+    try {
+      await autoUpdater.downloadUpdate();
+      return { ok: true, status: 'downloaded', version: updateDownloadedVersion || pendingUpdateVersion };
+    } catch (e) {
+      updateDownloading = false;
+      const msg = e && e.message ? e.message : String(e);
+      sendUpdate({ status: 'error', message: msg });
+      return { ok: false, message: msg };
+    }
   });
 
   ipcMain.handle('desktop:install-update', () => {
     if (!app.isPackaged) return { ok: false };
-    autoUpdater.quitAndInstall();
+    autoUpdater.quitAndInstall(false, true);
     return { ok: true };
   });
 }
@@ -727,11 +760,35 @@ if (!app.requestSingleInstanceLock()) {
     });
     registerIpc();
     createWindow();
-    autoUpdater.autoDownload = true;
-    autoUpdater.autoInstallOnAppQuit = true;
-    autoUpdater.on('update-available', info => sendUpdate({ status: 'available', version: info.version }));
-    autoUpdater.on('update-downloaded', info => sendUpdate({ status: 'downloaded', version: info.version }));
-    autoUpdater.on('error', error => sendUpdate({ status: 'error', message: error.message }));
+    autoUpdater.autoDownload = false;
+    autoUpdater.autoInstallOnAppQuit = false;
+    autoUpdater.on('update-available', info => {
+      if (info && isNewerVersion(info.version, app.getVersion())) {
+        pendingUpdateVersion = String(info.version).trim();
+        sendUpdate({ status: 'available', version: pendingUpdateVersion, currentVersion: app.getVersion() });
+      }
+    });
+    autoUpdater.on('download-progress', progress => {
+      sendUpdate({
+        status: 'downloading',
+        version: pendingUpdateVersion,
+        percent: Math.max(0, Math.min(100, Math.round(Number(progress && progress.percent) || 0))),
+        transferred: Number(progress && progress.transferred) || 0,
+        total: Number(progress && progress.total) || 0
+      });
+    });
+    autoUpdater.on('update-downloaded', info => {
+      updateDownloading = false;
+      if (info && isNewerVersion(info.version, app.getVersion())) {
+        updateDownloadedVersion = String(info.version).trim();
+        autoUpdater.autoInstallOnAppQuit = true;
+        sendUpdate({ status: 'downloaded', version: updateDownloadedVersion });
+      }
+    });
+    autoUpdater.on('error', error => {
+      updateDownloading = false;
+      sendUpdate({ status: 'error', message: error && error.message ? error.message : String(error) });
+    });
     if (app.isPackaged) autoUpdater.checkForUpdates().catch(() => {});
   });
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
