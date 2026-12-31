@@ -1201,12 +1201,19 @@ test('combat factions resolve colors, tokens group cleanly by room with pcIds fo
   assert.equal(studyPl.items.length, 2); // hidden NPC excluded for PL
   assert.deepEqual(studyPl.pcIds, ['inv1', 'inv2']);
 
-  // 3. Console HTML removed standalone map tab and hosts map inside bottom-left floating drawer
+  // 3. Console HTML removed standalone map tab and hosts map inside bottom-left floating/drawer window with unified header buttons
   const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'console.html'), 'utf8');
   assert.equal(html.includes('data-view="map"'), false);
   assert.equal(html.includes('id="mapLauncher"'), true);
   assert.equal(html.includes('id="mapFloatDrawer"'), true);
+  assert.equal(html.includes('id="mapFloatBtn"'), true);
   assert.equal(html.includes('id="mapCombatBar"'), true);
+  assert.ok(html.indexOf('id="mapFloatBtn"') < html.indexOf('id="mapFloatMaxBtn"') && html.indexOf('id="mapFloatMaxBtn"') < html.indexOf('id="mapFloatX"'));
+  assert.ok(html.indexOf('id="boardFloatBtn"') < html.indexOf('id="boardMaxBtn"') && html.indexOf('id="boardMaxBtn"') < html.indexOf('id="boardX"'));
+  assert.ok(html.indexOf('id="audioFloatBtn"') < html.indexOf('id="audioX"'));
+  assert.ok(html.indexOf('id="modFloatBtn"') < html.indexOf('id="modX"'));
+  assert.ok(html.indexOf('id="noteFloatBtn"') < html.indexOf('id="noteX"'));
+  assert.ok(html.indexOf('id="chatFloatBtn"') < html.indexOf('id="chatToggle"'));
 });
 
 test('update version check ignores same/older releases and help resolver avoids app.asar paths', () => {

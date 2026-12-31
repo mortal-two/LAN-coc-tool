@@ -90,8 +90,9 @@
 <div id="mapFloatDrawer">
   <div class="mod-hd" id="mapFloatHead" onmousedown="return app.mapFloatGrab(event)">
     <b>🗺 互动地图</b><span id="mapFloatTitle" class="dim">拖动标题栏移动 · 拽右下角调大小</span>
-    <button class="sm ghost" id="mapFloatMaxBtn" onclick="app.mapFloatMax()" title="全屏/还原悬浮地图">⛶ 全屏</button>
-    <button class="sm ghost mod-x" onclick="app.mapFloatToggle(false)" title="收起至左下角">×</button>
+    <button class="sm ghost" id="mapFloatBtn" onclick="app.mapFloat()" title="在左侧抽屉与自由悬浮窗之间切换">回抽屉</button>
+    <button class="sm ghost" id="mapFloatMaxBtn" onclick="app.mapFloatMax()" title="全屏/还原互动地图">⛶ 全屏</button>
+    <button class="sm ghost mod-x" id="mapFloatX" onclick="app.mapFloatToggle(false)" title="收起至左下角">×</button>
   </div>
   <div id="mapFloatBody" class="map-float-body">
     <div class="card map-top-card" id="mapCardHost">
@@ -181,8 +182,8 @@
 <div id="boardDrawer">
   <div class="mod-hd" id="boardHead" onmousedown="return app.boardGrab(event)">
     <b>📌 侦探红线推理墙</b><span id="boardState" class="dim">0 卡片 · 0 连线</span>
+    <button class="sm ghost" id="boardFloatBtn" onclick="app.boardFloat()" title="在右侧抽屉与自由悬浮窗之间切换">回抽屉</button>
     <button class="sm ghost" id="boardMaxBtn" onclick="app.boardMax()" title="全屏/还原推理白板">⛶ 全屏</button>
-    <button class="sm ghost" id="boardFloatBtn" onclick="app.boardFloat()">回抽屉</button>
     <button class="sm ghost mod-x" id="boardX" onclick="app.boardToggle(false)" title="收起">×</button>
   </div>
   <div class="mod-bar" style="flex-wrap:wrap;gap:5px">
@@ -213,18 +214,19 @@
 <div id="audioDrawer">
   <div class="mod-hd" id="audioHead" onmousedown="return app.audioGrab(event)">
     <b>氛围音效 · BGM</b><span id="audioState" class="dim">待机</span>
+    <button class="sm ghost" id="audioFloatBtn" onclick="app.audioFloat()" title="在右侧抽屉与自由悬浮窗之间切换">悬浮窗</button>
     <button class="sm ghost mod-x" id="audioX" onclick="app.audioToggle(false)" title="收起">×</button>
   </div>
   <div class="mod-bar">
     <button class="sm ghost" id="audioMuteBtn" onclick="app.audioMuteToggle()">🔊 声音开启</button>
     <label style="margin:0;display:flex;align-items:center;gap:6px;flex:1;min-width:110px"><span>音量</span><input type="range" id="audioVol" min="0" max="100" value="55" style="min-height:0;padding:0" oninput="app.audioSetVol(this.value)"></label>
-    <button class="sm ghost" id="audioFloatBtn" onclick="app.audioFloat()">悬浮窗</button>
   </div>
   <div id="audioBody"></div>
 </div>
 <div id="modDrawer" class="kp-only" ondragover="return app.modDrag(event)" ondragleave="app.modDragEnd(event)" ondrop="return app.modDropFile(event)">
   <div class="mod-hd" id="modHead" onmousedown="return app.modGrab(event)">
     <b>团本原文</b><span id="modFile">还没挂文件</span>
+    <button class="sm ghost" id="modFloatBtn" onclick="app.modFloat()" title="变成可拖动、可调大小的悬浮窗，其他功能照常用">悬浮窗</button>
     <button class="sm ghost mod-x" id="modX" onclick="app.modToggle(false)" title="收起（下次点右下角「📖 原文」）">×</button>
   </div>
   <div class="mod-bar">
@@ -232,7 +234,6 @@
     <button class="sm ghost" id="modPdfTextBtn" style="display:none" onclick="app.modTogglePdfText()" title="把 PDF 提取成可搜索、可划选存线索的正文视图">提取文字</button>
     <button class="sm ghost" onclick="app.modTocToggle()" title="展开/收起章节大纲">📑 目录</button>
     <button class="sm ghost" onclick="app.modCopy()">复制全文</button>
-    <button class="sm ghost" id="modFloatBtn" onclick="app.modFloat()" title="变成可拖动、可调大小的悬浮窗，其他功能照常用">悬浮窗</button>
     <button class="sm ghost" onclick="app.modFont(-1)" title="字小一点">A−</button>
     <button class="sm ghost" onclick="app.modFont(1)" title="字大一点">A+</button>
     <button class="sm ghost" onclick="app.modForget()" title="只忘掉“这个团本记着哪份文件”，你本机的文件不动">忘记</button>
@@ -253,11 +254,11 @@
 <div id="noteDrawer" class="ob-hide" ondragover="return app.noteDrag(event)" ondragleave="app.noteDragEnd(event)" ondrop="return app.noteDropFile(event)">
   <div class="mod-hd" id="noteHead" onmousedown="return app.noteGrab(event)">
     <b id="noteTitle">笔记</b><span id="noteSaved">还没写</span>
+    <button class="sm ghost" id="noteFloatBtn" onclick="app.noteFloat()" title="变成可拖动、可调大小的悬浮窗，其他功能照常用">悬浮窗</button>
     <button class="sm ghost mod-x" id="noteX" onclick="app.noteToggle(false)" title="收起（下次点右下角「📝 笔记」）">×</button>
   </div>
   <div class="mod-bar">
     <button class="sm" onclick="app.notePick()" title="从本机选图片贴进来；也可以 Ctrl+V 粘贴截图，或把图片拖进这个窗">贴图</button>
-    <button class="sm ghost" id="noteFloatBtn" onclick="app.noteFloat()" title="变成可拖动、可调大小的悬浮窗，其他功能照常用">悬浮窗</button>
     <button class="sm ghost" onclick="app.noteCopy()" title="把笔记文字复制到剪贴板（只进剪贴板，不生成文件）">复制</button>
     <button class="sm ghost" onclick="app.noteClear()" title="清空这本笔记：文字和贴图一起删，只动本机">清空</button>
     <span id="noteStatus"></span>

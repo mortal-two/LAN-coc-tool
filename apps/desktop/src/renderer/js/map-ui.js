@@ -644,8 +644,12 @@ function bindMapBoard() {
     }).observe(stageEl);
   }
   if (rt.pnlUiLoad) rt.pnlUiLoad(MAP_FLOAT_KEY, MAP_FLOAT.ui);
+  if (rt.bindPanel) {
+    rt.bindPanel("mapFloatDrawer", MAP_FLOAT.ui, function () { return true; }, MAP_FLOAT_KEY, mapFloatApply);
+  }
+  mapFloatApply();
   document.addEventListener("mouseup", function () {
-    if (rt.pnlResizeCheck && isMapOpen() && !MAP_FLOAT.max) {
+    if (rt.pnlResizeCheck && isMapOpen() && !MAP_FLOAT.max && MAP_FLOAT.ui.float) {
       rt.pnlResizeCheck("mapFloatDrawer", MAP_FLOAT.ui, true, MAP_FLOAT_KEY);
     }
   });
@@ -1476,7 +1480,10 @@ function renderMapView(resetFit) {
     reconcileCurrentMapTokens(curLoc);
   }
   var ft = $("mapFloatTitle");
-  if (ft) ft.textContent = curLoc ? ("当前：「" + (curLoc.name || "地图") + "」· 拖标题栏移动") : "拖动标题栏移动 · 拽右下角调大小";
+  if (ft) {
+    var modeTip = MAP_FLOAT.ui.float ? "拖标题栏移动 · 拽右下角调大小" : "左侧抽屉 · 可点右上角切悬浮窗";
+    ft.textContent = curLoc ? ("当前：「" + (curLoc.name || "地图") + "」· " + modeTip) : modeTip;
+  }
   var locs = mapVisibleLocations();
   var sel = $("mapLocSel");
   if (sel) {
@@ -1557,38 +1564,60 @@ function renderMapView(resetFit) {
   renderMapPinPopover();
 }
 
+function mapFloatApply() {
+  var d = $("mapFloatDrawer"); if (!d) return;
+  d.classList.toggle("maximized", !!MAP_FLOAT.max);
+  if (!MAP_FLOAT.max && rt.pnlApply) {
+    rt.pnlApply(d, MAP_FLOAT.ui);
+  } else if (MAP_FLOAT.max) {
+    d.style.left = ""; d.style.top = ""; d.style.width = ""; d.style.height = "";
+  }
+  if (rt.pnlFloatSkin) {
+    rt.pnlFloatSkin(!!MAP_FLOAT.ui.float, $("mapFloatBtn"), $("mapFloatHead"), $("mapFloatX"), "🗺 互动地图");
+  }
+  var mb = $("mapFloatMaxBtn");
+  if (mb) mb.textContent = MAP_FLOAT.max ? "❐ 还原" : "⛶ 全屏";
+}
+
 app.mapFloatToggle = function (force) {
   var d = $("mapFloatDrawer"); if (!d) return;
   var want = (typeof force === "boolean") ? force : !d.classList.contains("open");
   MAP_FLOAT.open = want;
+  if (want) mapFloatApply();
   d.classList.toggle("open", want);
   var btn = $("mapLauncher");
   if (btn) btn.classList.toggle("floating-on", want);
   if (want) {
     if (rt.clearUnread) rt.clearUnread("map");
-    if (!MAP_FLOAT.max && rt.pnlPlace && (MAP_FLOAT.ui.x || MAP_FLOAT.ui.y || MAP_FLOAT.ui.w || MAP_FLOAT.ui.h)) {
-      MAP_FLOAT.ui.float = true;
-      rt.pnlPlace(d, MAP_FLOAT.ui);
-    }
     renderMapView(true);
     setTimeout(function () {
       if (MAP_UI.board && typeof MAP_UI.board.resize === "function") MAP_UI.board.resize();
     }, 30);
   }
 };
+app.mapFloat = function () {
+  var d = $("mapFloatDrawer"); if (!d) return;
+  MAP_FLOAT.max = false;
+  if (rt.pnlSeedFromRect) rt.pnlSeedFromRect(d, MAP_FLOAT.ui);
+  MAP_FLOAT.ui.float = !MAP_FLOAT.ui.float;
+  if (MAP_FLOAT.ui.float) d.classList.add("open");
+  mapFloatApply();
+  if (rt.pnlUiSave) rt.pnlUiSave(MAP_FLOAT_KEY, MAP_FLOAT.ui);
+  renderMapView(false);
+  setTimeout(function () {
+    if (MAP_UI.board && typeof MAP_UI.board.resize === "function") MAP_UI.board.resize();
+  }, 40);
+};
 app.mapFloatMax = function () {
   var d = $("mapFloatDrawer"); if (!d) return;
   MAP_FLOAT.max = !MAP_FLOAT.max;
-  d.classList.toggle("maximized", MAP_FLOAT.max);
-  var mb = $("mapFloatMaxBtn");
-  if (mb) mb.textContent = MAP_FLOAT.max ? "❐ 还原" : "⛶ 全屏";
+  mapFloatApply();
   setTimeout(function () {
     if (MAP_UI.board && typeof MAP_UI.board.resize === "function") MAP_UI.board.resize();
   }, 40);
 };
 app.mapFloatGrab = function (e) {
-  if (MAP_FLOAT.max) return;
-  MAP_FLOAT.ui.float = true;
+  if (MAP_FLOAT.max || !MAP_FLOAT.ui.float) return;
   return rt.pnlGrab ? rt.pnlGrab("mapFloatDrawer", MAP_FLOAT.ui, isMapOpen(), MAP_FLOAT_KEY, e) : undefined;
 };
 app.mapSetRosterMode = function (mode) {
