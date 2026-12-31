@@ -473,8 +473,23 @@
 .net-ip-chip .kind{color:var(--muted);font-size:11px}
 
 /* Custom weapons */
-.weapon-row{display:grid;grid-template-columns:1.4fr 0.9fr 0.9fr auto auto;gap:6px;align-items:center;margin-bottom:6px}
+.weapon-card{border:1px solid var(--line);border-radius:9px;background:rgba(15,11,20,.5);padding:8px 10px;margin-bottom:8px}
+.weapon-row{display:grid;grid-template-columns:1.15fr 0.85fr 1.55fr auto auto;gap:6px;align-items:center}
 .weapon-row input,.weapon-row select{padding:4px 6px;min-height:30px;font-size:13px}
+.weapon-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin-top:6px;font-size:12px;color:var(--muted)}
+.weapon-dmg-pill{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;border:1px solid rgba(200,162,75,.55);background:rgba(200,162,75,.14);color:var(--gold2);font-family:Consolas,monospace;font-size:12px;font-weight:600}
+.weapon-free-edit{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap}
+.weapon-free-edit input{width:92px;min-height:26px;padding:2px 6px;font-size:12px}
+.weapon-free-edit select{width:auto;min-height:26px;padding:2px 6px;font-size:12px}
+.occ-box{display:flex;flex-direction:column;gap:5px}
+.occ-controls{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.occ-controls .occ-search{width:110px;flex:0 0 110px;min-height:32px;padding:4px 7px;font-size:12.5px}
+.occ-controls select{flex:1 1 170px;min-width:140px}
+.occ-controls .occ-custom{flex:1 1 140px;min-width:120px}
+.occ-rule-info{font-size:12px;line-height:1.55;color:var(--muted);padding:6px 9px;border-radius:7px;background:rgba(200,162,75,.07);border:1px solid rgba(200,162,75,.22)}
+.occ-rule-info b{color:var(--gold2)}
+.occ-cr-warn{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:5px;background:rgba(224,138,124,.18);border:1px solid rgba(224,138,124,.55);color:#f3a598;font-size:11px}
+.occ-cr-ok{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:5px;background:rgba(111,227,176,.14);border:1px solid rgba(111,227,176,.4);color:#8df0c4;font-size:11px}
 
 /* Whispers & targeted clues */
 .chat-row.whisper .chat-bub,.log .li.whisper{border-color:#9e72d8;background:rgba(122,90,160,.16)}
@@ -973,7 +988,7 @@ details.map-tools-fold .map-tool-row, details.map-tools-fold .map-add-row { bord
   button { min-height: 38px; padding: 7px 12px; font-size: 13.5px; }
   input, select { min-height: 38px; font-size: 15px; }
   .skillrow { grid-template-columns: 22px 1fr 62px auto auto; gap: 5px; }
-  .weapon-row { grid-template-columns: 1fr 78px 102px auto; }
+  .weapon-row { grid-template-columns: 1fr 1fr; }
   #chatDrawer, #noteDrawer, #audioDrawer, #modDrawer {
     left: 8px !important; right: 8px !important; width: auto !important;
     top: calc(var(--hdrH, 58px) + 8px) !important; bottom: 8px !important;

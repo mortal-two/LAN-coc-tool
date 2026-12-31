@@ -223,7 +223,7 @@ function newInvestigatorTemplate(name){
   return {
     id:uid(), name:name||"新调查员", concept:"", occupation:"", age:30,
     attributes:{str:60,con:60,siz:60,dex:60,app:50,int:60,pow:50,edu:60,luck:50},
-    skills:sk, growth:{}, weapons:[{id:uid(), name:"徒手", expr:"1d3", dbMode:"full"}],
+    skills:sk, growth:{}, weapons:[window.COC_CATALOG ? window.COC_CATALOG.applyWeaponPreset({id:uid(), name:"徒手"}, "w_unarmed") : {id:uid(), name:"徒手", cat:"常规武器", presetId:"w_unarmed", type:"徒手 / 格斗", dmg:"1D3+DB", expr:"1d3", dbMode:"full"}],
     hp:{cur:null}, mp:{cur:null}, san:{cur:null}, luck:{cur:null}, mov:8,
     sanDayLoss:0, sanDayStart:null, sanDayNum:null,
     status:{tempInsane:false, indInsane:false, seriousWound:false, dead:false, notes:""},
@@ -786,6 +786,13 @@ app.rollCustom = function(){
 
 /* ---- damage quick (supports investigator custom weapons + proper melee/ranged DB) ---- */
 var DMG_PRESETS = R.WEAPON_PRESETS;
+function isStrictCatalog(){ return !!houseRules().strictCatalog; }
+function normWeaponForUse(w){
+  if (window.COC_CATALOG && typeof window.COC_CATALOG.normalizeWeapon === "function") {
+    return window.COC_CATALOG.normalizeWeapon(w, isStrictCatalog());
+  }
+  return w;
+}
 function renderDmgQuick(){
   var host = $("dmgQuick"); if(!host) return;
   var inv = activeInv();
@@ -793,9 +800,16 @@ function renderDmgQuick(){
   var dbTag = function (m) { return m === "full" ? "+DB" : (m === "half" ? "+½DB" : "无DB"); };
   var h = "";
   if (custom.length) {
-    h += custom.map(function (w) {
-      return '<button class="sm" onclick="app.rollDmg(\'' + esc(w.expr) + '\',\'' + esc(w.name) + '\',\'' + esc(w.dbMode || "none") + '\')">' +
-        esc(w.name) + '<br><span class="mono" style="font-size:11px;opacity:.85">' + esc(w.expr) + ' · ' + dbTag(w.dbMode) + '</span></button>';
+    h += custom.map(function (rawW) {
+      var w = normWeaponForUse(rawW);
+      var lbl = esc(w.name || w.type || "武器");
+      var subType = (w.type && w.type !== w.name) ? ('<span class="dim" style="font-size:10.5px"> (' + esc(w.type) + ')</span>') : '';
+      if (!w.expr) {
+        return '<button class="sm" onclick="app.flashChip(\'' + lbl + '：' + esc(w.dmg || "特殊效果") + '（按规则书特殊效果裁定）\')">' +
+          lbl + subType + '<br><span class="mono" style="font-size:11px;opacity:.85">' + esc(w.dmg || "特殊") + '</span></button>';
+      }
+      return '<button class="sm" onclick="app.rollDmg(\'' + esc(w.expr) + '\',\'' + lbl + '\',\'' + esc(w.dbMode || "none") + '\')">' +
+        lbl + subType + '<br><span class="mono" style="font-size:11px;opacity:.85">' + esc(w.expr) + ' · ' + dbTag(w.dbMode) + '</span></button>';
     }).join("");
   }
   h += DMG_PRESETS.map(function (p) {
@@ -1738,19 +1752,92 @@ function renderChars(){
         (kpMode ? '' : '<button class="sm ghost ob-hide" title="带到检定页掷这把技能" onclick="app.checkSkillInline(\''+inv.id+'\',\''+esc(s)+'\')">检定 ▸</button>')+
         '<button class="sm danger ob-hide"'+disBtn+' title="删除这条技能" onclick="app.charDelSkill(\''+inv.id+'\',\''+esc(s)+'\')">×</button></div>';
     }).join("") : '<div class="dim" style="padding:8px 4px">当前筛选下没有匹配的技能（点「全部」查看全部 ' + allSkillNames.length + ' 项技能）。</div>';
-    var weapons = (Array.isArray(inv.weapons) ? inv.weapons : []).map(function(w){
-      return '<div class="weapon-row">'+
-        '<input value="'+esc(w.name||"")+'"'+roItm+' placeholder="武器名（如 左轮手枪）" onchange="app.updWeapon(\''+inv.id+'\',\''+w.id+'\',\'name\',this.value)">'+
-        '<input value="'+esc(w.expr||"1d6")+'"'+roItm+' placeholder="伤害（如 1d10）" onchange="app.updWeapon(\''+inv.id+'\',\''+w.id+'\',\'expr\',this.value)">'+
-        '<select'+(canEditItems?'':' disabled')+' onchange="app.updWeapon(\''+inv.id+'\',\''+w.id+'\',\'dbMode\',this.value)">'+
-          '<option value="none"'+(w.dbMode==="none"?' selected':'')+'>远程/无DB</option>'+
-          '<option value="full"'+(w.dbMode==="full"?' selected':'')+'>近战/+全DB</option>'+
-          '<option value="half"'+(w.dbMode==="half"?' selected':'')+'>投掷/+半DB</option>'+
-        '</select>'+
-        '<button class="sm ghost ob-hide" onclick="app.switchTab(\'dice\');app.flashChip(\'已在伤害快捷区显示你的武器\')">去掷 ▸</button>'+
-        '<button class="sm danger"'+(canEditItems?'':' disabled')+' onclick="app.delWeapon(\''+inv.id+'\',\''+w.id+'\')">×</button>'+
+    var strictCat = isStrictCatalog();
+    var CAT = window.COC_CATALOG || null;
+    var dbLabel = function (m) { return m === "full" ? "近战/+全DB" : (m === "half" ? "投掷/+半DB" : "远程/无DB"); };
+    var weapons = (Array.isArray(inv.weapons) ? inv.weapons : []).map(function(rawW){
+      var w = normWeaponForUse(rawW);
+      var catList = CAT ? CAT.WEAPON_CATEGORIES : ["常规武器"];
+      var curCat = w.cat || catList[0];
+      var typeList = CAT ? CAT.weaponsByCategory(curCat) : [];
+      var catOpts = catList.map(function (c) {
+        return '<option value="' + esc(c) + '"' + (c === curCat ? ' selected' : '') + '>' + esc(c) + '</option>';
+      }).join("");
+      var matchedPreset = CAT ? (CAT.findWeaponById(w.presetId) || CAT.findWeaponByType(w.type)) : null;
+      var typeOpts = typeList.map(function (p) {
+        var sel = matchedPreset && matchedPreset.id === p.id;
+        return '<option value="' + esc(p.id) + '"' + (sel ? ' selected' : '') + '>' + esc(p.type) + ' · ' + esc(p.dmg) + '</option>';
+      }).join("");
+      if (!matchedPreset) {
+        typeOpts = '<option value="" selected>（未匹配内置武器，请选择种类）</option>' + typeOpts;
+      }
+      var dmgBlock = strictCat
+        ? ('<span class="weapon-dmg-pill" title="已开启「严格按 7e 规则表」，骰点由所选武器种类自动锁定">🔒 🎲 ' + esc(w.dmg || (w.expr || "特殊")) + '（' + dbLabel(w.dbMode) + '）</span>')
+        : ('<span class="weapon-free-edit">' +
+            '<span class="dim">伤害骰：</span>' +
+            '<input value="' + esc(w.expr || "") + '"' + roItm + ' placeholder="如 1d10" onchange="app.updWeapon(\'' + inv.id + '\',\'' + w.id + '\',\'expr\',this.value)">' +
+            '<select' + (canEditItems ? '' : ' disabled') + ' onchange="app.updWeapon(\'' + inv.id + '\',\'' + w.id + '\',\'dbMode\',this.value)">' +
+              '<option value="none"' + (w.dbMode === "none" ? ' selected' : '') + '>远程/无DB</option>' +
+              '<option value="full"' + (w.dbMode === "full" ? ' selected' : '') + '>近战/+全DB</option>' +
+              '<option value="half"' + (w.dbMode === "half" ? ' selected' : '') + '>投掷/+半DB</option>' +
+            '</select>' +
+          '</span>');
+      var metaParts = [];
+      if (w.skill) metaParts.push('技能：' + esc(w.skill));
+      if (w.range && w.range !== '—' && w.range !== '——') metaParts.push('射程：' + esc(w.range));
+      if (w.ammo && w.ammo !== '—' && w.ammo !== '——') metaParts.push('装弹：' + esc(w.ammo));
+      if (w.malf && w.malf !== '—' && w.malf !== '——') metaParts.push('故障：' + esc(w.malf));
+      if (w.impale === '√') metaParts.push('可贯穿');
+      return '<div class="weapon-card">' +
+        '<div class="weapon-row">' +
+          '<input value="' + esc(w.name || "") + '"' + roItm + ' placeholder="自定义武器称呼（如 父亲的左轮）" title="玩家自定义的武器称呼" onchange="app.updWeapon(\'' + inv.id + '\',\'' + w.id + '\',\'name\',this.value)">' +
+          '<select' + (canEditItems ? '' : ' disabled') + ' title="武器分类（CoC 7e 规则书）" onchange="app.updWeaponCat(\'' + inv.id + '\',\'' + w.id + '\',this.value)">' + catOpts + '</select>' +
+          '<select' + (canEditItems ? '' : ' disabled') + ' title="内置武器种类（自动带出官方骰点）" onchange="app.updWeaponType(\'' + inv.id + '\',\'' + w.id + '\',this.value)">' + typeOpts + '</select>' +
+          '<button class="sm ghost ob-hide" onclick="app.switchTab(\'dice\');app.flashChip(\'已在伤害快捷区显示你的武器\')">去掷 ▸</button>' +
+          '<button class="sm danger"' + (canEditItems ? '' : ' disabled') + ' onclick="app.delWeapon(\'' + inv.id + '\',\'' + w.id + '\')">×</button>' +
+        '</div>' +
+        '<div class="weapon-meta">' + dmgBlock + (metaParts.length ? '<span>' + metaParts.join(' · ') + '</span>' : '') + '</div>' +
       '</div>';
     }).join("");
+    /* Occupation selector (built-in 229 CoC 7e occupations + optional custom when strict mode is off) */
+    var occQ = String(OCC_FILTER[inv.id] || "").trim().toLowerCase();
+    var occList = CAT ? CAT.OCCUPATIONS : [];
+    var matchedOcc = CAT ? CAT.findOccupationByName(inv.occupation) : null;
+    var exactOcc = (matchedOcc && matchedOcc.name === String(inv.occupation || "").trim()) ? matchedOcc : null;
+    var filteredOccs = occQ
+      ? occList.filter(function (o) { return o.name.toLowerCase().indexOf(occQ) >= 0 || (o.skills || "").toLowerCase().indexOf(occQ) >= 0; })
+      : occList;
+    var occOpts = '<option value="">— 请选择内置 CoC 7e 职业（共 ' + occList.length + ' 种）—</option>';
+    if (inv.occupation && !exactOcc) {
+      occOpts += '<option value="__keep__" selected>' + esc(inv.occupation) + (strictCat ? '（非内置职业 · 建议重选）' : '（自定义职业）') + '</option>';
+    }
+    occOpts += filteredOccs.map(function (o) {
+      var sel = exactOcc && exactOcc.name === o.name;
+      return '<option value="' + esc(o.name) + '"' + (sel ? ' selected' : '') + '>' + esc(o.name) + '（信誉 ' + o.crMin + '~' + o.crMax + '）</option>';
+    }).join("");
+    var occRuleHtml = "";
+    if (matchedOcc) {
+      var crCur = Number((inv.skills && (inv.skills["信用评级"] != null ? inv.skills["信用评级"] : inv.skills["信誉"])) || 0);
+      var crOk = crCur >= matchedOcc.crMin && crCur <= matchedOcc.crMax;
+      var occPts = CAT ? CAT.calcOccPoints(matchedOcc.formula, inv.attributes) : 0;
+      occRuleHtml = '<div class="occ-rule-info">' +
+        '<b>' + esc(matchedOcc.name) + '</b> · 信誉范围 <b>' + matchedOcc.crMin + '~' + matchedOcc.crMax + '</b>' +
+        (crOk
+          ? '<span class="occ-cr-ok">✓ 当前信用评级 ' + crCur + ' 符合</span>'
+          : '<span class="occ-cr-warn">⚠ 当前信用评级 ' + crCur + ' 不在 ' + matchedOcc.crMin + '~' + matchedOcc.crMax + ' 内</span>') +
+        ' · 本职技能点：<b>' + esc(matchedOcc.formula) + '</b>' + (occPts ? ('（= <b>' + occPts + '</b> 点）') : '') +
+        '<div style="margin-top:3px">本职技能：' + esc(matchedOcc.skills) + '</div>' +
+      '</div>';
+    }
+    var occHtml = '<div class="occ-box" style="flex:2;min-width:240px">' +
+      '<label>职业 Occupation <span class="dim">' + (strictCat ? '（🔒 严格按 7e 内置 229 种职业）' : '（🔓 可选内置模板或自由自定义）') + '</span></label>' +
+      '<div class="occ-controls">' +
+        (canEditFull ? '<input class="occ-search" value="' + esc(OCC_FILTER[inv.id] || "") + '" placeholder="🔍 筛职业" oninput="app.filterOcc(\'' + inv.id + '\',this.value)">' : '') +
+        '<select' + (canEditFull ? '' : ' disabled') + ' onchange="app.selectOcc(\'' + inv.id + '\',this.value)">' + occOpts + '</select>' +
+        (!strictCat ? '<input class="occ-custom" value="' + esc(inv.occupation || "") + '"' + roAttr + ' placeholder="自定义职业名…" onchange="app.charField(\'' + inv.id + '\',\'occupation\',this.value);app.rerenderChars()">' : '') +
+      '</div>' +
+      occRuleHtml +
+    '</div>';
     /* 卡上的操作分两端：KP 只维护在册的卡（没有建/删/导），PL 只动自己那张，队友的卡只读 */
     var cardBtns = '<div><label>&nbsp;</label><button class="sm ghost"'+disBtn+' onclick="app.charAddSkill(\''+inv.id+'\')">+ 技能</button></div>'+
       '<div><label>&nbsp;</label><button class="sm"'+disBtn+' onclick="app.selectActive(\''+inv.id+'\')">设为当前</button></div>'+
@@ -1771,9 +1858,9 @@ function renderChars(){
         (isActive?' <span class="badge cool">当前</span>':'')+
         (invDead(inv)?' <span class="badge hot" title="死亡由 KP 在状态区标记；记录里的名字都会带上「（已死亡）」，卡上的名字本身不改">💀 已死亡</span>':'')+onstage_tag+owner_tag+lock_hint+
         '<span class="tag">HP '+inv.hp.cur+'/'+dv.hpMax+' · SAN '+inv.san.cur+' · MP '+inv.mp.cur+'/'+dv.mpMax+' · 幸运 '+inv.luck.cur+'/'+dv.luckMax+' · DB '+dv.db+'</span></h2>'+
-      '<div class="row" style="margin-bottom:12px">'+
+      '<div class="row" style="margin-bottom:12px;align-items:flex-start">'+
         '<div><label>概念 Concept</label><input value="'+esc(inv.concept)+'"'+roAttr+' onchange="app.charField(\''+inv.id+'\',\'concept\',this.value)"></div>'+
-        '<div><label>职业 Occupation</label><input value="'+esc(inv.occupation)+'"'+roAttr+' onchange="app.charField(\''+inv.id+'\',\'occupation\',this.value)"></div>'+
+        occHtml+
         '<div style="max-width:90px"><label>年龄</label><input type="number" value="'+inv.age+'"'+roAttr+' onchange="app.charAttrNum(\''+inv.id+'\',\'age\',this.value)"></div>'+
       '</div>'+
       '<div class="attrgrid">'+attrs+'</div>'+
@@ -1784,8 +1871,8 @@ function renderChars(){
       '</div>'+
       skillFilterHtml+
       '<div style="margin-bottom:12px">'+skills+'</div>'+
-      '<div class="row" style="margin-bottom:6px;align-items:center"><div style="flex:2"><label>自定义武器栏 <span class="dim">（自动出现在「掷骰·检定」页的战斗伤害快捷区，区分近战 DB / 远程无 DB）</span></label></div><div><button class="sm ghost"'+(canEditItems?'':' disabled')+' onclick="app.addWeapon(\''+inv.id+'\')">+ 添加武器</button></div></div>'+
-      '<div style="margin-bottom:12px">'+(weapons || '<div class="dim">暂无自定义武器（可使用战斗快捷区默认武器，或点「+ 添加武器」）</div>')+'</div>'+
+      '<div class="row" style="margin-bottom:6px;align-items:center"><div style="flex:2"><label>武器栏 <span class="dim">（' + (strictCat ? '🔒 严格按 CoC 7e 内置武器表自动带出骰点，可自定义武器称呼' : '🔓 自由模式：可套用内置武器种类，也可自由修改骰点与 DB') + '）</span></label></div><div><button class="sm ghost"'+(canEditItems?'':' disabled')+' onclick="app.addWeapon(\''+inv.id+'\')">+ 添加武器</button></div></div>'+
+      '<div style="margin-bottom:12px">'+(weapons || '<div class="dim">暂无武器（可使用战斗快捷区默认武器，或点「+ 添加武器」从 CoC 7e 内置武器表选择）</div>')+'</div>'+
       '<div class="row"><div><label>随身物品 Items'+(running&&!kpMode?' <span class="dim">(跑团中，此处可改)</span>':'')+'</label><textarea'+roItm+' onchange="app.charField(\''+inv.id+'\',\'items\',this.value)">'+esc(inv.items)+'</textarea></div>'+
       '<div><label>恐惧症 / 疯狂后遗症</label><textarea'+roAttr+' onchange="app.charField(\''+inv.id+'\',\'phobias\',this.value)">'+esc(inv.phobias)+'</textarea></div></div>'+
     '</div>';
@@ -1796,8 +1883,13 @@ function renderRunBar(){
   var bar = $("runBar"); if (!bar) return;
   var kpMode = (MODE === "kp");
   var run = !!state.running;
+  var strict = isStrictCatalog();
+  var canToggleStrict = kpMode || (canAct() && !NET.online);
+  var strictChip = '<span class="chip' + (strict ? ' on' : '') + '"' +
+    (canToggleStrict ? ' style="cursor:pointer" id="btnToggleStrict" title="点击切换「严格按 CoC 7e 规则表（武器骰点/职业锁定内置表）」或「自由修改模式」（联机时由 KP 统一同步全房）"' : ' title="由 KP 统一控制并实时同步全房"') + '>' +
+    (strict ? "📐 严格按 7e 规则表：开" : "🔓 自由修改规则：开") + '</span>';
   var s = '<span class="chip' + (run ? ' on' : '') + '"' + (kpMode ? ' style="cursor:pointer" title="点击切换备团 / 跑团模式"' : '') + ' id="btnToggleRun">' +
-    (kpMode ? (run ? "🎬 跑团中（点此收团）" : "🛠 备团中（点此开团）") : (run ? "🎬 跑团进行中" : "🛠 备团中")) + '</span>';
+    (kpMode ? (run ? "🎬 跑团中（点此收团）" : "🛠 备团中（点此开团）") : (run ? "🎬 跑团进行中" : "🛠 备团中")) + '</span>' + strictChip;
   if (kpMode) {
     var n = roster().length;
     s += '<span class="dim">在册调查员 <b>' + n + '</b> 张 · ' + (run ? "开团中：KP 落账，PL 仅改随身物品/武器" : "备团期：PL 可自由建卡与改值") + '</span>';
@@ -1810,7 +1902,19 @@ function renderRunBar(){
   }
   bar.innerHTML = s;
   var btn = $("btnToggleRun"); if (btn && kpMode) btn.onclick = function(){ app.toggleRunning(); };
+  var sb = $("btnToggleStrict"); if (sb && canToggleStrict) sb.onclick = function(){ app.toggleStrictCatalog(); };
 }
+app.toggleStrictCatalog = function(){
+  if (!isKpSide() && NET.online) { flashChip("联机时「严格按规则表」开关由 KP 统一控制", true); return; }
+  state.houseRules = R.normalizeHouseRules(state.houseRules);
+  state.houseRules.strictCatalog = !state.houseRules.strictCatalog;
+  var on = !!state.houseRules.strictCatalog;
+  if (isKpSide()) {
+    logShow("📐 规则限定变更：" + (on ? "已开启「严格按 CoC 7e 规则表」（武器骰点与职业锁定内置表）" : "已关闭严格限定（允许自由修改职业与武器骰点）"));
+  }
+  save(); renderRuleMode(); renderChars(); renderDmgQuick(); publishNow();
+  flashChip(on ? "📐 已开启：严格按 7e 规则表（武器骰点与职业锁定内置表）" : "🔓 已关闭严格限定：允许自由自定义职业与武器骰点");
+};
 app.toggleRunning = function(){
   state.running = !state.running;
   logShow(state.running
@@ -7232,16 +7336,16 @@ app.applyHouseRulePreset = function (preset) {
   var note = (state.houseRules && state.houseRules.customNote) || "";
   if (preset === "standard7e") {
     state.ruleMode = "7e";
-    state.houseRules = R.normalizeHouseRules({ burnSan: false, burnFumble: false, critZeroSan: false, growthOnFail: false, growthFloor1: false, pulpHp: false, luckRecover: false, customNote: note });
-    logShow("📜 已切换为「CoC 7e 原版标准规则」（关闭全部村规）");
+    state.houseRules = R.normalizeHouseRules({ strictCatalog: true, burnSan: false, burnFumble: false, critZeroSan: false, growthOnFail: false, growthFloor1: false, pulpHp: false, luckRecover: false, customNote: note });
+    logShow("📜 已切换为「CoC 7e 原版标准规则」（严格按规则表 + 关闭全部村规）");
   } else if (preset === "pulp") {
     state.ruleMode = "house";
-    state.houseRules = R.normalizeHouseRules({ burnSan: true, burnFumble: true, critZeroSan: true, growthOnFail: false, growthFloor1: true, pulpHp: true, luckRecover: true, customNote: note });
-    logShow("❤️ 已切换为「纸浆防暴毙村规」（双倍体力 + 燃运宽松 + 成长保底）");
+    state.houseRules = R.normalizeHouseRules({ strictCatalog: false, burnSan: true, burnFumble: true, critZeroSan: true, growthOnFail: false, growthFloor1: true, pulpHp: true, luckRecover: true, customNote: note });
+    logShow("❤️ 已切换为「纸浆防暴毙村规」（双倍体力 + 燃运宽松 + 自由修改武器/职业）");
   } else {
     state.ruleMode = "house";
-    state.houseRules = R.normalizeHouseRules({ burnSan: true, burnFumble: false, critZeroSan: true, growthOnFail: false, growthFloor1: true, pulpHp: false, luckRecover: true, customNote: note });
-    logShow("🏮 已切换为「常用中文跑团村规」（1-5/95-100 + 燃运过SC + SC大成免掉 + 成长保底 + 幸运恢复）");
+    state.houseRules = R.normalizeHouseRules({ strictCatalog: true, burnSan: true, burnFumble: false, critZeroSan: true, growthOnFail: false, growthFloor1: true, pulpHp: false, luckRecover: true, customNote: note });
+    logShow("🏮 已切换为「常用中文跑团村规」（1-5/95-100 + 严格 7e 武器/职业表 + 燃运过SC + SC大成免掉 + 成长保底 + 幸运恢复）");
   }
   save(); renderAll(); publishNow();
 };
@@ -7386,17 +7490,66 @@ app.clearAllGrowth = function (invId) {
   inv.growth = {}; save(); renderChars(); publishNow(); app.openGrowthModal();
 };
 
-/* ---- Custom Weapons on Investigator Sheet ---- */
+/* ---- Occupation Filter & Built-in CoC 7e Weapons on Investigator Sheet ---- */
+var OCC_FILTER = {};
+app.filterOcc = function (invId, q) {
+  OCC_FILTER[invId] = String(q || "");
+  renderChars();
+  var inputs = document.querySelectorAll(".occ-search");
+  for (var i = 0; i < inputs.length; i++) {
+    if (inputs[i].value === OCC_FILTER[invId]) {
+      inputs[i].focus();
+      try { inputs[i].selectionStart = inputs[i].selectionEnd = inputs[i].value.length; } catch (e) {}
+      break;
+    }
+  }
+};
+app.selectOcc = function (invId, occName) {
+  var inv = findInv(invId); if (!inv) return;
+  if (occName === "__keep__") return;
+  inv.occupation = String(occName || "").trim();
+  save(); renderChars(); publishNow();
+};
+app.rerenderChars = function () { renderChars(); };
+
 app.addWeapon = function (invId) {
   var inv = findInv(invId); if (!inv) return;
   inv.weapons = Array.isArray(inv.weapons) ? inv.weapons : [];
-  inv.weapons.push({ id: uid(), name: "新武器", expr: "1d6", dbMode: "none" });
+  var CAT = window.COC_CATALOG;
+  var nw = CAT
+    ? CAT.applyWeaponPreset({ id: uid(), name: "" }, (CAT.findWeaponById("w_014") ? "w_014" : CAT.WEAPONS[0].id))
+    : { id: uid(), name: "小型刀具", cat: "常规武器", type: "小型刀具", dmg: "1D4+DB", expr: "1d4", dbMode: "full" };
+  inv.weapons.push(nw);
+  save(); renderChars(); renderDmgQuick(); publishNow();
+};
+app.updWeaponCat = function (invId, wid, cat) {
+  var inv = findInv(invId); if (!inv || !Array.isArray(inv.weapons)) return;
+  var idx = inv.weapons.findIndex(function (x) { return x.id === wid; }); if (idx < 0) return;
+  var CAT = window.COC_CATALOG;
+  if (!CAT) return;
+  var list = CAT.weaponsByCategory(cat);
+  var first = list[0] || CAT.WEAPONS[0];
+  inv.weapons[idx] = CAT.applyWeaponPreset(inv.weapons[idx], first.id);
+  save(); renderChars(); renderDmgQuick(); publishNow();
+};
+app.updWeaponType = function (invId, wid, presetId) {
+  var inv = findInv(invId); if (!inv || !Array.isArray(inv.weapons)) return;
+  var idx = inv.weapons.findIndex(function (x) { return x.id === wid; }); if (idx < 0) return;
+  var CAT = window.COC_CATALOG;
+  if (!CAT || !presetId) return;
+  inv.weapons[idx] = CAT.applyWeaponPreset(inv.weapons[idx], presetId);
   save(); renderChars(); renderDmgQuick(); publishNow();
 };
 app.updWeapon = function (invId, wid, field, val) {
   var inv = findInv(invId); if (!inv || !Array.isArray(inv.weapons)) return;
   var w = inv.weapons.filter(function (x) { return x.id === wid; })[0]; if (!w) return;
+  if ((field === "expr" || field === "dbMode") && isStrictCatalog()) {
+    flashChip("当前已开启「严格按 7e 规则表」，武器伤害骰由所选武器种类自动决定", true);
+    renderChars();
+    return;
+  }
   w[field] = String(val || "").trim();
+  if (field === "expr") w.dmg = w.expr + (w.dbMode === "full" ? "+DB" : (w.dbMode === "half" ? "+半DB" : ""));
   save(); renderDmgQuick(); publishNow();
 };
 app.delWeapon = function (invId, wid) {
@@ -8333,7 +8486,7 @@ function applyObGuard() {
  "netConnectKp", "netRoomKpChange", "netObToggle", "netAutoOffToggle", "netShutdownServer", "netPublishNow",
  "bcGo", "bcRecall", "bcAgain", "bcWipe", "bcRoll", "bcSelInv", "bcSelOpt", "bcAllInv", "bcNoInv", "bcNoOpt", "bcSearch", "bcNote", "bcQuickSan", "bcSanSucc", "bcSanFail", "bcSanPreset",
  "setRuleMode", "toggleHouseRule", "setHouseRuleNote", "applyHouseRulePreset", "rollOpposed", "rollNewInvestigator", "toggleSkillGrowth", "runGrowthOne", "runGrowthAll", "runLuckRecovery", "clearAllGrowth",
- "addWeapon", "updWeapon", "delWeapon", "resetDailySan", "madRollInt", "madRollTable", "madApplyPhobia",
+ "addWeapon", "updWeaponCat", "updWeaponType", "updWeapon", "delWeapon", "selectOcc", "toggleStrictCatalog", "resetDailySan", "madRollInt", "madRollTable", "madApplyPhobia",
  "toggleTargetVis", "clearTargetVis", "exportReplayHtml", "exportReplayMd", "restartDesktopServer", "startPublicTunnel", "stopPublicTunnel",
  "audioPlaySfx", "audioStop", "audioAddFiles", "audioPlayTrack", "audioToggleAuto", "audioToggleAutoRule", "audioAutoAll", "audioToggleTrackLoop", "audioRemoveTrack",
  "audioAmbSlider", "audioAmbPreset", "audioVoiceRecToggle", "audioVoiceBroadcast",

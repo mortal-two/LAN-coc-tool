@@ -26,6 +26,7 @@
   }
 
   var DEFAULT_HOUSE_RULES = {
+    strictCatalog: true,  // 严格按 CoC 7e 规则表（武器种类锁定骰点、职业从内置表选择）
     burnSan: true,        // 允许燃运改判 SanCheck
     burnFumble: false,    // 允许燃运强救大失败
     critZeroSan: true,    // SanCheck 大成功免扣理智
@@ -37,6 +38,7 @@
   };
 
   var HOUSE_RULE_ITEMS = [
+    { key: "strictCatalog", name: "📐 严格按 7e 规则表（武器/职业）", desc: "开启后武器伤害骰点按 CoC 7e 内置武器种类自动锁定（仅自定义武器名），职业限定从内置 229 种官方职业中选择；关闭后允许自由修改职业与武器骰点。" },
     { key: "burnSan", name: "🔥 燃运可改判 SanCheck", desc: "允许消耗幸运把失败的理智检定改为成功（原版 7e 禁止）。" },
     { key: "burnFumble", name: "🔥 燃运可救大失败", desc: "允许消耗幸运强行把大失败改成常规成功（原版 7e 禁止）。" },
     { key: "critZeroSan", name: "🛡 SC 大成功免掉理智", desc: "理智检定掷出大成功时强制掉 0 SAN，免扣原本成功时的固定掉值。" },

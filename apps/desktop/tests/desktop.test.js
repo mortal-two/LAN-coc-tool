@@ -1303,3 +1303,52 @@ test('update version check ignores same/older releases and help resolver avoids 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('built-in CoC 7e catalog provides official weapons & occupations and enforces strict vs free mode', () => {
+  const catalog = require('../src/renderer/js/coc-catalog');
+  assert.equal(catalog.WEAPON_CATEGORIES.length, 8);
+  assert.equal(catalog.WEAPONS.length, 105);
+  assert.equal(catalog.OCCUPATIONS.length, 229);
+
+  // Category filtering & weapon lookup
+  const pistols = catalog.weaponsByCategory('手枪');
+  assert.ok(pistols.length >= 15);
+  const unarmed = catalog.findWeaponById('w_unarmed');
+  assert.equal(unarmed.expr, '1d3');
+  assert.equal(unarmed.dbMode, 'full');
+
+  // Applying a preset keeps player's custom name while syncing official dice & DB
+  const bow = catalog.findWeaponByType('弓箭');
+  assert.ok(bow);
+  assert.equal(bow.expr, '1d6');
+  assert.equal(bow.dbMode, 'half');
+  const named = catalog.applyWeaponPreset({ id: 'w1', name: '祖传长弓', type: '徒手 / 格斗' }, bow.id);
+  assert.equal(named.name, '祖传长弓');
+  assert.equal(named.expr, '1d6');
+  assert.equal(named.dbMode, 'half');
+
+  // Strict mode overrides tampered dice back to official rulebook values; free mode preserves custom dice
+  const tampered = Object.assign({}, named, { expr: '9d10', dbMode: 'full' });
+  const strictNorm = catalog.normalizeWeapon(tampered, true);
+  assert.equal(strictNorm.expr, '1d6');
+  assert.equal(strictNorm.dbMode, 'half');
+  const freeNorm = catalog.normalizeWeapon(tampered, false);
+  assert.equal(freeNorm.expr, '9d10');
+  assert.equal(freeNorm.dbMode, 'full');
+
+  // Official occupation lookup & skill-point formula calculation
+  const acc = catalog.findOccupationByName('会计师');
+  assert.ok(acc);
+  assert.equal(acc.crMin, 30);
+  assert.equal(acc.crMax, 70);
+  assert.equal(catalog.calcOccPoints(acc.formula, { EDU: 70 }), 280);
+
+  const pi = catalog.findOccupationByName('私家侦探');
+  assert.ok(pi);
+  assert.equal(catalog.calcOccPoints('教育×2＋外貌或敏捷×2', { EDU: 60, APP: 50, DEX: 75 }), 270);
+
+  // Rules engine defaults strictCatalog to true and normalizes cleanly
+  const rules = require('../src/renderer/js/rules');
+  assert.equal(rules.normalizeHouseRules({}).strictCatalog, true);
+  assert.equal(rules.normalizeHouseRules({ strictCatalog: false }).strictCatalog, false);
+});
