@@ -1351,4 +1351,42 @@ test('built-in CoC 7e catalog provides official weapons & occupations and enforc
   const rules = require('../src/renderer/js/rules');
   assert.equal(rules.normalizeHouseRules({}).strictCatalog, true);
   assert.equal(rules.normalizeHouseRules({ strictCatalog: false }).strictCatalog, false);
+
+  // KP rule-baseline audit reference card generator (non-mutating, flags over-budget/credit/weapon/MOV discrepancies)
+  const samplePl = {
+    name: '艾伦',
+    occupation: '私家侦探',
+    age: 45,
+    attributes: { str: 60, con: 55, siz: 65, dex: 70, app: 50, int: 65, pow: 60, edu: 75, luck: 55 },
+    hp: { cur: 12 },
+    mp: { cur: 12 },
+    san: { cur: 60 },
+    mov: 8, // 45yo has MOV -1 => rule expects 7!
+    skills: {
+      '侦查 (Spot Hidden)': 85,   // base 25 => +60 (also >=80 warn)
+      '信用 (Credit Rating)': 60, // 私家侦探 max is 40 => CR warn
+      '闪避 (Dodge)': 55,         // base 35 => +20
+      '语言(母语)': 75            // base 75 => +0
+    },
+    weapons: [
+      { id: 'w1', name: '警棍', presetId: 'w_008', cat: '常规武器', type: '小型棍状物(警棍等)', expr: '1d6', dbMode: 'full' },
+      { id: 'w2', name: '魔改枪', presetId: 'w_030', cat: '手枪', type: '0.22小口径自动手枪', expr: '5d10', dbMode: 'none' }
+    ]
+  };
+  const audit = catalog.buildAuditReferenceCard(samplePl, {
+    defaultSkillMap: { '侦查 (Spot Hidden)': 25, '信用 (Credit Rating)': 0 },
+    houseRules: { pulpHp: false }
+  });
+  assert.equal(audit.occMatched, true);
+  assert.equal(audit.occupation.occPoints, 290); // EDU*2 (150) + max(APP,DEX)*2 (140)
+  assert.equal(audit.occupation.intPoints, 130);
+  assert.equal(audit.occupation.totalBudget, 420);
+  assert.equal(audit.occupation.crOk, false);
+  assert.equal(audit.skillAudit.spentPoints, 140); // 60 + 60 + 20
+  assert.equal(audit.skillAudit.overBudget, false);
+  assert.equal(audit.weaponRows[0].exactRule, true);
+  assert.equal(audit.weaponRows[1].exactRule, false);
+  assert.ok(audit.issues.some(s => s.includes('信用评级')));
+  assert.ok(audit.issues.some(s => s.includes('移动力 MOV')));
+  assert.ok(audit.issues.some(s => s.includes('魔改枪')));
 });

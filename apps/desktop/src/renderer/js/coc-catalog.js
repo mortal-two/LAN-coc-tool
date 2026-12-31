@@ -3537,6 +3537,181 @@
     return obj;
   }
 
+  function getAttrVal(attrs, key) {
+    if (!attrs || !key) return 0;
+    var v = attrs[key] != null ? attrs[key] : attrs[key.toLowerCase()];
+    return Number(v) || 0;
+  }
+
+  function ageRuleNote(age) {
+    var a = Number(age) || 0;
+    if (a <= 0) return { bracket: "未填写年龄", note: "未填写年龄，无法核对 CoC 7e 年龄修正。", movPenalty: 0 };
+    if (a < 15) return { bracket: a + " 岁（<15）", note: "低于 7e 常见调查员年龄下限（15 岁），需 KP 特别裁定。", movPenalty: 0 };
+    if (a <= 19) return { bracket: "15~19 岁", note: "STR 与 SIZ 合计减 5、EDU 减 5；幸运掷两次取较高值。", movPenalty: 0 };
+    if (a <= 39) return { bracket: "20~39 岁", note: "进行 1 次 EDU 增强检定（无属性减值、无 MOV 减值）。", movPenalty: 0 };
+    if (a <= 49) return { bracket: "40~49 岁", note: "STR/CON/DEX 合计减 5、APP 减 5、MOV -1；进行 2 次 EDU 增强检定。", movPenalty: 1 };
+    if (a <= 59) return { bracket: "50~59 岁", note: "STR/CON/DEX 合计减 10、APP 减 10、MOV -2；进行 3 次 EDU 增强检定。", movPenalty: 2 };
+    if (a <= 69) return { bracket: "60~69 岁", note: "STR/CON/DEX 合计减 20、APP 减 15、MOV -3；进行 4 次 EDU 增强检定。", movPenalty: 3 };
+    if (a <= 79) return { bracket: "70~79 岁", note: "STR/CON/DEX 合计减 40、APP 减 20、MOV -4；进行 4 次 EDU 增强检定。", movPenalty: 4 };
+    return { bracket: "80+ 岁", note: "STR/CON/DEX 合计减 80、APP 减 25、MOV -5；进行 4 次 EDU 增强检定。", movPenalty: 5 };
+  }
+
+  function findCreditValue(skills) {
+    if (!skills || typeof skills !== "object") return 0;
+    if (skills["信用 (Credit Rating)"] != null) return Number(skills["信用 (Credit Rating)"]) || 0;
+    if (skills["信用评级"] != null) return Number(skills["信用评级"]) || 0;
+    if (skills["信誉"] != null) return Number(skills["信誉"]) || 0;
+    var keys = Object.keys(skills);
+    for (var i = 0; i < keys.length; i++) {
+      if (keys[i].indexOf("信用") === 0 || keys[i].indexOf("信誉") === 0) return Number(skills[keys[i]]) || 0;
+    }
+    return 0;
+  }
+
+  function findMythosValue(skills) {
+    if (!skills || typeof skills !== "object") return 0;
+    var keys = Object.keys(skills);
+    for (var i = 0; i < keys.length; i++) {
+      if (keys[i].indexOf("克苏鲁神话") === 0) return Number(skills[keys[i]]) || 0;
+    }
+    return 0;
+  }
+
+  /* Pure KP audit reference card generator: computes rule-only baseline values from a PL card without mutating it */
+  function buildAuditReferenceCard(inv, opts) {
+    var o = opts || {};
+    var attrs = (inv && inv.attributes) || {};
+    var skills = (inv && inv.skills) || {};
+    var defMap = o.defaultSkillMap || {};
+    var hr = o.houseRules || {};
+    var STR = getAttrVal(attrs, "STR"), CON = getAttrVal(attrs, "CON"), SIZ = getAttrVal(attrs, "SIZ"),
+        DEX = getAttrVal(attrs, "DEX"), APP = getAttrVal(attrs, "APP"), INT = getAttrVal(attrs, "INT"),
+        POW = getAttrVal(attrs, "POW"), EDU = getAttrVal(attrs, "EDU"), LUCK = getAttrVal(attrs, "LUCK");
+
+    var attrTotal8 = STR + CON + SIZ + DEX + APP + INT + POW + EDU;
+    var attrTotal9 = attrTotal8 + LUCK;
+    var ageInfo = ageRuleNote(inv && inv.age);
+
+    var hpDiv = hr.pulpHp ? 5 : 10;
+    var hpMax = Math.max(1, Math.floor((CON + SIZ) / hpDiv));
+    var majorWound = Math.floor(hpMax / 2);
+    var mpMax = Math.floor(POW / 5);
+    var mythos = findMythosValue(skills);
+    var sanInit = POW;
+    var sanMax = Math.max(0, 99 - mythos);
+    var baseMov = (STR < SIZ && DEX < SIZ) ? 7 : ((STR > SIZ && DEX > SIZ) ? 9 : 8);
+    var movRule = Math.max(1, baseMov - ageInfo.movPenalty);
+    var dodgeBase = Math.floor(DEX / 2);
+    var nativeBase = EDU;
+
+    var dbT = STR + SIZ;
+    var dbStr = "0", buildVal = 0;
+    if (dbT <= 64) { dbStr = "-2"; buildVal = -2; }
+    else if (dbT <= 84) { dbStr = "-1"; buildVal = -1; }
+    else if (dbT <= 124) { dbStr = "0"; buildVal = 0; }
+    else if (dbT <= 164) { dbStr = "+1d4"; buildVal = 1; }
+    else if (dbT <= 204) { dbStr = "+1d6"; buildVal = 2; }
+    else if (dbT <= 284) { dbStr = "+2d6"; buildVal = 3; }
+    else { var ex = Math.ceil((dbT - 284) / 80); dbStr = "+" + (2 + ex) + "d6"; buildVal = 3 + ex; }
+
+    var curHp = inv && inv.hp && inv.hp.cur != null ? Number(inv.hp.cur) : hpMax;
+    var curMp = inv && inv.mp && inv.mp.cur != null ? Number(inv.mp.cur) : mpMax;
+    var curSan = inv && inv.san && inv.san.cur != null ? Number(inv.san.cur) : sanInit;
+    var curMov = inv && inv.mov != null ? Number(inv.mov) : movRule;
+
+    var derivedRows = [
+      { label: "初始体力 HP", ruleVal: String(hpMax) + (hr.pulpHp ? "（纸浆双倍）" : ""), plVal: String(curHp), ok: curHp <= hpMax },
+      { label: "重伤阈值", ruleVal: String(majorWound), plVal: String(majorWound), ok: true },
+      { label: "初始魔法 MP", ruleVal: String(mpMax), plVal: String(curMp), ok: curMp <= mpMax },
+      { label: "初始理智 SAN", ruleVal: String(sanInit) + "（上限 " + sanMax + "）", plVal: String(curSan), ok: curSan <= sanMax && curSan <= sanInit },
+      { label: "移动力 MOV", ruleVal: String(movRule), plVal: String(curMov), ok: curMov === movRule },
+      { label: "伤害加值 / 体格", ruleVal: dbStr + " / " + buildVal, plVal: dbStr + " / " + buildVal, ok: true },
+      { label: "初始闪避基础", ruleVal: String(dodgeBase), plVal: String(skills["闪避 (Dodge)"] != null ? skills["闪避 (Dodge)"] : (skills["闪避"] != null ? skills["闪避"] : dodgeBase)), ok: true },
+      { label: "初始母语基础", ruleVal: String(nativeBase), plVal: String(skills["语言(母语)"] != null ? skills["语言(母语)"] : (skills["母语"] != null ? skills["母语"] : nativeBase)), ok: true }
+    ];
+
+    var occ = findOccupationByName(inv && inv.occupation);
+    var crCur = findCreditValue(skills);
+    var occPoints = occ ? calcOccPoints(occ.formula, attrs) : 0;
+    var intPoints = INT * 2;
+    var totalBudget = occ ? (occPoints + intPoints) : 0;
+    var crOk = occ ? (crCur >= occ.crMin && crCur <= occ.crMax) : true;
+
+    var spentPoints = 0;
+    var trainedRows = [];
+    var baseOnlyCount = 0;
+    var skillKeys = Object.keys(skills);
+    for (var i = 0; i < skillKeys.length; i++) {
+      var skName = skillKeys[i];
+      var curV = Number(skills[skName]) || 0;
+      var baseV = 0;
+      if (skName.indexOf("闪避") === 0) baseV = dodgeBase;
+      else if (skName === "语言(母语)" || skName === "母语") baseV = nativeBase;
+      else if (Object.prototype.hasOwnProperty.call(defMap, skName)) baseV = Number(defMap[skName]) || 0;
+      var delta = curV - baseV;
+      if (delta > 0) {
+        spentPoints += delta;
+        trainedRows.push({ name: skName, base: baseV, cur: curV, delta: delta, highWarn: curV >= 80 });
+      } else if (delta < 0) {
+        trainedRows.push({ name: skName, base: baseV, cur: curV, delta: delta, highWarn: false });
+      } else {
+        baseOnlyCount++;
+      }
+    }
+    trainedRows.sort(function (a, b) { return b.delta - a.delta; });
+
+    var rawWeapons = Array.isArray(inv && inv.weapons) ? inv.weapons : [];
+    var weaponRows = rawWeapons.map(function (w) {
+      var preset = findWeaponById(w && w.presetId) || findWeaponByType(w && w.type) || findWeaponByType(w && w.name);
+      var plExpr = String((w && w.expr) || "").trim().toLowerCase();
+      var plDb = (w && w.dbMode) || "none";
+      var exactRule = preset ? (plExpr === String(preset.expr || "").toLowerCase() && plDb === preset.dbMode) : false;
+      return {
+        name: (w && w.name) || (preset ? preset.type : "未命名武器"),
+        cat: (w && w.cat) || (preset ? preset.cat : "自定义"),
+        type: preset ? preset.type : ((w && w.type) || "非内置武器"),
+        ruleDmg: preset ? preset.dmg : "—（不在规则书表内）",
+        plDmg: (w && w.expr ? (w.expr + (plDb === "full" ? "+DB" : (plDb === "half" ? "+半DB" : ""))) : ((w && w.dmg) || "特殊")),
+        matched: !!preset,
+        exactRule: exactRule
+      };
+    });
+
+    var issues = [];
+    if (!occ) issues.push("职业「" + ((inv && inv.occupation) || "未填") + "」不在内置 229 种官方职业表中");
+    if (occ && !crOk) issues.push("信用评级 " + crCur + " 超出「" + occ.name + "」官方范围（" + occ.crMin + "~" + occ.crMax + "）");
+    if (occ && spentPoints > totalBudget) issues.push("技能总加点 " + spentPoints + " 超出预算上限 " + totalBudget + "（超出 +" + (spentPoints - totalBudget) + " 点）");
+    derivedRows.forEach(function (r) { if (!r.ok) issues.push(r.label + "：规则初始 " + r.ruleVal + "，卡面当前 " + r.plVal); });
+    weaponRows.forEach(function (w) { if (!w.exactRule) issues.push("武器「" + w.name + "」伤害/种类与内置 7e 表不一致（卡面 " + w.plDmg + " vs 规则 " + w.ruleDmg + "）"); });
+
+    return {
+      targetName: (inv && inv.name) || "未命名调查员",
+      age: Number(inv && inv.age) || 0,
+      ageInfo: ageInfo,
+      attrTotal8: attrTotal8,
+      attrTotal9: attrTotal9,
+      derivedRows: derivedRows,
+      occupation: occ ? {
+        name: occ.name, crMin: occ.crMin, crMax: occ.crMax, crCur: crCur, crOk: crOk,
+        formula: occ.formula, occPoints: occPoints, intPoints: intPoints, totalBudget: totalBudget, skills: occ.skills
+      } : {
+        name: (inv && inv.occupation) || "", matched: false, crCur: crCur, crOk: false,
+        formula: "", occPoints: 0, intPoints: intPoints, totalBudget: 0, skills: ""
+      },
+      occMatched: !!occ,
+      skillAudit: {
+        spentPoints: spentPoints,
+        totalBudget: totalBudget,
+        remaining: occ ? (totalBudget - spentPoints) : null,
+        overBudget: !!(occ && spentPoints > totalBudget),
+        trainedRows: trainedRows,
+        baseOnlyCount: baseOnlyCount
+      },
+      weaponRows: weaponRows,
+      issues: issues
+    };
+  }
+
   var api = {
     WEAPON_CATEGORIES: WEAPON_CATEGORIES,
     WEAPONS: WEAPONS,
@@ -3547,7 +3722,9 @@
     findOccupationByName: findOccupationByName,
     calcOccPoints: calcOccPoints,
     applyWeaponPreset: applyWeaponPreset,
-    normalizeWeapon: normalizeWeapon
+    normalizeWeapon: normalizeWeapon,
+    findCreditValue: findCreditValue,
+    buildAuditReferenceCard: buildAuditReferenceCard
   };
 
   if (typeof module !== "undefined" && module.exports) module.exports = api;

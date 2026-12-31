@@ -1771,6 +1771,12 @@ function renderChars(){
       if (!matchedPreset) {
         typeOpts = '<option value="" selected>（未匹配内置武器，请选择种类）</option>' + typeOpts;
       }
+      var presetDiff = matchedPreset && (String(w.expr || "").toLowerCase() !== String(matchedPreset.expr || "").toLowerCase() || (w.dbMode || "none") !== matchedPreset.dbMode);
+      var origRefHtml = matchedPreset
+        ? ('<span class="free-ref-pill' + (presetDiff ? ' diff' : '') + '" title="CoC 7e 规则书该武器种类的原版数值参考">📜 7e 原版：<b>' + esc(matchedPreset.dmg) + '</b>（' + dbLabel(matchedPreset.dbMode) + '）' +
+            (presetDiff && canEditItems ? ' <button type="button" class="sm ghost" style="padding:0 5px;min-height:20px;font-size:11px;margin-left:3px" onclick="app.updWeaponType(\'' + inv.id + '\',\'' + w.id + '\',\'' + esc(matchedPreset.id) + '\')">↺ 恢复原版</button>' : '') +
+          '</span>')
+        : '<span class="free-ref-pill">📜 自创武器（无原版对应项；常见参考：匕首 1D4+DB / 警棍 1D6+DB / 手枪 1D10 / 步枪 2D6+4）</span>';
       var dmgBlock = strictCat
         ? ('<span class="weapon-dmg-pill" title="已开启「严格按 7e 规则表」，骰点由所选武器种类自动锁定">🔒 🎲 ' + esc(w.dmg || (w.expr || "特殊")) + '（' + dbLabel(w.dbMode) + '）</span>')
         : ('<span class="weapon-free-edit">' +
@@ -1781,6 +1787,7 @@ function renderChars(){
               '<option value="full"' + (w.dbMode === "full" ? ' selected' : '') + '>近战/+全DB</option>' +
               '<option value="half"' + (w.dbMode === "half" ? ' selected' : '') + '>投掷/+半DB</option>' +
             '</select>' +
+            origRefHtml +
           '</span>');
       var metaParts = [];
       if (w.skill) metaParts.push('技能：' + esc(w.skill));
@@ -1816,17 +1823,25 @@ function renderChars(){
       return '<option value="' + esc(o.name) + '"' + (sel ? ' selected' : '') + '>' + esc(o.name) + '（信誉 ' + o.crMin + '~' + o.crMax + '）</option>';
     }).join("");
     var occRuleHtml = "";
+    var intPtsRef = (Number((inv.attributes && inv.attributes.int) || 0) || 0) * 2;
     if (matchedOcc) {
-      var crCur = Number((inv.skills && (inv.skills["信用评级"] != null ? inv.skills["信用评级"] : inv.skills["信誉"])) || 0);
+      var crCur = (CAT && typeof CAT.findCreditValue === "function") ? CAT.findCreditValue(inv.skills) : Number((inv.skills && (inv.skills["信用 (Credit Rating)"] != null ? inv.skills["信用 (Credit Rating)"] : inv.skills["信用评级"])) || 0);
       var crOk = crCur >= matchedOcc.crMin && crCur <= matchedOcc.crMax;
       var occPts = CAT ? CAT.calcOccPoints(matchedOcc.formula, inv.attributes) : 0;
       occRuleHtml = '<div class="occ-rule-info">' +
+        (strictCat ? '' : '<span class="dim">📜 7e 原版参考：</span>') +
         '<b>' + esc(matchedOcc.name) + '</b> · 信誉范围 <b>' + matchedOcc.crMin + '~' + matchedOcc.crMax + '</b>' +
         (crOk
           ? '<span class="occ-cr-ok">✓ 当前信用评级 ' + crCur + ' 符合</span>'
           : '<span class="occ-cr-warn">⚠ 当前信用评级 ' + crCur + ' 不在 ' + matchedOcc.crMin + '~' + matchedOcc.crMax + ' 内</span>') +
         ' · 本职技能点：<b>' + esc(matchedOcc.formula) + '</b>' + (occPts ? ('（= <b>' + occPts + '</b> 点）') : '') +
+        ' · 兴趣点：<b>INT×2 = ' + intPtsRef + ' 点</b>' +
         '<div style="margin-top:3px">本职技能：' + esc(matchedOcc.skills) + '</div>' +
+      '</div>';
+    } else if (!strictCat) {
+      var eduPtsRef = (Number((inv.attributes && inv.attributes.edu) || 0) || 0) * 4;
+      occRuleHtml = '<div class="occ-rule-info">' +
+        '📜 <b>7e 原版规则参考</b>：常见自创职业为 <b>8 项本职技能</b>（含信用评级） · 典型本职点约 <b>EDU×4 = ' + eduPtsRef + ' 点</b>（或 EDU×2 + 副属性×2）· 兴趣点 <b>INT×2 = ' + intPtsRef + ' 点</b> · 常见信誉参考 <b>9~50</b>' +
       '</div>';
     }
     var occHtml = '<div class="occ-box" style="flex:2;min-width:240px">' +
@@ -1843,7 +1858,8 @@ function renderChars(){
       '<div><label>&nbsp;</label><button class="sm"'+disBtn+' onclick="app.selectActive(\''+inv.id+'\')">设为当前</button></div>'+
       submit_btn;
     if (kpMode) {
-      cardBtns += '<div><label>&nbsp;</label><button class="sm ghost" title="把这张调查员卡改绑给另一位在线玩家或新设备（如玩家从电脑换到手机）" onclick="app.rebindOwner(\''+inv.id+'\')">🔄 改绑卡主</button></div>'+
+      cardBtns += '<div><label>&nbsp;</label><button class="sm ghost" title="基于这张卡的可选项生成仅含规则书初始数值的审卡对照参考卡（仅 KP 可见，随时可隐藏关闭）" onclick="app.openKpAuditCard(\''+inv.id+'\')">📋 审卡对照</button></div>'+
+        '<div><label>&nbsp;</label><button class="sm ghost" title="把这张调查员卡改绑给另一位在线玩家或新设备（如玩家从电脑换到手机）" onclick="app.rebindOwner(\''+inv.id+'\')">🔄 改绑卡主</button></div>'+
         '<div><label>&nbsp;</label><button class="sm danger ghost" title="只从你这份团本里移除，玩家本机那张卡还在；他那端的「本团上阵」会同步撤回" onclick="app.dropFromRoster(\''+inv.id+'\')">移出本团</button></div>';
     } else if (isMine) {
       cardBtns += '<div><label>&nbsp;</label><button class="sm ghost" onclick="app.exportCard(\''+inv.id+'\')">导出卡</button></div>'+
@@ -1853,6 +1869,18 @@ function renderChars(){
     var nameW = Math.max(120, Math.min(360, String(inv.name || "").length * 17 + 34));
     var avTip = (kpMode || isMine) ? "点击上传 / 更换立绘头像（支持外部免费捏脸/AI立绘）" : "点击查看立绘头像";
     var avHtml = avatarHtml(inv.avatar, invPlain(inv), "pc", { size: 46, dead: invDead(inv), onclick: "app.openAvatarStudio('pc','" + inv.id + "')", title: avTip });
+    var freeRefBanner = "";
+    if (!strictCat && CAT && typeof CAT.buildAuditReferenceCard === "function") {
+      var plRef = CAT.buildAuditReferenceCard(inv, { defaultSkillMap: DEFAULT_SKILL_MAP, houseRules: houseRules() });
+      freeRefBanner = '<div class="free-rule-banner">' +
+        '<span>📜 <b>7e 原版参考数值</b>：8 项属性合计 <b>' + plRef.attrTotal8 + '</b>（标准期望 ~460） · ' +
+        '初始闪避 <b>' + Math.floor((Number(inv.attributes.dex) || 0) / 2) + '</b> · 初始母语 <b>' + (Number(inv.attributes.edu) || 0) + '</b> · ' +
+        '建议 MOV <b>' + (plRef.derivedRows[4] ? plRef.derivedRows[4].ruleVal : dv.movSuggest) + '</b> · ' +
+        '已加技能点 <b>' + plRef.skillAudit.spentPoints + '</b>' +
+        (plRef.occMatched ? (' / 原版预算 <b>' + plRef.occupation.totalBudget + '</b>') : ('（兴趣点 INT×2 = <b>' + plRef.occupation.intPoints + '</b>）')) +
+        ' · 年龄段（' + esc(plRef.ageInfo.bracket) + '）：' + esc(plRef.ageInfo.note) + '</span>' +
+      '</div>';
+    }
     return '<div class="card" '+(isActive?'style="border-color:var(--gold)"':'')+'>'+
       '<h2 style="gap:8px">'+avHtml+'<input class="row-name" style="width:'+nameW+'px" value="'+esc(inv.name)+'"'+roAttr+' placeholder="调查员名（点这里改名）" data-nametip="调查员名"'+(canEditFull?'':' data-nametip-hint=" · 由卡主（或开团后的 KP）维护"')+' oninput="app.invNameWidth(this)" onchange="app.renameInv(\''+inv.id+'\',this.value)">'+
         (isActive?' <span class="badge cool">当前</span>':'')+
@@ -1864,7 +1892,8 @@ function renderChars(){
         '<div style="max-width:90px"><label>年龄</label><input type="number" value="'+inv.age+'"'+roAttr+' onchange="app.charAttrNum(\''+inv.id+'\',\'age\',this.value)"></div>'+
       '</div>'+
       '<div class="attrgrid">'+attrs+'</div>'+
-      '<div class="statline" style="margin-bottom:12px"><span>衍生 → HP '+dv.hpMax+'（重伤≥'+dv.majorWound+'） · MP '+dv.mpMax+' · 灵感 '+dv.idea+' · 知识 '+dv.know+' · 体格 '+dv.build+' · DB '+dv.db+' · 建议MOV '+dv.movSuggest+'</span></div>'+
+      '<div class="statline" style="margin-bottom:'+(freeRefBanner?'6px':'12px')+'"><span>衍生 → HP '+dv.hpMax+'（重伤≥'+dv.majorWound+'） · MP '+dv.mpMax+' · 灵感 '+dv.idea+' · 知识 '+dv.know+' · 体格 '+dv.build+' · DB '+dv.db+' · 建议MOV '+dv.movSuggest+'</span></div>'+
+      freeRefBanner+
       '<div class="row" style="margin-bottom:8px">'+
         '<div style="flex:2"><label>技能表 <span class="dim">（⭐ 常用置顶 · 勾选 = 成长勾 ✓，共 '+Object.keys(growthMap).filter(function(k){return growthMap[k];}).length+' 项待成长）</span></label></div>'+
         cardBtns+
@@ -1878,7 +1907,126 @@ function renderChars(){
     '</div>';
   }).join("");
   bindImgs(host);
+  renderKpAuditBox();
 }
+var KP_AUDIT = { open: false, hidden: false, invId: null };
+function renderKpAuditBox() {
+  var box = $("kpAuditBox");
+  if (!box) return;
+  if (!isKpSide() || !KP_AUDIT.open) {
+    box.style.display = "none";
+    box.innerHTML = "";
+    return;
+  }
+  var list = roster();
+  if (!list.length) {
+    box.style.display = "block";
+    box.innerHTML = '<div class="kp-audit-card"><div class="kp-audit-head"><h3>📋 规则审卡 · 示例初始对照卡</h3><span class="dim">当前尚无玩家上传调查员卡</span><div class="spacer"></div><button class="sm ghost" onclick="app.closeKpAuditCard()">关闭 ✕</button></div></div>';
+    return;
+  }
+  var target = list.filter(function (i) { return i.id === KP_AUDIT.invId; })[0] || activeInv() || list[0];
+  KP_AUDIT.invId = target.id;
+  var CAT = window.COC_CATALOG;
+  if (!CAT || typeof CAT.buildAuditReferenceCard !== "function") { box.style.display = "none"; return; }
+  var ref = CAT.buildAuditReferenceCard(target, { defaultSkillMap: DEFAULT_SKILL_MAP, houseRules: houseRules() });
+  var selHtml = '<select style="width:auto;min-height:28px;padding:2px 8px;font-size:12.5px" onchange="app.openKpAuditCard(this.value)">' +
+    list.map(function (i) { return '<option value="' + esc(i.id) + '"' + (i.id === target.id ? ' selected' : '') + '>' + esc(invPlain(i)) + (i.occupation ? (' · ' + esc(i.occupation)) : '') + '</option>'; }).join("") +
+    '</select>';
+  var statusTag = ref.issues.length
+    ? ('<span class="badge hot">⚠ ' + ref.issues.length + ' 项需复核</span>')
+    : '<span class="badge cool">✓ 符合 7e 规则基准</span>';
+  var headHtml = '<div class="kp-audit-head">' +
+    '<h3>📋 规则审卡 · 示例初始对照卡 <span class="tag">仅 KP 临时参考 · 不进跑团流程</span></h3>' +
+    selHtml + statusTag +
+    '<div class="spacer"></div>' +
+    '<button class="sm ghost" onclick="app.toggleKpAuditHide()">' + (KP_AUDIT.hidden ? '👁 展开对照' : '🙈 隐藏收起') + '</button>' +
+    '<button class="sm ghost" onclick="app.closeKpAuditCard()">✕ 关闭</button>' +
+  '</div>';
+
+  if (KP_AUDIT.hidden) {
+    box.style.display = "block";
+    box.innerHTML = '<div class="kp-audit-card">' + headHtml + '</div>';
+    return;
+  }
+
+  var issuesHtml = ref.issues.length
+    ? ('<div class="kp-audit-issues"><b>需 KP 复核项：</b><br>' + ref.issues.map(function (x) { return '• ' + esc(x); }).join('<br>') + '</div>')
+    : '';
+
+  var derRows = ref.derivedRows.map(function (r) {
+    return '<tr><td>' + esc(r.label) + '</td><td><b>' + esc(r.ruleVal) + '</b></td><td class="' + (r.ok ? 'kp-audit-ok' : 'kp-audit-warn') + '">' + esc(r.plVal) + (r.ok ? ' ✓' : ' ⚠') + '</td></tr>';
+  }).join("");
+
+  var occHtml = ref.occMatched
+    ? ('<div>职业：<b>' + esc(ref.occupation.name) + '</b> · 信誉范围 <b>' + ref.occupation.crMin + '~' + ref.occupation.crMax + '</b>（当前 ' + ref.occupation.crCur + (ref.occupation.crOk ? ' <span class="kp-audit-ok">✓</span>' : ' <span class="kp-audit-warn">⚠ 超范围</span>') + '）</div>' +
+       '<div>本职技能点：<b>' + esc(ref.occupation.formula) + ' = ' + ref.occupation.occPoints + '</b> · 兴趣点（INT×2）：<b>' + ref.occupation.intPoints + '</b></div>' +
+       '<div>总预算上限：<b>' + ref.occupation.totalBudget + '</b> 点 · PL 已加：<b>' + ref.skillAudit.spentPoints + '</b> 点（' +
+         (ref.skillAudit.overBudget
+           ? ('<span class="kp-audit-warn">超预算 +' + (ref.skillAudit.spentPoints - ref.occupation.totalBudget) + ' 点</span>')
+           : ('<span class="kp-audit-ok">剩余 ' + ref.skillAudit.remaining + ' 点 ✓</span>')) + '）</div>' +
+       '<div class="dim" style="margin-top:4px;font-size:11.5px">官方本职技能：' + esc(ref.occupation.skills) + '</div>')
+    : ('<div class="kp-audit-warn">⚠ 当前职业「' + esc(ref.occupation.name || "未填写") + '」未匹配内置 229 种官方职业，无法自动计算本职预算上限。</div>' +
+       '<div>兴趣点（INT×2）：<b>' + ref.occupation.intPoints + '</b> · PL 当前总计已加技能点：<b>' + ref.skillAudit.spentPoints + '</b> 点</div>');
+
+  var skRows = ref.skillAudit.trainedRows.length
+    ? ref.skillAudit.trainedRows.slice(0, 30).map(function (r) {
+        return '<tr><td>' + esc(r.name) + '</td><td>' + r.base + '</td><td class="' + (r.highWarn ? 'kp-audit-warn' : '') + '">' + r.cur + (r.highWarn ? ' ⚠≥80' : '') + '</td><td>' + (r.delta >= 0 ? ('+' + r.delta) : r.delta) + '</td></tr>';
+      }).join("")
+    : '<tr><td colspan="4" class="dim">该卡目前全部技能均保持规则书初始值（尚未加点）</td></tr>';
+
+  var wpRows = ref.weaponRows.length
+    ? ref.weaponRows.map(function (w) {
+        return '<tr><td>' + esc(w.name) + '</td><td>' + esc(w.type) + '</td><td><b>' + esc(w.ruleDmg) + '</b></td><td class="' + (w.exactRule ? 'kp-audit-ok' : 'kp-audit-warn') + '">' + esc(w.plDmg) + (w.exactRule ? ' ✓' : ' ⚠') + '</td></tr>';
+      }).join("")
+    : '<tr><td colspan="4" class="dim">无装备武器</td></tr>';
+
+  box.style.display = "block";
+  box.innerHTML = '<div class="kp-audit-card">' +
+    headHtml + issuesHtml +
+    '<div class="kp-audit-grid">' +
+      '<div class="kp-audit-sec">' +
+        '<h4>① 规则衍生初始值对照</h4>' +
+        '<div style="margin-bottom:6px">8 项属性总点（不含幸运）：<b>' + ref.attrTotal8 + '</b>（9 项含幸运：<b>' + ref.attrTotal9 + '</b>）</div>' +
+        '<div class="dim" style="margin-bottom:6px">年龄 <b>' + esc(ref.ageInfo.bracket) + '</b>：' + esc(ref.ageInfo.note) + '</div>' +
+        '<table class="kp-audit-tbl"><thead><tr><th>规则项</th><th>规则初始值</th><th>PL 当前</th></tr></thead><tbody>' + derRows + '</tbody></table>' +
+      '</div>' +
+      '<div class="kp-audit-sec">' +
+        '<h4>② 职业与技能点预算对照</h4>' +
+        occHtml +
+        '<div style="margin-top:8px;max-height:210px;overflow-y:auto">' +
+          '<table class="kp-audit-tbl"><thead><tr><th>已变动技能（其余 ' + ref.skillAudit.baseOnlyCount + ' 项为初始值）</th><th>初始</th><th>当前</th><th>加点</th></tr></thead><tbody>' + skRows + '</tbody></table>' +
+        '</div>' +
+      '</div>' +
+      '<div class="kp-audit-sec">' +
+        '<h4>③ 武器规则对照（CoC 7e 内置表）</h4>' +
+        '<table class="kp-audit-tbl"><thead><tr><th>称呼</th><th>内置种类</th><th>规则骰点</th><th>卡面</th></tr></thead><tbody>' + wpRows + '</tbody></table>' +
+      '</div>' +
+    '</div>' +
+  '</div>';
+}
+app.openKpAuditCard = function (invId) {
+  if (!isKpSide()) return;
+  KP_AUDIT.open = true;
+  KP_AUDIT.hidden = false;
+  if (invId) KP_AUDIT.invId = invId;
+  renderKpAuditBox();
+  renderRunBar();
+  var box = $("kpAuditBox");
+  if (box) box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+};
+app.toggleKpAuditHide = function () {
+  if (!isKpSide()) return;
+  if (!KP_AUDIT.open) { app.openKpAuditCard(); return; }
+  KP_AUDIT.hidden = !KP_AUDIT.hidden;
+  renderKpAuditBox();
+  renderRunBar();
+};
+app.closeKpAuditCard = function () {
+  KP_AUDIT.open = false;
+  KP_AUDIT.hidden = false;
+  renderKpAuditBox();
+  renderRunBar();
+};
 function renderRunBar(){
   var bar = $("runBar"); if (!bar) return;
   var kpMode = (MODE === "kp");
@@ -1889,7 +2037,9 @@ function renderRunBar(){
     (canToggleStrict ? ' style="cursor:pointer" id="btnToggleStrict" title="点击切换「严格按 CoC 7e 规则表（武器骰点/职业锁定内置表）」或「自由修改模式」（联机时由 KP 统一同步全房）"' : ' title="由 KP 统一控制并实时同步全房"') + '>' +
     (strict ? "📐 严格按 7e 规则表：开" : "🔓 自由修改规则：开") + '</span>';
   var s = '<span class="chip' + (run ? ' on' : '') + '"' + (kpMode ? ' style="cursor:pointer" title="点击切换备团 / 跑团模式"' : '') + ' id="btnToggleRun">' +
-    (kpMode ? (run ? "🎬 跑团中（点此收团）" : "🛠 备团中（点此开团）") : (run ? "🎬 跑团进行中" : "🛠 备团中")) + '</span>' + strictChip;
+    (kpMode ? (run ? "🎬 跑团中（点此收团）" : "🛠 备团中（点此开团）") : (run ? "🎬 跑团进行中" : "🛠 备团中")) + '</span>' + strictChip +
+    (kpMode ? ('<span class="chip' + (KP_AUDIT.open && !KP_AUDIT.hidden ? ' on' : '') + '" style="cursor:pointer" id="btnToggleAudit" title="基于 PL 上传的调查员卡生成仅含规则书初始数值的审卡对照卡（仅 KP 可见，可随时隐藏或关闭，绝不影响跑团流程）">' +
+      (KP_AUDIT.open ? (KP_AUDIT.hidden ? '📋 审卡对照卡（已隐藏 · 点此展开）' : '📋 审卡对照卡（已展开 · 点此隐藏）') : '📋 生成审卡对照卡') + '</span>') : '');
   if (kpMode) {
     var n = roster().length;
     s += '<span class="dim">在册调查员 <b>' + n + '</b> 张 · ' + (run ? "开团中：KP 落账，PL 仅改随身物品/武器" : "备团期：PL 可自由建卡与改值") + '</span>';
@@ -1903,6 +2053,7 @@ function renderRunBar(){
   bar.innerHTML = s;
   var btn = $("btnToggleRun"); if (btn && kpMode) btn.onclick = function(){ app.toggleRunning(); };
   var sb = $("btnToggleStrict"); if (sb && canToggleStrict) sb.onclick = function(){ app.toggleStrictCatalog(); };
+  var ab = $("btnToggleAudit"); if (ab && kpMode) ab.onclick = function(){ app.toggleKpAuditHide(); };
 }
 app.toggleStrictCatalog = function(){
   if (!isKpSide() && NET.online) { flashChip("联机时「严格按规则表」开关由 KP 统一控制", true); return; }
@@ -7549,7 +7700,11 @@ app.updWeapon = function (invId, wid, field, val) {
     return;
   }
   w[field] = String(val || "").trim();
-  if (field === "expr") w.dmg = w.expr + (w.dbMode === "full" ? "+DB" : (w.dbMode === "half" ? "+半DB" : ""));
+  if (field === "expr" || field === "dbMode") {
+    w.dmg = (w.expr || "") + (w.dbMode === "full" ? "+DB" : (w.dbMode === "half" ? "+半DB" : ""));
+    save(); renderChars(); renderDmgQuick(); publishNow();
+    return;
+  }
   save(); renderDmgQuick(); publishNow();
 };
 app.delWeapon = function (invId, wid) {
@@ -8486,7 +8641,7 @@ function applyObGuard() {
  "netConnectKp", "netRoomKpChange", "netObToggle", "netAutoOffToggle", "netShutdownServer", "netPublishNow",
  "bcGo", "bcRecall", "bcAgain", "bcWipe", "bcRoll", "bcSelInv", "bcSelOpt", "bcAllInv", "bcNoInv", "bcNoOpt", "bcSearch", "bcNote", "bcQuickSan", "bcSanSucc", "bcSanFail", "bcSanPreset",
  "setRuleMode", "toggleHouseRule", "setHouseRuleNote", "applyHouseRulePreset", "rollOpposed", "rollNewInvestigator", "toggleSkillGrowth", "runGrowthOne", "runGrowthAll", "runLuckRecovery", "clearAllGrowth",
- "addWeapon", "updWeaponCat", "updWeaponType", "updWeapon", "delWeapon", "selectOcc", "toggleStrictCatalog", "resetDailySan", "madRollInt", "madRollTable", "madApplyPhobia",
+ "addWeapon", "updWeaponCat", "updWeaponType", "updWeapon", "delWeapon", "selectOcc", "toggleStrictCatalog", "openKpAuditCard", "toggleKpAuditHide", "closeKpAuditCard", "resetDailySan", "madRollInt", "madRollTable", "madApplyPhobia",
  "toggleTargetVis", "clearTargetVis", "exportReplayHtml", "exportReplayMd", "restartDesktopServer", "startPublicTunnel", "stopPublicTunnel",
  "audioPlaySfx", "audioStop", "audioAddFiles", "audioPlayTrack", "audioToggleAuto", "audioToggleAutoRule", "audioAutoAll", "audioToggleTrackLoop", "audioRemoveTrack",
  "audioAmbSlider", "audioAmbPreset", "audioVoiceRecToggle", "audioVoiceBroadcast",

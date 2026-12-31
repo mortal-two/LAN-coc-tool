@@ -490,6 +490,23 @@
 .occ-rule-info b{color:var(--gold2)}
 .occ-cr-warn{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:5px;background:rgba(224,138,124,.18);border:1px solid rgba(224,138,124,.55);color:#f3a598;font-size:11px}
 .occ-cr-ok{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:5px;background:rgba(111,227,176,.14);border:1px solid rgba(111,227,176,.4);color:#8df0c4;font-size:11px}
+.kp-audit-card{border:1.5px solid var(--gold);border-radius:12px;background:linear-gradient(180deg,rgba(42,30,54,.92),rgba(21,16,28,.96));padding:12px 14px;box-shadow:0 12px 32px rgba(0,0,0,.45)}
+.kp-audit-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-bottom:8px;border-bottom:1px solid rgba(200,162,75,.28)}
+.kp-audit-head h3{margin:0;font-size:14.5px;color:var(--gold2);letter-spacing:.5px}
+.kp-audit-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin-top:10px}
+.kp-audit-sec{border:1px solid var(--line);border-radius:9px;background:rgba(13,10,18,.65);padding:9px 11px;font-size:12.5px;line-height:1.6}
+.kp-audit-sec h4{margin:0 0 6px;font-size:12.5px;color:var(--gold2);letter-spacing:.5px}
+.kp-audit-tbl{width:100%;border-collapse:collapse;font-size:12px}
+.kp-audit-tbl th,.kp-audit-tbl td{padding:3px 5px;border-bottom:1px solid rgba(255,255,255,.06);text-align:left}
+.kp-audit-tbl th{color:var(--muted);font-weight:500}
+.kp-audit-ok{color:#8df0c4}
+.kp-audit-warn{color:#f3a598;font-weight:600}
+.kp-audit-issues{margin:8px 0 0;padding:7px 10px;border-radius:8px;border:1px dashed rgba(243,165,152,.55);background:rgba(224,138,124,.1);color:#f6c0b7;font-size:12px;line-height:1.6}
+.free-ref-pill{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:7px;background:rgba(200,162,75,.09);border:1px dashed rgba(200,162,75,.42);color:var(--muted);font-size:11.5px}
+.free-ref-pill b{color:var(--gold2)}
+.free-ref-pill.diff{border-color:rgba(243,165,152,.6);background:rgba(224,138,124,.12);color:#f6c0b7}
+.free-rule-banner{margin-bottom:12px;padding:7px 10px;border-radius:8px;border:1px dashed rgba(200,162,75,.38);background:rgba(200,162,75,.07);color:var(--muted);font-size:12px;line-height:1.6}
+.free-rule-banner b{color:var(--gold2)}
 
 /* Whispers & targeted clues */
 .chat-row.whisper .chat-bub,.log .li.whisper{border-color:#9e72d8;background:rgba(122,90,160,.16)}
