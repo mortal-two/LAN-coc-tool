@@ -1214,6 +1214,7 @@ test('combat factions resolve colors, tokens group cleanly by room with pcIds fo
   assert.ok(html.indexOf('id="modFloatBtn"') < html.indexOf('id="modX"'));
   assert.ok(html.indexOf('id="noteFloatBtn"') < html.indexOf('id="noteX"'));
   assert.ok(html.indexOf('id="chatFloatBtn"') < html.indexOf('id="chatToggle"'));
+  assert.equal(html.includes('onclick="switchTab('), false);
 });
 
 test('update version check ignores same/older releases and help resolver avoids app.asar paths', () => {

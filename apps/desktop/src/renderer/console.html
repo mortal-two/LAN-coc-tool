@@ -582,7 +582,7 @@
         <div><label>&nbsp;</label><button class="ghost" onclick="app.exportScenarioTemplate()" title="仅导出剧本（地点/线索/NPC/地图/公开公式），不含玩家卡与跑团日志，且重置为未公开，方便二带新桌">📦 导出纯剧本</button></div>
         <div><label>&nbsp;</label><button class="ghost" onclick="document.getElementById('scTplFile').click()" title="导入纯剧本模板（可选覆盖当前剧本或新建团本载入）">📥 导入剧本模板</button><input type="file" id="scTplFile" accept="application/json" style="display:none" onchange="app.importScenarioTemplate(event)"></div>
         <div><label>&nbsp;</label><button class="ghost" onclick="app.runScenarioHealthCheck()" title="一键检查未分配地点的 NPC、失效引用、空底图地点、孤立公开引用等隐患">🩺 备团体检</button></div>
-        <div><label>&nbsp;</label><button class="ghost" onclick="switchTab('explore')" title="以玩家视角预览目前已公开的线索、地点与 NPC">👁 玩家视角预览</button></div>
+        <div><label>&nbsp;</label><button class="ghost" onclick="app.switchTab('explore')" title="以玩家视角预览目前已公开的线索、地点与 NPC">👁 玩家视角预览</button></div>
       </div>
       <div id="scHealthBox" class="sc-health-box" style="display:none"></div>
     </div>
@@ -902,7 +902,7 @@
       <div class="spacer"></div>
       <button class="sm ghost only-ob" onclick="app.exportPublicReplay('html')">📜 导出公开战报 (HTML)</button>
       <button class="sm ghost only-ob" onclick="app.exportPublicReplay('md')">📝 Markdown</button>
-      <button class="sm ghost kp-only" onclick="switchTab('scenario')">← 返回剧本编撰</button>
+      <button class="sm ghost kp-only" onclick="app.switchTab('scenario')">← 返回剧本编撰</button>
     </div>
     <div class="grid cols-2">
       <div class="card">

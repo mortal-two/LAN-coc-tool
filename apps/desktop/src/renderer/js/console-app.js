@@ -485,8 +485,14 @@ function switchTab(name){
   document.querySelectorAll(".view").forEach(function(v){ v.classList.toggle("active", v.id==="view-"+name); });
   document.body.classList.toggle("tab-scenario", name==="scenario");
   if (name === "dice" || name === "obwatch") clearUnread("talk");
-  if (name === "explore") clearUnread("explore");
+  if (name === "explore") {
+    clearUnread("explore");
+    if (typeof renderExplore === "function") renderExplore();
+    if (isKpSide()) flashChip("👁 已切换到玩家视角预览（仅显示当前已公开给玩家的线索、地点与 NPC；点右上角「← 返回剧本编撰」返回）");
+  }
 }
+app.switchTab = switchTab;
+app.flashChip = flashChip;
 
 /* ---- 未读角标提醒（三端通用：场外聊天 / 推理墙 / 跑团对话 / 地点见闻 / 地图） ---- */
 var UNREAD = { chat: 0, board: 0, talk: 0, explore: 0, map: 0 };
@@ -1741,7 +1747,7 @@ function renderChars(){
           '<option value="full"'+(w.dbMode==="full"?' selected':'')+'>近战/+全DB</option>'+
           '<option value="half"'+(w.dbMode==="half"?' selected':'')+'>投掷/+半DB</option>'+
         '</select>'+
-        '<button class="sm ghost ob-hide" onclick="switchTab(\'dice\');flashChip(\'已在伤害快捷区显示你的武器\')">去掷 ▸</button>'+
+        '<button class="sm ghost ob-hide" onclick="app.switchTab(\'dice\');app.flashChip(\'已在伤害快捷区显示你的武器\')">去掷 ▸</button>'+
         '<button class="sm danger"'+(canEditItems?'':' disabled')+' onclick="app.delWeapon(\''+inv.id+'\',\''+w.id+'\')">×</button>'+
       '</div>';
     }).join("");
