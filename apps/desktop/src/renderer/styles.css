@@ -314,7 +314,8 @@
   .mod-hd{display:flex;align-items:center;gap:8px;padding:9px 12px;border-bottom:1px solid var(--line);flex:none}
   .mod-hd > b{color:var(--gold2);letter-spacing:1px;font-size:14px;flex:none}
   #modFile{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-  .mod-hd .mod-x{margin-left:auto;flex:none}
+  .mod-hd > button:first-of-type{margin-left:auto}
+  .mod-hd > button,.mod-hd .mod-x{flex:none}
   .mod-bar{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:7px 12px;border-bottom:1px solid var(--line);background:var(--bg2);flex:none}
   .mod-bar .dim{font-size:11px;color:var(--dim)}
   /* 划选原文后浮出来的那一排：只在选中时占一行，不选就完全不存在 */
