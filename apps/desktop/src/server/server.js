@@ -78,14 +78,18 @@ function issueToken(r, id, role) {
   return token;
 }
 
-function authInfo(r, token, fallbackId, fallbackRole) {
+function authInfo(r, token, fallbackId, fallbackRole, req) {
+  const local = !req || isLocalReq(req);
   if (token && r.tokens && r.tokens[token]) {
     const info = r.tokens[token];
+    if (info.role === 'kp' && !local) return { ok: false };
     info.ts = Date.now();
     return { ok: true, id: info.id || fallbackId || '', role: info.role || fallbackRole || '?' };
   }
   if (!r.password) {
-    return { ok: true, id: fallbackId || '', role: fallbackRole || '?' };
+    let effRole = fallbackRole || '?';
+    if (effRole === 'kp' && !local) effRole = 'pl';
+    return { ok: true, id: fallbackId || '', role: effRole };
   }
   return { ok: false };
 }
@@ -412,7 +416,7 @@ const server = http.createServer(function (req, res) {
     const r = db.rooms[name];
     if (!r) return send(res, 404, { ok: false, error: 'no such room' });
     const token = u.searchParams.get('token') || req.headers['x-coc-token'] || '';
-    const auth = authInfo(r, token, u.searchParams.get('id'), u.searchParams.get('role'));
+    const auth = authInfo(r, token, u.searchParams.get('id'), u.searchParams.get('role'), req);
     if (!auth.ok) return send(res, 401, { ok: false, error: 'unauthorized' });
 
     res.writeHead(200, {
@@ -449,7 +453,7 @@ const server = http.createServer(function (req, res) {
     const r = db.rooms[name];
     if (!r) return send(res, 200, { ok: false, error: 'no such room' });
     const token = u.searchParams.get('token') || req.headers['x-coc-token'] || '';
-    const auth = authInfo(r, token, u.searchParams.get('id'), u.searchParams.get('role'));
+    const auth = authInfo(r, token, u.searchParams.get('id'), u.searchParams.get('role'), req);
     if (!auth.ok) return send(res, 401, { ok: false, error: 'unauthorized' });
     if (auth.id && r.roster[auth.id]) r.roster[auth.id].ts = Date.now();
     const since = parseInt(u.searchParams.get('since') || '0', 10) || 0;
@@ -464,12 +468,13 @@ const server = http.createServer(function (req, res) {
     const r = db.rooms[name];
     if (!r) return send(res, 200, { ok: false, error: 'no such room' });
     const token = u.searchParams.get('token') || req.headers['x-coc-token'] || '';
-    const auth = authInfo(r, token, u.searchParams.get('id'), u.searchParams.get('role'));
+    const auth = authInfo(r, token, u.searchParams.get('id'), u.searchParams.get('role'), req);
     if (!auth.ok) return send(res, 401, { ok: false, error: 'unauthorized' });
     return send(res, 200, { ok: true, seq: r.seq, snapshot: filterSnapshotFor(r.snapshot, auth.id, auth.role), roster: r.roster });
   }
 
   if (req.method === 'POST' && u.pathname === '/create') {
+    if (!isLocalReq(req)) return send(res, 403, { ok: false, error: 'only local KP host can create rooms' });
     return readBody(req).then(function (b) {
       const name = b.room || 'main';
       const r = ensureRoom(name);
@@ -485,12 +490,15 @@ const server = http.createServer(function (req, res) {
   if (req.method === 'POST' && u.pathname === '/join') {
     return readBody(req).then(function (b) {
       const name = b.room || 'main';
+      const crole = (b && b.role) ? String(b.role) : '?';
+      if (crole === 'kp' && !isLocalReq(req)) {
+        return send(res, 403, { ok: false, error: '仅房主本机允许以 KP 身份接入，远端设备只能作为 PL 或 OB 加入' });
+      }
       const exists = !!db.rooms[name];
-      if (!exists && b.role !== 'kp') return send(res, 200, { ok: false, error: 'no such room' });
+      if (!exists && crole !== 'kp') return send(res, 200, { ok: false, error: 'no such room' });
       const r = ensureRoom(name);
       if (r.password && r.password !== String(b.password || '')) return send(res, 200, { ok: false, error: 'wrong password' });
       const cid = (b && b.id) ? String(b.id) : '';
-      const crole = (b && b.role) ? String(b.role) : '?';
       if (cid) r.roster[cid] = { role: crole, name: b.name || '', ts: Date.now() };
       const token = issueToken(r, cid, crole);
       persist();
@@ -516,8 +524,11 @@ const server = http.createServer(function (req, res) {
       const name = b.room || 'main';
       const r = ensureRoom(name);
       const token = b.token || req.headers['x-coc-token'] || '';
-      const auth = authInfo(r, token, b.from, b.role);
+      const auth = authInfo(r, token, b.from, b.role, req);
       if (!auth.ok) return send(res, 401, { ok: false, error: 'unauthorized' });
+      if ((b.type === 'snapshot' || b.type === 'map_push') && (auth.role !== 'kp' || !isLocalReq(req))) {
+        return send(res, 403, { ok: false, error: 'only local KP host can publish authoritative snapshots' });
+      }
       if (b.from && r.roster[b.from]) r.roster[b.from].ts = Date.now();
       r.seq += 1;
       const ev = { seq: r.seq, from: b.from || '?', type: b.type || 'msg', payload: b.payload, ts: Date.now() };

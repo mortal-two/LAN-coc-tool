@@ -1390,3 +1390,96 @@ test('built-in CoC 7e catalog provides official weapons & occupations and enforc
   assert.ok(audit.issues.some(s => s.includes('移动力 MOV')));
   assert.ok(audit.issues.some(s => s.includes('魔改枪')));
 });
+
+test('server blocks remote role=kp spoofing on /create, /join, /state, and /event snapshot', async () => {
+  const os = require('node:os');
+  const http = require('node:http');
+  const { spawn } = require('node:child_process');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'coc-kp-guard-'));
+  const port = 18700 + Math.floor(Math.random() * 800);
+  const child = spawn(process.execPath, [path.join(__dirname, '..', 'src', 'server', 'server.js')], {
+    env: Object.assign({}, process.env, {
+      PORT: String(port),
+      COC_MANAGED: '1',
+      COC_STORE: path.join(tmpDir, 'rooms.json'),
+      COC_PROFILES: path.join(tmpDir, 'profiles.json'),
+      COC_LOG: path.join(tmpDir, 'server.log')
+    }),
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+
+  function reqJson(method, urlPath, body, extraHeaders) {
+    return new Promise((resolve, reject) => {
+      const data = body ? JSON.stringify(body) : '';
+      const req = http.request({
+        host: '127.0.0.1', port, path: urlPath, method,
+        headers: Object.assign({ 'Content-Type': 'application/json' }, extraHeaders || {}, data ? { 'Content-Length': Buffer.byteLength(data) } : {})
+      }, res => {
+        let out = '';
+        res.on('data', c => { out += c; });
+        res.on('end', () => {
+          let parsed = null;
+          try { parsed = JSON.parse(out); } catch (_) {}
+          resolve({ status: res.statusCode, body: parsed });
+        });
+      });
+      req.on('error', reject);
+      if (data) req.write(data);
+      req.end();
+    });
+  }
+
+  try {
+    // Wait until server is ready
+    for (let i = 0; i < 40; i++) {
+      try {
+        const ping = await reqJson('GET', '/rooms');
+        if (ping.status === 200) break;
+      } catch (_) {}
+      await new Promise(r => setTimeout(r, 80));
+    }
+
+    // 1. Local KP creates room and publishes snapshot containing a targeted secret clue for pl1
+    const cRes = await reqJson('POST', '/create', { room: 'sec', password: 'pw', id: 'kp1' });
+    assert.equal(cRes.status, 200);
+    const kpTok = cRes.body.token;
+    const pub = await reqJson('POST', '/event', {
+      room: 'sec', from: 'kp1', role: 'kp', token: kpTok, type: 'snapshot',
+      payload: {
+        view: {
+          clues: [{ id: 'c_pub', title: '公开线索' }],
+          privateViews: { pl1: { clues: [{ id: 'c_pl1', title: '仅PL1可见密信' }] } },
+          log: [{ id: 'l1', to: 'pl1', by: 'kp1', text: '密语' }]
+        }
+      }
+    });
+    assert.equal(pub.status, 200);
+
+    // 2. Remote client trying to /create or /join as KP is blocked with 403
+    const remoteHdr = { 'X-Forwarded-For': '203.0.113.42' };
+    const badCreate = await reqJson('POST', '/create', { room: 'evil', id: 'x' }, remoteHdr);
+    assert.equal(badCreate.status, 403);
+    const badJoin = await reqJson('POST', '/join', { room: 'sec', password: 'pw', id: 'attacker', role: 'kp', name: '伪装KP' }, remoteHdr);
+    assert.equal(badJoin.status, 403);
+
+    // 3. Remote client joining legitimately as PL gets a PL token, cannot publish snapshot, and cannot see pl1's privateViews
+    const pl2Join = await reqJson('POST', '/join', { room: 'sec', password: 'pw', id: 'pl2', role: 'pl', name: '玩家2' }, remoteHdr);
+    assert.equal(pl2Join.status, 200);
+    assert.equal(pl2Join.body.snapshot.view.privateViews, undefined);
+    assert.equal(pl2Join.body.snapshot.view.clues.some(c => c.id === 'c_pl1'), false);
+    const badSnap = await reqJson('POST', '/event', {
+      room: 'sec', from: 'pl2', role: 'kp', token: pl2Join.body.token, type: 'snapshot', payload: { view: {} }
+    }, remoteHdr);
+    assert.equal(badSnap.status, 403);
+
+    // 4. Remote client joining as OB sees neither pl1 privateViews nor whispers
+    const obJoin = await reqJson('POST', '/join', { room: 'sec', password: 'pw', id: 'ob1', role: 'ob', name: '旁观者' }, remoteHdr);
+    assert.equal(obJoin.status, 200);
+    assert.equal(obJoin.body.snapshot.view.clues.some(c => c.id === 'c_pl1'), false);
+    assert.equal(obJoin.body.snapshot.view.log.length, 0);
+  } finally {
+    child.kill();
+    await new Promise(r => setTimeout(r, 150));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
