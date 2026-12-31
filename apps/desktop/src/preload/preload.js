@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld('cocDesktop', {
   readModule: filePath => ipcRenderer.invoke('desktop:read-module', filePath),
   openAudio: () => ipcRenderer.invoke('desktop:open-audio'),
   openHelp: () => ipcRenderer.invoke('desktop:open-help'),
+  readHelp: () => ipcRenderer.invoke('desktop:read-help'),
+  openHelpExternal: () => ipcRenderer.invoke('desktop:open-help-external'),
   openMapStudio: () => ipcRenderer.invoke('desktop:open-map-studio'),
   openPortraitSite: url => ipcRenderer.invoke('desktop:open-portrait-site', url),
   pluginsList: () => ipcRenderer.invoke('desktop:plugins-list'),

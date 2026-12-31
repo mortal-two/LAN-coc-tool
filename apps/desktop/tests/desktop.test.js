@@ -1213,11 +1213,16 @@ test('update version check ignores same/older releases and help resolver avoids 
   const os = require('node:os');
   const helpers = require('../src/main/desktop-helpers');
 
-  // 0. Launcher & preload wire up user-confirmed in-app downloadUpdate flow
+  // 0. Launcher, help viewer & preload wire up in-app opt-in update and themed help window
   const preloadSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'preload', 'preload.js'), 'utf8');
   const launcherHtml = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'launcher.html'), 'utf8');
+  const helpHtml = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'help.html'), 'utf8');
   assert.equal(preloadSrc.includes('downloadUpdate'), true);
+  assert.equal(preloadSrc.includes('readHelp'), true);
+  assert.equal(preloadSrc.includes('openHelpExternal'), true);
   assert.equal(launcherHtml.includes('id="updatePanel"'), true);
+  assert.equal(helpHtml.includes('id="tocList"'), true);
+  assert.equal(helpHtml.includes('id="searchInput"'), true);
 
   // 1. Semver comparison & evaluateUpdateResult
   assert.equal(helpers.isNewerVersion('1.7.0', '1.7.0'), false);

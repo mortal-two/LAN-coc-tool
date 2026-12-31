@@ -21,6 +21,7 @@ const moduleFiles = new Set();
 const DEFAULT_PORT = 7788;
 let serverPort = DEFAULT_PORT;
 let win = null;
+let helpWin = null;
 let role = 'kp';
 let server = null;
 let serverStarting = null;
@@ -417,6 +418,33 @@ async function switchRole(next) {
   if (win) win.loadURL(pageUrl('console.html'));
 }
 
+function openHelpWindow() {
+  if (helpWin && !helpWin.isDestroyed()) {
+    if (helpWin.isMinimized()) helpWin.restore();
+    helpWin.focus();
+    return;
+  }
+  helpWin = new BrowserWindow({
+    width: 980,
+    height: 720,
+    minWidth: 720,
+    minHeight: 500,
+    title: '跑团助手 · 完整使用说明',
+    icon: ICON,
+    backgroundColor: '#0d0b10',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(ROOT, '..', 'preload', 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  });
+  helpWin.on('closed', () => { helpWin = null; });
+  helpWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  helpWin.loadURL('app://coc/help.html');
+}
+
 function registerIpc() {
   ipcMain.on('desktop:role', event => { event.returnValue = role; });
   ipcMain.on('desktop:version', event => { event.returnValue = app.getVersion(); });
@@ -640,6 +668,22 @@ function registerIpc() {
   });
 
   ipcMain.handle('desktop:open-help', async () => {
+    openHelpWindow();
+    return { ok: true };
+  });
+
+  ipcMain.handle('desktop:read-help', async () => {
+    const help = resolveHelpFilePath({
+      isPackaged: app.isPackaged,
+      resourcesPath: process.resourcesPath,
+      rootDir: ROOT,
+      userDataDir: app.getPath('userData')
+    });
+    const content = fs.readFileSync(help, 'utf8');
+    return { ok: true, content, version: app.getVersion() };
+  });
+
+  ipcMain.handle('desktop:open-help-external', async () => {
     const help = resolveHelpFilePath({
       isPackaged: app.isPackaged,
       resourcesPath: process.resourcesPath,
@@ -648,6 +692,7 @@ function registerIpc() {
     });
     const error = await shell.openPath(help);
     if (error) throw new Error(error);
+    return { ok: true };
   });
 
   ipcMain.handle('desktop:open-map-studio', async () => {
